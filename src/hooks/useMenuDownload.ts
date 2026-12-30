@@ -5,6 +5,8 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { getValidToken } from "../utils/apiClient";
 import { getEffectiveDownloadPath } from "../utils/downloadPath";
 import { sanitizeFilename } from "../utils/sanitizeFilename";
+import { stripAudioExtension } from "../utils/pathUtils";
+import { parseTelegramManifestTrackId } from "../utils/telegramManifest";
 import {
   classifyDownloadError,
   downloadErrorMessage,
@@ -21,6 +23,7 @@ import {
   isTelegramTrack,
   parseTelegramTrackId,
   pauseTelegramDownload,
+  prepareTelegramManifest,
   prepareTelegramTransfer,
   resumeTelegramDownload,
   startTelegramDownload,
@@ -28,6 +31,12 @@ import {
 } from "../utils/telegram";
 import type { Track } from "../types";
 import type { TFunction } from "i18next";
+import { isHhpandaTrack } from "../utils/hhpandaRoot";
+import { isHhpandaGateEnabled } from "../utils/hhpandaGate";
+import { isStpTrack } from "../utils/sieutamphimRoot";
+import { buildHhpandaDownloadCandidates } from "../utils/hhpandaPlayback";
+import { toMediaDownloadCooldownPayload } from "../utils/mediaDownloadCooldown";
+import { useMediaDownloadCooldownConfig } from "./useMediaDownloadCooldown";
 
 // Streaming download, Rust-first: the bytes never pass through the
 // WebView. The Rust command (`start_file_download`) streams the Drive file
@@ -83,6 +92,8 @@ export function useMenuDownload(t: TFunction) {
   const [downloadProgress, setDownloadProgress] =
     useState<DownloadProgressState | null>(null);
   const [downloadPaused, setDownloadPaused] = useState(false);
+  // Reactive media cooldown preference (Settings can change it mid-session).
+  const mediaCooldownConfig = useMediaDownloadCooldownConfig();
 
   // The id of the in-flight download: what pause/resume/cancel address.
   // Minted fresh per download (never reused), so a stale cancel for a
@@ -138,9 +149,20 @@ export function useMenuDownload(t: TFunction) {
       setIsOpen(false);
       return;
     }
+    // HHPanda / SieuTamPhim synthetic tracks only exist behind the shared
+    // gate; with the gate off refuse loudly instead of silently doing nothing.
+    if (isHhpandaTrack(track) && !isHhpandaGateEnabled()) {
+      setDownloadMessage(t("menu.download_failed_media"));
+      setDownloadMessageKind("error");
+      setIsOpen(false);
+      return;
+    }
     setDownloadTrack(track);
+    const manifestTarget = parseTelegramManifestTrackId(track.id);
     setDownloadFileName(
-      `${track.title} - ${track.artist || t("common.unknown")}`,
+      manifestTarget !== null
+        ? stripAudioExtension(track.originalName?.trim() || track.title)
+        : `${track.title} - ${track.artist || t("common.unknown")}`,
     );
     setDownloadProgress(null);
     setDownloadPaused(false);
@@ -223,7 +245,8 @@ export function useMenuDownload(t: TFunction) {
     setDownloadPaused(false);
 
     const track = downloadTrack;
-    const telegram = isTelegramTrack(track);
+    const manifestTarget = parseTelegramManifestTrackId(track.id);
+    const telegram = isTelegramTrack(track) || manifestTarget !== null;
     isTelegramDownloadRef.current = telegram;
     const resourceKey = normalizeDriveResourceKey(track.resourceKey);
     const downloadId = newDownloadId();
@@ -246,7 +269,110 @@ export function useMenuDownload(t: TFunction) {
     };
 
     try {
-      if (telegram) {
+      if (isHhpandaTrack(track)) {
+        // HHPanda / SieuTamPhim episode: Rust resolves server-side, streams
+        // linearly through the localhost relay with rate limiting + cooldown,
+        // and reuses the shared cancel/pause registry addressed by downloadId.
+        if (!isHhpandaGateEnabled()) {
+          throw new Error("media_unavailable: the feature is disabled");
+        }
+        const dir = await getEffectiveDownloadPath();
+        try {
+          await invoke("register_download_path", { path: dir });
+        } catch (scopeErr: unknown) {
+          // Media writes are confined to the registered root; an invalid
+          // destination must fail as invalid_path, never fall back to a stale
+          // root or the legacy no-root path.
+          void captureError({
+            level: "warn",
+            source: "useMenuDownload",
+            message: `Failed to extend fs scope for the media download dir: ${scopeErr instanceof Error ? scopeErr.message : String(scopeErr)}`,
+          });
+          const detail =
+            scopeErr instanceof Error ? scopeErr.message : String(scopeErr);
+          throw new Error(`invalid_path: ${detail}`);
+        }
+        const baseName = sanitizeFilename(
+          downloadFileName.trim() || track.title || "video",
+          t("menu.untitled"),
+        );
+        const destPath = await join(dir, baseName);
+        const channel = createProgressChannel();
+        const cooldown = toMediaDownloadCooldownPayload(mediaCooldownConfig);
+        let result: FileDownloadResult;
+        if (isStpTrack(track)) {
+          const meta = track.stp;
+          const slug = typeof meta?.slug === "string" ? meta.slug.trim() : "";
+          const ep = typeof meta?.ep === "string" ? meta.ep.trim() : "";
+          if (slug === "" || ep === "") {
+            throw new Error("media_unavailable: missing episode metadata");
+          }
+          result = await invoke<FileDownloadResult>(
+            "sieutamphim_download_media",
+            {
+              request: { downloadId, destPath, slug, ep, cooldown },
+              onProgress: channel,
+            },
+          );
+        } else {
+          const meta = track.hhpanda;
+          const ep = typeof meta?.ep === "string" ? meta.ep.trim() : "";
+          const candidates = buildHhpandaDownloadCandidates(track);
+          if (ep === "" || candidates.length === 0) {
+            throw new Error("media_unavailable: missing episode metadata");
+          }
+          result = await invoke<FileDownloadResult>(
+            "hhpanda_download_media",
+            {
+              request: { downloadId, destPath, ep, candidates, cooldown },
+              onProgress: channel,
+            },
+          );
+        }
+        setDownloadMessage(`${t("menu.saved_at")} ${result.path}`);
+        setDownloadMessageKind("success");
+      } else if (manifestTarget !== null) {
+        const prepared = await prepareTelegramManifest(
+          manifestTarget.peerId,
+          manifestTarget.messageId,
+        );
+        const selected = await open({
+          directory: true,
+          multiple: false,
+          title: t("menu.download_folder_title"),
+        });
+        if (typeof selected !== "string" || selected.trim() === "") return;
+        try {
+          await invoke("register_download_path", { path: selected });
+        } catch (registerErr: unknown) {
+          const detail =
+            registerErr instanceof Error
+              ? registerErr.message
+              : String(registerErr);
+          throw new Error(`invalid_path: ${detail}`);
+        }
+        const sourceName =
+          prepared.originalName.trim() ||
+          track.originalName?.trim() ||
+          track.title;
+        const finalFileName = buildSaveFileName(sourceName);
+        const savePath = await join(selected, finalFileName);
+        await assertEnoughFreeSpace(selected, prepared.totalSize);
+        const channel = createProgressChannel();
+        const result = await startTelegramDownload(
+          {
+            downloadId,
+            peerId: prepared.peerId,
+            messageId: manifestTarget.messageId,
+            manifestMessageId: manifestTarget.messageId,
+            destPath: savePath,
+            expectedSize: prepared.totalSize,
+          },
+          channel,
+        );
+        setDownloadMessage(`${t("menu.saved_at")} ${result.path}`);
+        setDownloadMessageKind("success");
+      } else if (telegram) {
         const target = parseTelegramTrackId(track.id);
         if (target === null) throw new TelegramCommandError("invalid_peer");
         // Telegram downloads always ask where to save; never fall back to the
@@ -372,7 +498,11 @@ export function useMenuDownload(t: TFunction) {
       });
       // A user-initiated cancel is silent by design; every other failure
       // gets a specific message instead of the old single generic toast.
-      const message = downloadErrorMessage(kind, t);
+      const message = downloadErrorMessage(
+        kind,
+        t,
+        extractDownloadErrorCode(err),
+      );
       if (message !== null) {
         setDownloadMessage(message);
         setDownloadMessageKind("error");

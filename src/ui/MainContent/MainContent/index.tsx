@@ -3,9 +3,18 @@ import { FolderSelectionScreen } from "../../FolderSelection/FolderSelectionScre
 import { BulkDeleteConfirmModal } from "../components/BulkDeleteConfirmModal";
 import { NewFolderModal } from "../components/NewFolderModal";
 import { DownloadToast } from "../../components/MoreMenu/DownloadToast";
+import { DriveToTelegramDialog } from "../../components/DriveToTelegramDialog";
 import { MainContentSurfaces } from "../components/MainContentSurfaces";
 import { MainContentHeader } from "./MainContentHeader";
 import { MainContentBody } from "./MainContentBody";
+import { useHhpandaListingRefresh } from "../../../hooks/useHhpandaListingRefresh";
+import { useSieutamphimListingRefresh } from "../../../hooks/useSieutamphimListingRefresh";
+import { useSportsListingRefresh } from "../../../hooks/useSportsListingRefresh";
+import { useHhpandaGateEnabled } from "../../../hooks/useHhpandaGateEnabled";
+import {
+  parseSportsMatchFolderId,
+  SPORTS_ROOT_ID,
+} from "../../../utils/sportsRoot";
 import {
   useMainContentState,
   type MainContentProps,
@@ -70,6 +79,10 @@ export const MainContent = React.memo(function MainContent(
     handleBulkAddToPlaylist,
     handleBulkCopyClick,
     handleBulkCopyFolder,
+    showBulkTelegramCopyDialog,
+    handleBulkCopyToTelegramClick,
+    handleBulkCopyToTelegramTarget,
+    handleBulkCopyToTelegramCancel,
     handleBulkMoveCancel,
     handleBulkMoveSelectFolder,
     handleBulkCopyCancel,
@@ -86,12 +99,36 @@ export const MainContent = React.memo(function MainContent(
     handlePanelDownload,
     showTelegramBulkQueue,
     showTelegramBulkCopy,
+    showDriveToTelegramBulkCopy,
     isListingPending,
     omnibox,
     handleSearchEnter,
     handleOmniboxActivate,
     handleOmniboxAddToRoot,
+    hhpandaSearch,
+    handleHhpandaShowSelect,
+    stpSearch,
+    handleStpShowSelect,
   } = useMainContentState(props);
+
+  // One shared refresh state drives both the header button and the body
+  // status line, so manual refresh feedback stays in sync across the two.
+  const hhpandaRefresh = useHhpandaListingRefresh(
+    hasSearchQuery ? "" : currentFolderId,
+  );
+  const stpRefresh = useSieutamphimListingRefresh(
+    hasSearchQuery ? "" : currentFolderId,
+  );
+  const sportsRefresh = useSportsListingRefresh(
+    hasSearchQuery ? "" : currentFolderId,
+  );
+  const hhpandaGateEnabled = useHhpandaGateEnabled();
+  const sportsRootActive =
+    hhpandaGateEnabled && !hasSearchQuery && currentFolderId === SPORTS_ROOT_ID;
+  const sportsMatchActive =
+    hhpandaGateEnabled &&
+    !hasSearchQuery &&
+    parseSportsMatchFolderId(currentFolderId) !== null;
 
   return (
     // Non-scrolling column around the list. The floating surfaces are
@@ -133,6 +170,15 @@ export const MainContent = React.memo(function MainContent(
           />
         )}
 
+        {showBulkTelegramCopyDialog && (
+          <DriveToTelegramDialog
+            onSelect={(target) => {
+              void handleBulkCopyToTelegramTarget(target);
+            }}
+            onCancel={handleBulkCopyToTelegramCancel}
+          />
+        )}
+
         <MainContentHeader
           explorer={explorer}
           bulkDownload={bulkDownload}
@@ -159,7 +205,14 @@ export const MainContent = React.memo(function MainContent(
           canBulkDownload={canBulkDownloadSelection}
           showBulkAddToQueue={showTelegramBulkQueue}
           showBulkCopyToGoogle={showTelegramBulkCopy}
+          showBulkCopyToTelegram={showDriveToTelegramBulkCopy}
+          onBulkCopyToTelegramClick={handleBulkCopyToTelegramClick}
           isVirtualRoot={isVirtualRoot}
+          hhpandaRefresh={hasSearchQuery ? undefined : hhpandaRefresh}
+          stpRefresh={hasSearchQuery ? undefined : stpRefresh}
+          sportsRefresh={hasSearchQuery ? undefined : sportsRefresh}
+          sportsRootActive={sportsRootActive}
+          sportsMatchActive={sportsMatchActive}
           effectiveSourceFilter={effectiveSourceFilter}
           availableRootSources={availableRootSources}
           setSourceFilter={setSourceFilter}
@@ -194,6 +247,13 @@ export const MainContent = React.memo(function MainContent(
           omnibox={omnibox}
           onOmniboxActivate={handleOmniboxActivate}
           onOmniboxAddToRoot={handleOmniboxAddToRoot}
+          hhpandaSearch={hhpandaSearch}
+          onHhpandaShowSelect={handleHhpandaShowSelect}
+          stpSearch={stpSearch}
+          onStpShowSelect={handleStpShowSelect}
+          hhpandaRefresh={hhpandaRefresh}
+          stpRefresh={stpRefresh}
+          sportsRefresh={sportsRefresh}
           onPlay={onPlay}
           onOpenFolder={onOpenFolder}
           onRefresh={onRefresh}
@@ -204,6 +264,7 @@ export const MainContent = React.memo(function MainContent(
           onBulkAddToQueueClick={handleBulkAddToQueue}
           onBulkAddToPlaylist={handleBulkAddToPlaylist}
           onBulkCopyClick={handleBulkCopyClick}
+          onBulkCopyToTelegramClick={handleBulkCopyToTelegramClick}
         />
 
         <BulkDeleteConfirmModal

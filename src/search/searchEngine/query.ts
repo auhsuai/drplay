@@ -333,7 +333,9 @@ export function queryIndexWithStats(
           stored?.sourceKind === "google" ||
           stored?.sourceKind === "telegram" ||
           stored?.sourceKind === "shared" ||
-          stored?.sourceKind === "hhpanda"
+          stored?.sourceKind === "hhpanda" ||
+          stored?.sourceKind === "sieutamphim" ||
+          stored?.sourceKind === "sports"
         ) {
           return stored.sourceKind;
         }
@@ -344,7 +346,9 @@ export function queryIndexWithStats(
         stored?.source === "google" ||
         stored?.source === "telegram" ||
         stored?.source === "shared" ||
-        stored?.source === "hhpanda"
+        stored?.source === "hhpanda" ||
+        stored?.source === "sieutamphim" ||
+        stored?.source === "sports"
           ? stored.source
           : undefined;
       const hit: SearchHit = {

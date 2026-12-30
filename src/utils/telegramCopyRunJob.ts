@@ -117,6 +117,9 @@ export async function runTelegramCopyJob(job: UploadJob): Promise<void> {
       accountId: job.copy?.accountId ?? "",
       peerId: job.copy?.peerId ?? "",
       messageId: job.copy?.messageId ?? 0,
+      ...(job.copy?.manifest === true
+        ? { manifestMessageId: job.copy.messageId }
+        : {}),
       parentId: job.parentId,
       token: tokenOutcome.token,
       conflictAction: job.conflictAction ?? "ask",

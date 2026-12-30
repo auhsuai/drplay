@@ -4,12 +4,15 @@
 //! `server` -> {`upstream`, `response`, `types`}, `upstream` -> `types`,
 //! `response` -> `types`.
 
-use std::{collections::HashMap, future::Future, io, pin::Pin, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap, future::Future, io, path::PathBuf, pin::Pin, sync::Arc, time::Duration,
+};
 
 use bytes::Bytes;
 use http_body_util::combinators::UnsyncBoxBody;
 
 use super::hhpanda::HhpandaStreamHub;
+use super::sieutamphim::SieutamphimStreamHub;
 use super::TokenSource;
 use crate::telegram::scheduler::FarSeekOutcome;
 use crate::telegram::transfer::{TelegramTransferMetadata, TransferError};
@@ -47,6 +50,13 @@ pub(crate) trait TelegramStreamSource: Send + Sync + 'static {
         message_id: i32,
         new_offset: u64,
     ) -> Pin<Box<dyn Future<Output = Result<FarSeekOutcome, TransferError>> + Send + 'a>>;
+
+    /// Persistent cache root of the Telegram transfer cache, used by the
+    /// virtual multi-part route. `None` means no cache is configured and the
+    /// route answers 503 instead of guessing a temp directory.
+    fn cache_root(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// Status reported to the error sink when the upstream body errors mid-stream
@@ -95,9 +105,17 @@ pub(crate) struct ProxyContext {
     pub(super) telegram: Option<Arc<dyn TelegramStreamSource>>,
     /// HHPanda relay sessions + upstream client (shared with the Tauri commands).
     pub(super) hhpanda: Arc<HhpandaStreamHub>,
+    /// sieutamphim relay sessions + upstream client (shared with the Tauri commands).
+    pub(super) sieutamphim: Arc<SieutamphimStreamHub>,
     /// Last Range start requested per `(peer_id, message_id)`; a new request
     /// at least `FAR_SEEK_THRESHOLD_BYTES` away triggers `far_seek`.
     pub(super) telegram_offsets: std::sync::Mutex<HashMap<(i64, i32), u64>>,
+    /// Shared virtual multi-part cache instances keyed by the Telegram cache
+    /// root they were opened for. Kept in the proxy so partial chunk fills
+    /// survive across requests in this process.
+    pub(super) virtual_caches: std::sync::Mutex<
+        HashMap<PathBuf, Arc<super::virtual_file::VirtualCacheStore>>,
+    >,
     pub(super) retry: RetryPolicy,
 }
 

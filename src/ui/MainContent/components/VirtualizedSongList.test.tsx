@@ -340,6 +340,59 @@ describe("VirtualizedSongList grid semantics (P2-03-2)", () => {
   });
 });
 
+describe("VirtualizedSongList sports match navigation (B2)", () => {
+  const sportsMatch = {
+    accountId: "me@example.com",
+    id: "abc123",
+    kickoff: Date.now() - 30 * 60_000,
+    leagueKey: "epl",
+    leagueName: "Premier League",
+    homeTeam: "Home",
+    awayTeam: "Away",
+    title: "Home vs Away",
+    kickoffUtc: "2027-01-15T12:00:00Z",
+    status: "live",
+    sources: ["espn"],
+    updatedAt: 1,
+  };
+
+  function sportsItem(): DriveItem {
+    return {
+      id: "sports-match:abc123",
+      title: "Home vs Away",
+      isFolder: false,
+      sourceKind: "sports",
+      parentId: "sports",
+      sportsMatch,
+    };
+  }
+
+  it("click on a match card opens the synthetic match detail folder", () => {
+    const { props } = renderList({ items: [sportsItem()] });
+    fireEvent.click(screen.getByTestId("sports-match-card"));
+    expect(props.onOpenFolder).toHaveBeenCalledWith(
+      "sports-match:abc123",
+      "Home vs Away",
+      "sports",
+    );
+    expect(props.onPlay).not.toHaveBeenCalled();
+  });
+
+  it("keyboard activate on a match row opens the match detail folder with parentId", () => {
+    const { props } = renderList({ items: [sportsItem()] });
+    // Enable keyboard navigation by rendering the grid as focusable via the
+    // hook's default (off in tests); activate directly through card Enter.
+    fireEvent.keyDown(screen.getByTestId("sports-match-card"), {
+      key: "Enter",
+    });
+    expect(props.onOpenFolder).toHaveBeenCalledWith(
+      "sports-match:abc123",
+      "Home vs Away",
+      "sports",
+    );
+  });
+});
+
 describe("VirtualizedSongList focus ring theo modality (Slice B)", () => {
   it("B1: focus nguồn chuột (pointerdown trên grid) → KHÔNG ring, active vẫn được set", () => {
     renderList();

@@ -122,7 +122,13 @@ export function resolveFolderPermissions(input: {
   if (branchRoot === null) return UNRESTRICTED;
   const source = rootSource(branchRoot);
   if (source === "telegram") return TELEGRAM_READ_ONLY;
-  if (source === "hhpanda") return HHPANDA_READ_ONLY;
+  if (
+    source === "hhpanda" ||
+    source === "sieutamphim" ||
+    source === "sports"
+  ) {
+    return HHPANDA_READ_ONLY;
+  }
   if (source !== "shared") return UNRESTRICTED;
   const capabilities =
     input.currentFolderId === branchRoot.id

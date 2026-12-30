@@ -5,6 +5,7 @@ import type { UploadJob } from "../uploadJobTypes";
 import type { UploadPreflightHost } from "../uploadConflictFlow";
 import { getUploadStreams } from "../uploadSettings";
 import { runUploadJob } from "../uploadRunJob";
+import { runDriveToTelegramJob } from "../driveToTelegramRunJob";
 import { runTelegramCopyJob } from "../telegramCopyRunJob";
 import { LOG_SOURCE } from "./constants";
 
@@ -95,7 +96,9 @@ export function pump(): void {
         .run(() =>
           job.kind === "telegramCopy"
             ? runTelegramCopyJob(job)
-            : runUploadJob(job),
+            : job.kind === "driveToTelegram"
+              ? runDriveToTelegramJob(job)
+              : runUploadJob(job),
         )
         .catch((err: unknown) => {
           // runUploadJob folds its own failures; this is belt-and-braces so a

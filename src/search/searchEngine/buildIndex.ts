@@ -14,6 +14,7 @@ import {
   mapTelegramTrackRow,
   TELEGRAM_TRACK_CAPABILITIES,
 } from "../../utils/telegramTrackMapping";
+import { isTelegramPartFileName } from "../../utils/telegramManifest";
 import { ARTIST_BOOST, NAME_BOOST, TITLE_BOOST } from "./constants";
 import type { SearchDoc } from "./types";
 
@@ -263,6 +264,7 @@ export function buildSearchIndex(
   const usedIds = new Set(docs.map((doc) => doc.id));
   const seenTelegramIds = new Set<string>();
   for (const row of telegramTracks) {
+    if (isTelegramPartFileName(row.fileName)) continue;
     const display = mapTelegramTrackRow(row);
     if (seenTelegramIds.has(display.id)) continue;
     seenTelegramIds.add(display.id);

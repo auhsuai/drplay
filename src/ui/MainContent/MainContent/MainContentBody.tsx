@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 import type { Track } from "../../../types";
 import type { VirtualItem } from "@tanstack/react-virtual";
@@ -21,8 +21,27 @@ import {
   type VirtualizedSongListHandle,
 } from "../components/VirtualizedSongList";
 import { TelegramScanStatus } from "../components/TelegramScanStatus";
+import { HhpandaListingStatus } from "../components/HhpandaListingStatus";
+import { SieutamphimListingStatus } from "../components/SieutamphimListingStatus";
+import { SportsListingStatus } from "../components/SportsListingStatus";
+import type { HhpandaListingRefreshState } from "../../../hooks/useHhpandaListingRefresh";
+import type { StpListingRefreshState } from "../../../hooks/useSieutamphimListingRefresh";
+import type { SportsListingRefreshState } from "../../../hooks/useSportsListingRefresh";
+import { useHhpandaGateEnabled } from "../../../hooks/useHhpandaGateEnabled";
+import {
+  parseSportsMatchFolderId,
+  SPORTS_ROOT_ID,
+} from "../../../utils/sportsRoot";
+import { notifySportsHalftimeOnEnter } from "../../../utils/sportsNotification";
+import { SportsMatchDetail } from "../components/SportsMatchDetail";
 import { OmniboxResultRow } from "../components/OmniboxResultRow";
 import type { OmniboxState } from "../../../hooks/useOmnibox";
+import { HhpandaSearchSection } from "../components/HhpandaSearchSection";
+import type { HhpandaSearchState } from "../../../hooks/useHhpandaSearch";
+import type { HhpandaShowSummary } from "../../../utils/hhpandaApi";
+import { SieutamphimSearchSection } from "../components/SieutamphimSearchSection";
+import type { StpSearchState } from "../../../hooks/useSieutamphimSearch";
+import type { StpShowSummary } from "../../../utils/sieutamphimApi";
 import { PaginationControls } from "../components/PaginationControls";
 import { SkeletonRowList } from "../../components/Skeleton";
 import { SkeletonTransition } from "../../components/SkeletonTransition";
@@ -68,6 +87,13 @@ interface MainContentBodyProps {
   omnibox: OmniboxState;
   onOmniboxActivate: () => void;
   onOmniboxAddToRoot: () => void;
+  hhpandaSearch: HhpandaSearchState;
+  onHhpandaShowSelect: (show: HhpandaShowSummary) => void;
+  stpSearch: StpSearchState;
+  onStpShowSelect: (show: StpShowSummary) => void;
+  hhpandaRefresh?: HhpandaListingRefreshState | undefined;
+  stpRefresh?: StpListingRefreshState | undefined;
+  sportsRefresh?: SportsListingRefreshState | undefined;
   onPlay: (track: Track, contextQueue?: Track[]) => void;
   onOpenFolder: (id: string, name: string) => void;
   onRefresh: () => void;
@@ -78,6 +104,7 @@ interface MainContentBodyProps {
   onBulkAddToQueueClick: () => void;
   onBulkAddToPlaylist: (playlistId: string) => Promise<void>;
   onBulkCopyClick: () => void;
+  onBulkCopyToTelegramClick?: (() => void) | undefined;
 }
 
 export function MainContentBody({
@@ -109,6 +136,13 @@ export function MainContentBody({
   omnibox,
   onOmniboxActivate,
   onOmniboxAddToRoot,
+  hhpandaSearch,
+  onHhpandaShowSelect,
+  stpSearch,
+  onStpShowSelect,
+  hhpandaRefresh,
+  stpRefresh,
+  sportsRefresh,
   onPlay,
   onOpenFolder,
   onRefresh,
@@ -119,9 +153,31 @@ export function MainContentBody({
   onBulkAddToQueueClick,
   onBulkAddToPlaylist,
   onBulkCopyClick,
+  onBulkCopyToTelegramClick,
 }: MainContentBodyProps) {
   const { t } = useTranslation();
   const [columnsConfig] = useListColumnsConfig();
+  const hhpandaGateEnabled = useHhpandaGateEnabled();
+  const isSportsRootView =
+    hhpandaGateEnabled && currentFolderId === SPORTS_ROOT_ID;
+  const sportsMatchDetailId =
+    hhpandaGateEnabled && !hasSearchQuery
+      ? parseSportsMatchFolderId(currentFolderId)
+      : null;
+
+  // Entering the sports root during half-time shows one notice per match
+  // (deduped in sportsNotification; gate OFF never toasts).
+  const sportsMatches = useMemo(
+    () =>
+      explorer.currentItems
+        .map((item) => item.sportsMatch)
+        .filter((match) => match !== undefined),
+    [explorer.currentItems],
+  );
+  useEffect(() => {
+    if (!isSportsRootView || sportsMatches.length === 0) return;
+    notifySportsHalftimeOnEnter(sportsMatches);
+  }, [isSportsRootView, sportsMatches]);
 
   const displayedItems = useMemo(() => {
     const filtered =
@@ -328,6 +384,14 @@ export function MainContentBody({
   const isSearchLoading = searchLoadingField === true;
   const effectiveSearchLoading = isSearchLoading || omnibox.isPending;
   const hasOmniboxRow = omnibox.target !== null || omnibox.errorCode !== null;
+  const hasHhpandaSearch =
+    hhpandaSearch.status === "loading" ||
+    hhpandaSearch.status === "error" ||
+    (hhpandaSearch.status === "success" && hhpandaSearch.items.length > 0);
+  const hasStpSearch =
+    stpSearch.status === "loading" ||
+    stpSearch.status === "error" ||
+    (stpSearch.status === "success" && stpSearch.items.length > 0);
   // Transition identity for the content area. Folder view keys on the folder;
   // the active search view keys on the visible result generation (trimmed
   // query + mode + sort + ordered ids) so results appearing/replacing replay
@@ -374,7 +438,11 @@ export function MainContentBody({
   const bodyView = resolveMainBodyView({
     activeTab,
     isSearchLoading: effectiveSearchLoading,
-    filteredItemCount: explorer.filteredItems.length + (hasOmniboxRow ? 1 : 0),
+    filteredItemCount:
+      explorer.filteredItems.length +
+      (hasOmniboxRow ? 1 : 0) +
+      (hasHhpandaSearch ? 1 : 0) +
+      (hasStpSearch ? 1 : 0),
     hasSearchQuery,
     listingError,
     isTelegramRoot: telegramScan.isTelegramRoot,
@@ -396,6 +464,30 @@ export function MainContentBody({
       }}
     >
       {!hasSearchQuery && <TelegramScanStatus scan={telegramScan} />}
+      {sportsMatchDetailId !== null ? (
+        <SportsMatchDetail
+          key={sportsMatchDetailId}
+          matchId={sportsMatchDetailId}
+          fallbackName={currentFolderName}
+        />
+      ) : (
+        <>
+      {!hasSearchQuery && (
+        <>
+          <HhpandaListingStatus
+            currentFolderId={currentFolderId}
+            refresh={hhpandaRefresh}
+          />
+          <SieutamphimListingStatus
+            currentFolderId={currentFolderId}
+            refresh={stpRefresh}
+          />
+          <SportsListingStatus
+            currentFolderId={currentFolderId}
+            refresh={sportsRefresh}
+          />
+        </>
+      )}
       {bodyView.kind === "settings" ? (
         <div className="text-gray-500">{t("settings.coming_soon")}</div>
       ) : (
@@ -444,7 +536,9 @@ export function MainContentBody({
                   </div>
                 ) : bodyView.reason === "telegram-empty" ? (
                   t("telegram_root.empty")
-                ) : bodyView.reason === "telegram-scanning" ? null : (
+                ) : bodyView.reason === "telegram-scanning" ? null : isSportsRootView ? (
+                  t("sports.empty")
+                ) : (
                   t("drive.no_audio")
                 )}
               </div>
@@ -482,6 +576,18 @@ export function MainContentBody({
                   onAddToRoot={onOmniboxAddToRoot}
                 />
               ) : null}
+              {hasHhpandaSearch ? (
+                <HhpandaSearchSection
+                  state={hhpandaSearch}
+                  onSelect={onHhpandaShowSelect}
+                />
+              ) : null}
+              {hasStpSearch ? (
+                <SieutamphimSearchSection
+                  state={stpSearch}
+                  onSelect={onStpShowSelect}
+                />
+              ) : null}
               <VirtualizedSongList
                 ref={virtualizedListRef}
                 scrollElementRef={mainRef}
@@ -513,6 +619,7 @@ export function MainContentBody({
                 onBulkAddToQueueClick={onBulkAddToQueueClick}
                 onBulkAddToPlaylist={onBulkAddToPlaylist}
                 onBulkCopyClick={onBulkCopyClick}
+                onBulkCopyToTelegramClick={onBulkCopyToTelegramClick}
                 hideRowMenus={hideListChrome}
                 hideRowColumns={hideListChrome}
                 sharedContext={sharedContext}
@@ -537,6 +644,8 @@ export function MainContentBody({
             </>
           )}
         </SkeletonTransition>
+      )}
+        </>
       )}
     </div>
   );

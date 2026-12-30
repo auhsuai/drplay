@@ -15,6 +15,7 @@ import type { RootSource } from "../utils/rootFolders";
 import { filterLanguageFromI18n } from "../search/filterQuery";
 import { useHhpandaGateEnabled } from "./useHhpandaGateEnabled";
 import { isHhpandaItem } from "../utils/hhpandaRoot";
+import { isRootAllowedByHhpandaGate } from "../utils/hhpandaGate";
 
 const GLOBAL_SEARCH_LIMIT = 500;
 
@@ -138,8 +139,8 @@ export function useDriveSearch(
   const hhpandaGateEnabled = useHhpandaGateEnabled();
   const visibleRoots = useMemo(
     () =>
-      rootFolders.filter(
-        (root) => hhpandaGateEnabled || root.source !== "hhpanda",
+      rootFolders.filter((root) =>
+        hhpandaGateEnabled ? true : isRootAllowedByHhpandaGate(root),
       ),
     [rootFolders, hhpandaGateEnabled],
   );

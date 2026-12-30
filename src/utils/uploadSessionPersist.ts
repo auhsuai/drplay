@@ -99,6 +99,18 @@ function rowFromJob(
           telegramPeerId: job.copy.peerId,
           telegramMessageId: job.copy.messageId,
           telegramAccountId: job.copy.accountId,
+          ...(job.copy.manifest === true ? { telegramManifest: true } : {}),
+        }
+      : {}),
+    ...(job.kind === "driveToTelegram" && job.driveToTelegram !== undefined
+      ? {
+          kind: "driveToTelegram" as const,
+          driveFileId: job.driveToTelegram.driveFileId,
+          driveResourceKey: job.driveToTelegram.resourceKey,
+          telegramPeerId: job.driveToTelegram.peerId,
+          telegramTopicId: job.driveToTelegram.topicId,
+          telegramTargetName: job.driveToTelegram.targetName,
+          telegramAccountId: job.driveToTelegram.accountId,
         }
       : {}),
     ...(failed
@@ -166,13 +178,18 @@ export function noteUploadProgress(job: UploadJob): void {
   // Same stale-event guard as `noteUploadSession` (P12d): a progress tick that
   // lands after the logout teardown discarded the job must not touch Dexie.
   if (!hasUploadJob(job.id)) return;
-  if (!sessionUris.has(job.id)) return;
+  // Drive -> Telegram copy rows exist from enqueue time and have no session URI;
+  // they still persist the byte counter so a restart restores the progress.
+  if (!sessionUris.has(job.id) && job.kind !== "driveToTelegram") return;
   const now = Date.now();
   const last = lastWriteAt.get(job.id) ?? 0;
   if (now - last < UPLOAD_SESSION_PERSIST_MS) return;
   lastWriteAt.set(job.id, now);
   void patchUploadSession(job.id, {
     uploadedBytes: clampBytes(job.uploaded, job.totalSize),
+    ...(job.kind === "driveToTelegram" && job.totalSize > 0
+      ? { totalSize: Math.floor(job.totalSize) }
+      : {}),
   });
 }
 

@@ -18,6 +18,7 @@ import { stopProSyncWorker } from "../../utils/proSyncManager";
 import { purgeServiceWorkerByteCache } from "../../utils/swByteCachePurge";
 import { discardAllUploads } from "../../utils/uploadQueue";
 import { clearTelegramCopySessions } from "../../utils/telegramCopy";
+import { clearDriveToTelegramCopySessions } from "../../utils/driveToTelegram";
 import { wipeUploadFolderMapsForUser } from "../../utils/uploadFolderMapStore";
 import { wipeUploadSessionsForUser } from "../../utils/uploadSessionStore";
 import { clearFullSyncCheckpoint } from "../../workers/fullSyncCheckpoint";
@@ -189,6 +190,14 @@ export async function runLogoutCleanup(deps: LogoutCleanupDeps): Promise<void> {
         `Telegram copy sessions wipe failed — continuing logout: ${classifyError(e)}`,
       );
     });
+    void clearDriveToTelegramCopySessions(loggingOutEmail).catch(
+      (e: unknown) => {
+        void logAuth(
+          "warn",
+          `Drive to Telegram copy sessions wipe failed — continuing logout: ${classifyError(e)}`,
+        );
+      },
+    );
     void wipeFileRowsForUser(loggingOutEmail).catch((e: unknown) => {
       void logAuth(
         "warn",
@@ -365,6 +374,12 @@ export async function runGooglePartialCleanup(
       void logAuth(
         "warn",
         `Telegram copy sessions wipe failed — continuing Google disconnect: ${classifyError(e)}`,
+      );
+    });
+    void clearDriveToTelegramCopySessions(googleEmail).catch((e: unknown) => {
+      void logAuth(
+        "warn",
+        `Drive to Telegram copy sessions wipe failed — continuing Google disconnect: ${classifyError(e)}`,
       );
     });
     void wipePersistedMetadataCacheForUser(googleEmail).catch((e: unknown) => {

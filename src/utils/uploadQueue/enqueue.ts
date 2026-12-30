@@ -4,6 +4,7 @@ import { markSkipped } from "../uploadJobState";
 import {
   createUploadJob,
   validateFileInput,
+  type DriveToTelegramTarget,
   type UploadConflictAction,
   type UploadFileInput,
   type UploadJob,
@@ -114,6 +115,7 @@ export interface TelegramCopyInput {
   mimeType?: string | undefined;
   totalSize?: number | undefined;
   accountId?: string | undefined;
+  manifest?: boolean | undefined;
   chunkSize?: number | undefined;
   uploaded?: number | undefined;
   startPaused?: boolean | undefined;
@@ -161,7 +163,12 @@ export function enqueueTelegramCopies(
       effectiveFileName: input.effectiveFileName,
       conflictAction: input.conflictAction,
       kind: "telegramCopy",
-      copy: { peerId: input.peerId, messageId: input.messageId, accountId },
+      copy: {
+        peerId: input.peerId,
+        messageId: input.messageId,
+        accountId,
+        ...(input.manifest === true ? { manifest: true } : {}),
+      },
     };
     if (input.resumeSessionUri) {
       adoptUploadSession(id, input.resumeSessionUri);
@@ -188,6 +195,130 @@ export function enqueueTelegramCopies(
   return ids;
 }
 
+export interface DriveToTelegramInput {
+  uploadId?: string | undefined;
+  driveFileId: string;
+  resourceKey?: string | undefined;
+  fileName: string;
+  mimeType?: string | undefined;
+  totalSize?: number | undefined;
+  /** Overrides the batch-level parent (search results/mixed folders). */
+  parentId?: string | undefined;
+  target: DriveToTelegramTarget;
+  /** Google account scope for the backend copy session. */
+  accountId?: string | undefined;
+  uploaded?: number | undefined;
+  startPaused?: boolean | undefined;
+  batchId?: string | undefined;
+  initialError?: UploadJob["error"] | undefined;
+}
+
+function hasQueuedDriveToTelegramDuplicate(
+  input: DriveToTelegramInput,
+  id: string,
+): boolean {
+  const target = input.target;
+  for (const job of jobs.values()) {
+    if (job.id === id) continue;
+    if (job.kind !== "driveToTelegram" || job.driveToTelegram === undefined) {
+      continue;
+    }
+    const data = job.driveToTelegram;
+    if (
+      data.driveFileId === input.driveFileId &&
+      data.peerId === target.peerId &&
+      (data.topicId ?? null) === (target.topicId ?? null)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Queues Google Drive -> Telegram copy jobs in the shared transfer queue. */
+export function enqueueDriveToTelegramCopies(
+  inputs: DriveToTelegramInput[],
+  parentId: string,
+): string[] {
+  const ids: string[] = [];
+  const batchId =
+    inputs.find((input) => input.batchId !== undefined)?.batchId ??
+    newUploadId();
+  for (const input of inputs) {
+    const id = input.uploadId ?? newUploadId();
+    if (hasQueuedDriveToTelegramDuplicate(input, id)) continue;
+    const accountId = input.accountId ?? getActiveGoogleAccountId();
+    const totalSize = input.totalSize ?? 0;
+    const initialError = input.initialError;
+    const target = input.target;
+    const job: UploadJob = {
+      id,
+      filePath: "",
+      parentId: input.parentId ?? parentId,
+      fileName: input.fileName,
+      mimeType: input.mimeType ?? "",
+      totalSize,
+      status: initialError ? "failed" : input.startPaused ? "paused" : "queued",
+      uploaded: input.uploaded ?? 0,
+      total: totalSize,
+      batchId: input.batchId ?? batchId,
+      relativePath: input.fileName,
+      speedBytesPerSec: undefined,
+      error: initialError,
+      kind: "driveToTelegram",
+      driveToTelegram: {
+        driveFileId: input.driveFileId,
+        resourceKey: input.resourceKey,
+        peerId: target.peerId,
+        topicId: target.topicId,
+        targetName: target.targetName,
+        accountId,
+      },
+    };
+    const existed = jobs.has(id);
+    jobs.set(id, job);
+    if (!existed) order.push(id);
+    pendingPreflight.delete(id);
+    ids.push(id);
+    persistQueuedUpload(job);
+  }
+  notifyUploadsNow();
+  pump();
+  return ids;
+}
+
+/** Retries a settled Drive -> Telegram copy under its existing id so the Rust
+ *  session store can answer Completed idempotently (or retry cleanly). */
+export async function retryDriveToTelegramJob(job: UploadJob): Promise<void> {
+  if (job.kind !== "driveToTelegram" || job.driveToTelegram === undefined) {
+    return;
+  }
+  const data = job.driveToTelegram;
+  const row = await getUploadSession(job.id);
+  enqueueDriveToTelegramCopies(
+    [
+      {
+        uploadId: job.id,
+        driveFileId: data.driveFileId,
+        resourceKey: data.resourceKey,
+        fileName: job.fileName,
+        mimeType: job.mimeType,
+        totalSize: job.totalSize,
+        parentId: job.parentId,
+        target: {
+          peerId: data.peerId,
+          topicId: data.topicId,
+          targetName: data.targetName,
+        },
+        accountId: data.accountId,
+        uploaded: row?.uploadedBytes,
+        batchId: job.batchId,
+      },
+    ],
+    job.parentId,
+  );
+}
+
 /** Retries a settled copy job under its existing id (Rust resumes its own
  *  persisted copy session by metadata key; the persisted row restores the
  *  resume marker that skips duplicate preflight). */
@@ -201,6 +332,7 @@ export async function retryTelegramCopyJob(job: UploadJob): Promise<void> {
         peerId: job.copy.peerId,
         messageId: job.copy.messageId,
         accountId: job.copy.accountId,
+        manifest: job.copy.manifest,
         fileName: job.fileName,
         mimeType: job.mimeType,
         totalSize: job.totalSize,

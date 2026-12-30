@@ -1,4 +1,5 @@
 import { captureError } from "./errorLog";
+import type { DriveTelegramCopyProgress } from "./driveToTelegram";
 import {
   forgetUploadSession,
   noteUploadProgress,
@@ -85,6 +86,37 @@ export function applyUploadProgress(
     noteUploadProgress(job);
   }
   notifyUploads(job.id);
+}
+
+/** Progress from a Drive -> Telegram copy job's own Channel: one file, so the
+ *  byte counters and speed map straight onto the row. `completed` is ignored
+ *  here because the start command's outcome resolves with the same result. */
+export function applyDriveToTelegramProgress(
+  job: UploadJob,
+  event: DriveTelegramCopyProgress,
+): void {
+  if (isTerminalStatus(job.status)) return;
+  if (event.stage === "uploading") {
+    job.uploaded = event.uploaded;
+    job.total = event.total;
+    if (event.total > 0) job.totalSize = event.total;
+    job.speedBytesPerSec = event.speedBytesPerSec ?? undefined;
+    if (event.partIndex !== undefined) job.partIndex = event.partIndex;
+    if (event.partCount !== undefined) job.partCount = event.partCount;
+    noteUploadProgress(job);
+    notifyUploads(job.id);
+    return;
+  }
+  if (event.stage === "sending") {
+    if (event.total > 0) {
+      job.total = event.total;
+      job.totalSize = event.total;
+    }
+    job.uploaded = job.total;
+    job.speedBytesPerSec = undefined;
+    noteUploadProgress(job);
+    notifyUploads(job.id);
+  }
 }
 
 /** Pause acknowledged by the engine: a paused job reports no speed. */

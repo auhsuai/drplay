@@ -16,13 +16,13 @@ import {
   type TelegramChat,
   type TelegramChatKind,
   type TelegramCommandError,
-  type TelegramLoginErrorCode,
 } from "../../utils/telegram";
 import {
   PRIMARY_BUTTON_CLASS,
   SECONDARY_BUTTON_CLASS,
 } from "../components/folderDialogButtonStyles";
 import { MODAL_BACKDROP_CLASS, ModalPortal } from "../components/ModalPortal";
+import { telegramCommandErrorText } from "../telegramCommandErrorText";
 import { FolderSearchInput } from "./FolderSearchInput";
 
 const TELEGRAM_DIALOG_SOURCE = "TelegramChannelDialog";
@@ -31,20 +31,6 @@ const INPUT_CLASS =
   "w-full bg-gray-100 dark:bg-[#25262a] hover:bg-gray-200/70 dark:hover:bg-[#2c2d32] focus:bg-gray-200 dark:focus:bg-[#2c2d32] text-gray-900 dark:text-white text-sm rounded-xl px-4 py-3 outline-none transition-all duration-300 placeholder:text-gray-400 dark:placeholder:text-gray-500";
 
 type LoadStatus = "loading" | "loaded" | "error";
-
-const LIST_ERROR_I18N_KEYS = {
-  not_configured: "telegram.errors.not_configured",
-  invalid_phone: "telegram.errors.generic",
-  invalid_code: "telegram.errors.generic",
-  code_expired: "telegram.errors.generic",
-  password_invalid: "telegram.errors.generic",
-  flood_wait: "telegram.errors.generic",
-  network: "telegram.errors.network",
-  sign_up_required: "telegram.errors.generic",
-  restart_required: "telegram.errors.restart_required",
-  server_error: "telegram.errors.server_error",
-  io_error: "telegram.errors.io_error",
-} as const satisfies Record<TelegramLoginErrorCode, string>;
 
 const KIND_I18N_KEYS = {
   channel: "telegram_channel.kind_channel",
@@ -69,17 +55,6 @@ function logDialogFailure(operation: string, reason: string): void {
     source: TELEGRAM_DIALOG_SOURCE,
     message: `telegram-channel-${operation}-failed: ${reason}`,
   });
-}
-
-function floodWaitSeconds(error: TelegramCommandError): number | null {
-  if (
-    error.retryAfterSecs === null ||
-    !Number.isFinite(error.retryAfterSecs) ||
-    error.retryAfterSecs <= 0
-  ) {
-    return null;
-  }
-  return Math.ceil(error.retryAfterSecs);
 }
 
 export function TelegramChannelDialog({
@@ -172,21 +147,7 @@ export function TelegramChannelDialog({
     });
   };
 
-  let errorText: string | null = null;
-  if (error !== null) {
-    if (error.code === "flood_wait") {
-      const seconds = floodWaitSeconds(error);
-      errorText =
-        seconds === null
-          ? t("telegram.errors.generic")
-          : t("telegram.errors.flood_wait", { seconds });
-    } else {
-      errorText =
-        error.code in LIST_ERROR_I18N_KEYS
-          ? t(LIST_ERROR_I18N_KEYS[error.code as TelegramLoginErrorCode])
-          : t("telegram.errors.generic");
-    }
-  }
+  const errorText = telegramCommandErrorText(t, error);
 
   return (
     <ModalPortal>

@@ -21,6 +21,7 @@ use hyper_util::rt::TokioIo;
 use super::response::{message_response, stream_response};
 use super::timing::{self, SharedTiming, TimingEnd, TimingRecord};
 use super::hhpanda::HhpandaStreamHub;
+use super::sieutamphim::SieutamphimStreamHub;
 use super::types::{ProxyBody, ProxyContext, TelegramStreamSource};
 pub(super) use super::types::RetryPolicy;
 use super::upstream::{build_upstream_url, fetch_upstream, is_valid_file_id};
@@ -82,6 +83,7 @@ pub(super) fn spawn_proxy_with_retry(
         capability,
         None,
         HhpandaStreamHub::new()?,
+        SieutamphimStreamHub::new()?,
         retry,
     )
 }
@@ -106,12 +108,14 @@ pub(crate) fn spawn_proxy_with_telegram(
         capability,
         telegram,
         HhpandaStreamHub::new()?,
+        SieutamphimStreamHub::new()?,
         RetryPolicy::default(),
     )
 }
 
-/// Production entry point: shares the HHPanda session hub with the Tauri
-/// commands (`hhpanda_open_stream` / `hhpanda_close_stream`).
+/// Test-only entry point kept for the HHPanda relay tests/live test: shares
+/// the HHPanda session hub and builds a private sieutamphim hub.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_proxy_with_telegram_and_hhpanda(
     sink: ErrorSink,
@@ -132,6 +136,35 @@ pub(crate) fn spawn_proxy_with_telegram_and_hhpanda(
         capability,
         telegram,
         hhpanda,
+        SieutamphimStreamHub::new()?,
+        RetryPolicy::default(),
+    )
+}
+
+/// Production entry point: shares both relay session hubs (HHPanda and
+/// sieutamphim) with the Tauri commands.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_proxy_with_telegram_and_relays(
+    sink: ErrorSink,
+    drive_base_url: String,
+    tokens: Arc<dyn TokenSource>,
+    upstream_headers_timeout: Duration,
+    upstream_body_idle_timeout: Duration,
+    capability: String,
+    telegram: Option<Arc<dyn TelegramStreamSource>>,
+    hhpanda: Arc<HhpandaStreamHub>,
+    sieutamphim: Arc<SieutamphimStreamHub>,
+) -> Result<u16, String> {
+    spawn_proxy_inner(
+        sink,
+        drive_base_url,
+        tokens,
+        upstream_headers_timeout,
+        upstream_body_idle_timeout,
+        capability,
+        telegram,
+        hhpanda,
+        sieutamphim,
         RetryPolicy::default(),
     )
 }
@@ -159,6 +192,34 @@ pub(super) fn spawn_proxy_with_hhpanda_and_retry(
         capability,
         telegram,
         hhpanda,
+        SieutamphimStreamHub::new()?,
+        retry,
+    )
+}
+
+/// Test entry point for the sieutamphim relay: injected signal hub, shrunk retry.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn spawn_proxy_with_sieutamphim_and_retry(
+    sink: ErrorSink,
+    drive_base_url: String,
+    tokens: Arc<dyn TokenSource>,
+    upstream_headers_timeout: Duration,
+    upstream_body_idle_timeout: Duration,
+    capability: String,
+    sieutamphim: Arc<SieutamphimStreamHub>,
+    retry: RetryPolicy,
+) -> Result<u16, String> {
+    spawn_proxy_inner(
+        sink,
+        drive_base_url,
+        tokens,
+        upstream_headers_timeout,
+        upstream_body_idle_timeout,
+        capability,
+        None,
+        HhpandaStreamHub::new()?,
+        sieutamphim,
         retry,
     )
 }
@@ -173,6 +234,7 @@ fn spawn_proxy_inner(
     capability: String,
     telegram: Option<Arc<dyn TelegramStreamSource>>,
     hhpanda: Arc<HhpandaStreamHub>,
+    sieutamphim: Arc<SieutamphimStreamHub>,
     retry: RetryPolicy,
 ) -> Result<u16, String> {
     // Bind synchronously so the port is live the moment spawn_proxy returns.
@@ -193,7 +255,9 @@ fn spawn_proxy_inner(
         headers_timeout: upstream_headers_timeout, body_idle_timeout: upstream_body_idle_timeout,
         telegram,
         hhpanda,
+        sieutamphim,
         telegram_offsets: std::sync::Mutex::new(std::collections::HashMap::new()),
+        virtual_caches: std::sync::Mutex::new(std::collections::HashMap::new()),
         retry,
     });
     // Ambient runtime: callers (the Tauri command, tests) are always inside
@@ -229,7 +293,13 @@ async fn accept_loop(listener: tokio::net::TcpListener, context: Arc<ProxyContex
 }
 
 async fn handle_request(request: Request<Incoming>, context: Arc<ProxyContext>) -> Response<ProxyBody> {
-    if request.method() != Method::GET {
+    // HEAD is accepted only by the sieutamphim (`stp/`) relay route; every
+    // other path keeps the GET-only contract and answers 405 exactly as before.
+    let is_head = request.method() == Method::HEAD;
+    let stp_head = is_head
+        && request.uri().path().starts_with("/stream/")
+        && request.uri().path().contains("/stp/");
+    if request.method() != Method::GET && !stp_head {
         return message_response(StatusCode::METHOD_NOT_ALLOWED, "only GET is supported");
     }
     // uri().path() already excludes the query string. A stream request must be
@@ -248,6 +318,12 @@ async fn handle_request(request: Request<Incoming>, context: Arc<ProxyContext>) 
     if capability != context.capability {
         return message_response(StatusCode::NOT_FOUND, UNKNOWN_PATH);
     }
+    if let Some(tail) = file_id.strip_prefix("vf/") {
+        let range = request.headers().get(header::RANGE).cloned();
+        let query = request.uri().query().map(str::to_string);
+        return super::virtual_file::handle_virtual_request(&context, tail, range, query.as_deref())
+            .await;
+    }
     if let Some(tail) = file_id.strip_prefix("tg/") {
         let range = request.headers().get(header::RANGE).cloned();
         let query = request.uri().query().map(str::to_string);
@@ -257,6 +333,13 @@ async fn handle_request(request: Request<Incoming>, context: Arc<ProxyContext>) 
     if let Some(tail) = file_id.strip_prefix("hh/") {
         let range = request.headers().get(header::RANGE).cloned();
         return super::hhpanda::handle_hhpanda_request(&context, tail, range).await;
+    }
+    if let Some(tail) = file_id.strip_prefix("stp/") {
+        let range = request.headers().get(header::RANGE).cloned();
+        return super::sieutamphim::handle_stp_request(&context, tail, range, is_head).await;
+    }
+    if is_head {
+        return message_response(StatusCode::METHOD_NOT_ALLOWED, "only GET is supported");
     }
     if !is_valid_file_id(file_id) {
         return message_response(StatusCode::BAD_REQUEST, "invalid file id");

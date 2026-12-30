@@ -19,6 +19,15 @@ import {
   isHhpandaSyntheticId,
   parseHhpandaShowFolderId,
 } from "./hhpandaRoot";
+import {
+  parseStpShowFolderId,
+  STP_ROOT_ID,
+} from "./sieutamphimRoot";
+import {
+  isSportsSyntheticId,
+  parseSportsMatchFolderId,
+  SPORTS_ROOT_ID,
+} from "./sportsRoot";
 
 const ANCESTRY_MODULE = "folderAncestry";
 const HISTORY_WALK_LIMIT = 20;
@@ -199,6 +208,43 @@ export async function resolveFolderAncestry(
         : [{ id: root.id, name: root.name }],
       complete: true,
     };
+  }
+  const stpShowSlug = parseStpShowFolderId(folderId);
+  if (stpShowSlug !== null) {
+    const root = rootFolders.find(
+      (candidate) =>
+        candidate.id === STP_ROOT_ID || candidate.source === "sieutamphim",
+    );
+    if (root === undefined) return { history: boundary(), complete: false };
+    return {
+      history: isMultiRoot
+        ? [
+            { id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME },
+            { id: root.id, name: root.name },
+          ]
+        : [{ id: root.id, name: root.name }],
+      complete: true,
+    };
+  }
+  const sportsMatchId = parseSportsMatchFolderId(folderId);
+  if (sportsMatchId !== null) {
+    const root = rootFolders.find(
+      (candidate) =>
+        candidate.id === SPORTS_ROOT_ID || candidate.source === "sports",
+    );
+    if (root === undefined) return { history: boundary(), complete: false };
+    return {
+      history: isMultiRoot
+        ? [
+            { id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME },
+            { id: root.id, name: root.name },
+          ]
+        : [{ id: root.id, name: root.name }],
+      complete: true,
+    };
+  }
+  if (isSportsSyntheticId(folderId)) {
+    return { history: boundary(), complete: false };
   }
   if (isHhpandaSyntheticId(folderId)) {
     return { history: boundary(), complete: false };
@@ -437,6 +483,31 @@ export function createFolderPathResolver(
         return joinFolderPathSegments([
           ...rootBoundaryHead(rootName),
           showSlug,
+          ...segments.slice().reverse(),
+        ]);
+      }
+      const stpShowSlug = parseStpShowFolderId(currentId);
+      if (stpShowSlug !== null) {
+        const stpRoot =
+          rootById.get(STP_ROOT_ID) ??
+          options.rootFolders.find((root) => root.source === "sieutamphim");
+        if (stpRoot === undefined) return undefined;
+        const rootName = nonEmptyName(stpRoot.name) ?? singleRootLabel;
+        return joinFolderPathSegments([
+          ...rootBoundaryHead(rootName),
+          stpShowSlug,
+          ...segments.slice().reverse(),
+        ]);
+      }
+      const sportsMatchId = parseSportsMatchFolderId(currentId);
+      if (sportsMatchId !== null) {
+        const sportsRoot =
+          rootById.get(SPORTS_ROOT_ID) ??
+          options.rootFolders.find((root) => root.source === "sports");
+        if (sportsRoot === undefined) return undefined;
+        const rootName = nonEmptyName(sportsRoot.name) ?? singleRootLabel;
+        return joinFolderPathSegments([
+          ...rootBoundaryHead(rootName),
           ...segments.slice().reverse(),
         ]);
       }

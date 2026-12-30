@@ -8,6 +8,8 @@ import { useDriveListing } from "./useDriveListing";
 import { useDriveStore } from "../store/driveStore";
 import { useAuthStore } from "../store/authStore";
 import { telegramTopicFolderId } from "../utils/telegramTrackMapping";
+import { classifyMediaKind } from "../utils/mediaKind";
+import { buildTrackProxyStreamUrl } from "../lib/mpvProtocol/streamUrl";
 
 const DB_NAME = "DrPlayDriveDB";
 const ROOT_ID = "telegram--1001";
@@ -260,6 +262,47 @@ describe("useDriveListing telegram roots", () => {
     );
     expect(byId.get(`${PEER_ID}:2`)?.title).toBe("#2");
     expect(byId.get(`${PEER_ID}:2`)?.trackInfo?.originalName).toBe("#2");
+    view.unmount();
+  });
+
+  it("maps a Telegram video document track to a playable video item with /tg/ URL", async () => {
+    await db.telegramTracks.put(
+      row(ACCOUNT_A, 42, {
+        title: "One Piece_0001_HD.mkv",
+        performer: "",
+        durationSecs: 0,
+        fileName: "One Piece_0001_HD.mkv",
+        fileSize: 310_000_000,
+      }),
+    );
+
+    const view = renderListing();
+    await waitFor(() => {
+      expect(view.result.current.isListingPending).toBe(false);
+    });
+    const item = view.result.current.items[0];
+    expect(item).toMatchObject({
+      id: `${PEER_ID}:42`,
+      title: "One Piece_0001_HD.mkv",
+      isFolder: false,
+      size: 310_000_000,
+      sourceKind: "telegram",
+    });
+    expect(item?.trackInfo).toMatchObject({
+      id: `${PEER_ID}:42`,
+      source: "telegram",
+      originalName: "One Piece_0001_HD.mkv",
+      size: 310_000_000,
+    });
+    const track = item?.trackInfo;
+    expect(track).toBeDefined();
+    if (track === undefined) throw new Error("expected trackInfo");
+    expect(classifyMediaKind(track.originalName ?? track.title)).toBe(
+      "video",
+    );
+    expect(buildTrackProxyStreamUrl(track, 45678, "cap-1")).toBe(
+      "http://127.0.0.1:45678/stream/cap-1/tg/-1001/42?ext=mkv",
+    );
     view.unmount();
   });
 

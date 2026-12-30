@@ -1,0 +1,747 @@
+{
+ "Ts": 1798560304,
+ "Stages": [
+  {
+   "Sid": "25545",
+   "Snm": "Premier League",
+   "Scd": "premier-league",
+   "Cnm": "England",
+   "CnmT": "england",
+   "Csnm": "England",
+   "Ccd": "england",
+   "CompId": "65",
+   "CompN": "Premier League",
+   "CompUrlName": "premier-league",
+   "CompD": "England",
+   "CompST": "England",
+   "Scu": 0,
+   "badgeUrl": "premier-league-2024.png",
+   "firstColor": "3F1152",
+   "Feed": {
+    "Id": "cp:65",
+    "Items": [
+     "cp:65-a:4537377",
+     "cp:65-a:4536533",
+     "cp:65-a:4537751",
+     "cp:65-a:4538008",
+     "cp:65-a:4538005"
+    ]
+   },
+   "Events": [
+    {
+     "Eid": "1793700",
+     "Pids": {
+      "112": "SBTE_2_1028072677",
+      "8": "1793700",
+      "29": "1793700"
+     },
+     "Media": {
+      "112": [
+       {
+        "eventId": "NOW",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "now-take-2.png",
+        "allowedCountries": [
+         "IE"
+        ]
+       },
+       {
+        "eventId": "FuboTV",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "fubo.png",
+        "allowedCountries": [
+         "CA",
+         "US"
+        ]
+       },
+       {
+        "eventId": "DAZN",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "dazn.png",
+        "allowedCountries": [
+         "CA"
+        ]
+       },
+       {
+        "eventId": "FOX",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "allowedCountries": [
+         "MX"
+        ]
+       },
+       {
+        "eventId": "FOX One",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "allowedCountries": [
+         "MX"
+        ]
+       },
+       {
+        "eventId": "Peacock",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "allowedCountries": [
+         "US",
+         "US"
+        ]
+       },
+       {
+        "eventId": "Sky Sports+",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "sky-sports-plus.png",
+        "allowedCountries": [
+         "IE",
+         "GB"
+        ]
+       }
+      ],
+      "29": [
+       {
+        "streamhls": "https://livesportradio.com/global/reeng5/playlist.m3u8",
+        "deniedCountries": [],
+        "ageRestricted": "false",
+        "beforeStartTime": 5,
+        "afterEndTime": 15
+       }
+      ]
+     },
+     "T1": [
+      {
+       "ID": "2871",
+       "Nm": "Hull City",
+       "Img": "enet/8667.png",
+       "NewsTag": "/team/hull-2022062716001253418-116/",
+       "Abr": "HUL",
+       "Fc": "F18A01",
+       "Sc": "000000"
+      }
+     ],
+     "T2": [
+      {
+       "ID": "3143",
+       "Nm": "Leeds United",
+       "Img": "enet/8463.png",
+       "NewsTag": "/team/leeds-2021020913320920836-83/",
+       "Abr": "LEE",
+       "Fc": "FDFDFD",
+       "Sc": "FFCD00"
+      }
+     ],
+     "Eps": "NS",
+     "Esid": 1,
+     "Epr": 0,
+     "Ecov": 0,
+     "ErnInf": "18",
+     "Et": 1,
+     "Esd": 20261229193000,
+     "EO": 899530791,
+     "EOX": 899530791,
+     "Spid": 1,
+     "Pid": 8
+    },
+    {
+     "Eid": "1793707",
+     "Pids": {
+      "112": "SBTE_2_1028072683",
+      "8": "1793707",
+      "29": "1793707"
+     },
+     "Media": {
+      "29": [
+       {
+        "streamhls": "https://livesportradio.com/global/reeng6/playlist.m3u8",
+        "deniedCountries": [],
+        "ageRestricted": "false",
+        "beforeStartTime": 5,
+        "afterEndTime": 15
+       }
+      ],
+      "112": [
+       {
+        "eventId": "NOW",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "now-take-2.png",
+        "allowedCountries": [
+         "IE"
+        ]
+       },
+       {
+        "eventId": "FuboTV",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "fubo.png",
+        "allowedCountries": [
+         "CA",
+         "US"
+        ]
+       },
+       {
+        "eventId": "DAZN",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "dazn.png",
+        "allowedCountries": [
+         "CA"
+        ]
+       },
+       {
+        "eventId": "FOX One",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "allowedCountries": [
+         "MX"
+        ]
+       },
+       {
+        "eventId": "FOX+",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "allowedCountries": [
+         "MX"
+        ]
+       },
+       {
+        "eventId": "Peacock",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "allowedCountries": [
+         "US",
+         "US"
+        ]
+       },
+       {
+        "eventId": "Sky Sports Main Event",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "skysports.png",
+        "allowedCountries": [
+         "IE",
+         "GB"
+        ]
+       }
+      ]
+     },
+     "T1": [
+      {
+       "ID": "3339",
+       "Nm": "Tottenham Hotspur",
+       "Img": "teambadge/tottenham-hotspur-2024.png",
+       "NewsTag": "/team/tottenham-2021020913320920836-89/",
+       "Abr": "TOT",
+       "Fc": "132257",
+       "Sc": "FDFDFD"
+      }
+     ],
+     "T2": [
+      {
+       "ID": "2918",
+       "Nm": "Brighton",
+       "Img": "enet/10204.png",
+       "NewsTag": "/team/brighton-2021020913320920836-134/",
+       "Abr": "BHA",
+       "Fc": "0057B8",
+       "Sc": "FDFDFD"
+      }
+     ],
+     "Eps": "NS",
+     "Esid": 1,
+     "Epr": 0,
+     "Ecov": 0,
+     "ErnInf": "18",
+     "Et": 1,
+     "Esd": 20261229193000,
+     "EO": 899530791,
+     "EOX": 899530791,
+     "Spid": 1,
+     "Pid": 8
+    },
+    {
+     "Eid": "1793696",
+     "Pids": {
+      "29": "1793696",
+      "112": "SBTE_2_1028072778",
+      "8": "1793696"
+     },
+     "Media": {
+      "112": [
+       {
+        "eventId": "NOW",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "now-take-2.png",
+        "allowedCountries": [
+         "IE"
+        ]
+       },
+       {
+        "eventId": "TNT",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "allowedCountries": [
+         "MX"
+        ]
+       },
+       {
+        "eventId": "FuboTV",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "fubo.png",
+        "allowedCountries": [
+         "CA",
+         "US"
+        ]
+       },
+       {
+        "eventId": "DAZN",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "dazn.png",
+        "allowedCountries": [
+         "CA"
+        ]
+       },
+       {
+        "eventId": "HBO Max",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "tnt-hbo-max.png",
+        "allowedCountries": [
+         "MX"
+        ]
+       },
+       {
+        "eventId": "Sky Sports Premier League",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "skysports.png",
+        "allowedCountries": [
+         "IE",
+         "GB"
+        ]
+       }
+      ],
+      "29": [
+       {
+        "streamhls": "https://livesportradio.com/global/reeng7/playlist.m3u8",
+        "deniedCountries": [],
+        "ageRestricted": "false",
+        "beforeStartTime": 5,
+        "afterEndTime": 15
+       }
+      ]
+     },
+     "T1": [
+      {
+       "ID": "2917",
+       "Nm": "Everton",
+       "Img": "enet/8668.png",
+       "NewsTag": "/team/everton-2021020913320920836-96/",
+       "Abr": "EVE",
+       "Fc": "003399",
+       "Sc": "FDFDFD"
+      }
+     ],
+     "T2": [
+      {
+       "ID": "12633",
+       "Nm": "Manchester City",
+       "Img": "enet/8456.png",
+       "NewsTag": "/team/manchester-city-2021020913320920836-104/",
+       "Abr": "MCI",
+       "Fc": "6CABDD",
+       "Sc": "FDFDFD"
+      }
+     ],
+     "Eps": "NS",
+     "Esid": 1,
+     "Epr": 0,
+     "Ecov": 0,
+     "ErnInf": "18",
+     "Et": 1,
+     "Esd": 20261229201500,
+     "EO": 899530791,
+     "EOX": 899530791,
+     "Spid": 1,
+     "Pid": 8
+    }
+   ],
+   "Games": {
+    "p6": [
+     {
+      "id": "681334bd5a041059deb5b7ae",
+      "status": "ACTIVE",
+      "closeTime": 1798902000000,
+      "allowedCountries": [
+       "NG"
+      ]
+     }
+    ],
+    "ls6": [
+     {
+      "id": "679a5dc64c58a24929681a30",
+      "status": "ACTIVE",
+      "closeTime": 1798902000000,
+      "allowedCountries": [
+       "GB",
+       "IE"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "Sid": "25615",
+   "Snm": "Championship",
+   "Scd": "championship",
+   "Cnm": "England",
+   "CnmT": "england",
+   "Csnm": "England",
+   "Ccd": "england",
+   "CompId": "70",
+   "CompN": "Championship",
+   "CompUrlName": "championship",
+   "CompD": "England",
+   "CompST": "England",
+   "Scu": 0,
+   "badgeUrl": "england-championship.png",
+   "firstColor": "B90B2F",
+   "Feed": {
+    "Id": "cp:70",
+    "Items": [
+     "cp:70-a:4538029",
+     "cp:70-a:4537966",
+     "cp:70-a:4534015",
+     "cp:70-a:4537949",
+     "cp:70-a:4537842"
+    ]
+   },
+   "Events": [
+    {
+     "Eid": "1802608",
+     "Pids": {
+      "112": "SBTE_2_1028142886",
+      "8": "1802608"
+     },
+     "Media": {
+      "112": [
+       {
+        "eventId": "NOW",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "now-take-2.png",
+        "allowedCountries": [
+         "IE"
+        ]
+       },
+       {
+        "eventId": "FuboTV",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "fubo.png",
+        "allowedCountries": [
+         "CA"
+        ]
+       },
+       {
+        "eventId": "DAZN",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "dazn.png",
+        "allowedCountries": [
+         "CA"
+        ]
+       },
+       {
+        "eventId": "Disney+",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "allowedCountries": [
+         "MX"
+        ]
+       },
+       {
+        "eventId": "ESPN",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "espn.png",
+        "allowedCountries": [
+         "MX"
+        ]
+       },
+       {
+        "eventId": "Paramount+",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "allowedCountries": [
+         "US",
+         "US"
+        ]
+       },
+       {
+        "eventId": "Sky Sports Football",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "skysports.png",
+        "allowedCountries": [
+         "IE",
+         "GB"
+        ]
+       },
+       {
+        "eventId": "Sky Sports+ App",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "sky-sports-plus.png",
+        "allowedCountries": [
+         "IE",
+         "GB"
+        ]
+       }
+      ]
+     },
+     "T1": [
+      {
+       "ID": "4532",
+       "Nm": "Wrexham",
+       "Img": "teambadge/wrexham-afc-2024.png",
+       "NewsTag": "/team/wrexham-2021020913320920836-2412/",
+       "Abr": "WRE",
+       "Fc": "e62e29",
+       "Sc": "FDFDFD"
+      }
+     ],
+     "T2": [
+      {
+       "ID": "2770",
+       "Nm": "Blackburn Rovers",
+       "Img": "enet/8655.png",
+       "NewsTag": "/team/blackburn-2021020913320920836-95/",
+       "Abr": "BLA",
+       "Fc": "009EE0",
+       "Sc": "FDFDFD"
+      }
+     ],
+     "Eps": "NS",
+     "Esid": 1,
+     "Epr": 0,
+     "Ecov": 0,
+     "ErnInf": "24",
+     "Et": 1,
+     "Esd": 20261229180000,
+     "EO": 899465255,
+     "EOX": 899465255,
+     "Spid": 1,
+     "Pid": 8
+    },
+    {
+     "Eid": "1802598",
+     "Pids": {
+      "112": "SBTE_2_1028142841",
+      "8": "1802598"
+     },
+     "Media": {
+      "112": [
+       {
+        "eventId": "NOW",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "now-take-2.png",
+        "allowedCountries": [
+         "IE"
+        ]
+       },
+       {
+        "eventId": "Paramount+",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "allowedCountries": [
+         "US",
+         "US"
+        ]
+       },
+       {
+        "eventId": "Sky Sports+ App",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "sky-sports-plus.png",
+        "allowedCountries": [
+         "IE",
+         "GB"
+        ]
+       }
+      ]
+     },
+     "T1": [
+      {
+       "ID": "3016",
+       "Nm": "Bristol City",
+       "Img": "enet/8427.png",
+       "NewsTag": "/team/bristol-city-2022062716001253418-140/",
+       "Abr": "BRC",
+       "Fc": "E21A23",
+       "Sc": "FDFDFD"
+      }
+     ],
+     "T2": [
+      {
+       "ID": "3005",
+       "Nm": "Stoke City",
+       "Img": "teambadge/stoke-city-fc-2026.png",
+       "NewsTag": "/team/stoke-2022062716001253418-117/",
+       "Abr": "STO",
+       "Fc": "E03A3E",
+       "Sc": "FDFDFD"
+      }
+     ],
+     "Eps": "NS",
+     "Esid": 1,
+     "Epr": 0,
+     "Ecov": 0,
+     "ErnInf": "24",
+     "Et": 1,
+     "Esd": 20261229194500,
+     "EO": 899465255,
+     "EOX": 899465255,
+     "Spid": 1,
+     "Pid": 8
+    }
+   ]
+  },
+  {
+   "Sid": "26043",
+   "Snm": "Premier League",
+   "Scd": "premier-league",
+   "Cnm": "Egypt",
+   "CnmT": "egypt",
+   "Csnm": "Egypt",
+   "Ccd": "egypt",
+   "CompId": "94",
+   "CompN": "Premier League",
+   "CompUrlName": "premier-league",
+   "CompD": "Egypt",
+   "CompST": "Egypt",
+   "Scu": 0,
+   "Feed": {
+    "Id": "cp:94",
+    "Items": [
+     "cp:94-a:1769961728643"
+    ]
+   },
+   "Events": [
+    {
+     "Eid": "1857595",
+     "Pids": {
+      "112": "SBTE_2_1028652553",
+      "8": "1857595"
+     },
+     "Media": {
+      "112": [
+       {
+        "eventId": "amk4xiko2on3acsmvcs2co5jo",
+        "provider": "UNKNOWN_PROVIDER",
+        "type": "LIVE_STREAMING",
+        "allowedCountries": [
+         "GB",
+         "IE"
+        ]
+       }
+      ]
+     },
+     "Tr1": "0",
+     "Tr2": "0",
+     "Trh1": "0",
+     "Trh2": "0",
+     "Tr1OR": "0",
+     "Tr2OR": "0",
+     "T1": [
+      {
+       "ID": "4325",
+       "Nm": "El Geish",
+       "Img": "enet/101747.png",
+       "Abr": "ELG"
+      }
+     ],
+     "T2": [
+      {
+       "ID": "102109",
+       "Nm": "Ceramica Cleopatra",
+       "Img": "enet/608449.png",
+       "Abr": "CER"
+      }
+     ],
+     "Eps": "HT",
+     "Esid": 10,
+     "Epr": 1,
+     "Ecov": 0,
+     "ErnInf": "13",
+     "Et": 1,
+     "Esd": 20261229150000,
+     "EO": 807158127,
+     "EOX": 807158127,
+     "Spid": 1,
+     "Pid": 8
+    },
+    {
+     "Eid": "1857594",
+     "Pids": {
+      "112": "SBTE_2_1028652516",
+      "8": "1857594"
+     },
+     "Media": {
+      "112": [
+       {
+        "eventId": "alttighs79y7fdvor9p1u3g2c",
+        "provider": "UNKNOWN_PROVIDER",
+        "type": "LIVE_STREAMING",
+        "allowedCountries": [
+         "GB",
+         "IE"
+        ]
+       }
+      ]
+     },
+     "Tr1": "1",
+     "Tr2": "1",
+     "Trh1": "1",
+     "Trh2": "1",
+     "Tr1OR": "1",
+     "Tr2OR": "1",
+     "T1": [
+      {
+       "ID": "4284",
+       "Nm": "Wadi Degla FC",
+       "Img": "enet/205190.png",
+       "Abr": "WAD"
+      }
+     ],
+     "T2": [
+      {
+       "ID": "237796",
+       "Nm": "Asyut Petroleum",
+       "Img": "enet/139526.png",
+       "Abr": "ASY"
+      }
+     ],
+     "Eps": "HT",
+     "Esid": 10,
+     "Epr": 1,
+     "Ecov": 0,
+     "ErnInf": "Regular Season",
+     "Et": 1,
+     "Esd": 20261229150000,
+     "EO": 807158127,
+     "EOX": 807158127,
+     "Spid": 1,
+     "Pid": 8
+    }
+   ]
+  }
+ ]
+}

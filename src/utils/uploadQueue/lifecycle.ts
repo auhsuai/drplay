@@ -13,7 +13,11 @@ import { resetUploadConflictCoordinatorForTests } from "../uploadConflictCoordin
 import { resetPathGatesForTests } from "../uploadPathGate";
 import { resetUploadSessionPersistForTests } from "../uploadSessionPersist";
 import { getUploadSession } from "../uploadSessionStore";
-import { enqueueUploads, retryTelegramCopyJob } from "./enqueue";
+import {
+  enqueueUploads,
+  retryDriveToTelegramJob,
+  retryTelegramCopyJob,
+} from "./enqueue";
 import {
   jobs,
   order,
@@ -126,6 +130,10 @@ export function discardAllUploads(): void {
 export async function retryJob(job: UploadJob): Promise<void> {
   if (job.kind === "telegramCopy") {
     await retryTelegramCopyJob(job);
+    return;
+  }
+  if (job.kind === "driveToTelegram") {
+    await retryDriveToTelegramJob(job);
     return;
   }
   const row = await getUploadSession(job.id);

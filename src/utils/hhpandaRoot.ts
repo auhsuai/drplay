@@ -6,6 +6,20 @@ import {
 } from "./driveConstants";
 import { HHPANDA_ROOT_SOURCE } from "./hhpandaGate";
 import type { RootCapabilities, RootFolder } from "./rootFolders";
+import {
+  buildStpRootFolder,
+  isStpRoot,
+  isStpSyntheticId,
+  isStpTrack,
+  STP_ROOT_SOURCE,
+} from "./sieutamphimRoot";
+import {
+  buildSportsRootFolder,
+  isSportsRoot,
+  isSportsSyntheticId,
+  isSportsTrack,
+  SPORTS_ROOT_SOURCE,
+} from "./sportsRoot";
 
 // Hidden HHPanda virtual root: injected into the live root list only while the
 // gate is enabled, never persisted to localStorage/Drive config.
@@ -89,19 +103,27 @@ export function parseHhpandaEpisodeId(
   return { slug, ep };
 }
 
-/** True for every synthetic id/root owned by HHPanda — never send to Drive. */
+/**
+ * True for every synthetic id/root owned by HHPanda, SieuTamPhim OR Sports —
+ * never send to Drive. Legacy name kept so every shared guard covers all
+ * hidden sources under the common gate.
+ */
 export function isHhpandaSyntheticId(id: string | null | undefined): boolean {
   if (typeof id !== "string" || id === "") return false;
   return (
     id === HHPANDA_ROOT_ID ||
     id.startsWith(HHPANDA_SHOW_FOLDER_PREFIX) ||
     id.startsWith(HHPANDA_EPISODE_ID_PREFIX) ||
-    id.startsWith(HHPANDA_LEGACY_ID_PREFIX)
+    id.startsWith(HHPANDA_LEGACY_ID_PREFIX) ||
+    isStpSyntheticId(id) ||
+    isSportsSyntheticId(id)
   );
 }
 
 export function stripHhpandaRoots(roots: readonly RootFolder[]): RootFolder[] {
-  return roots.filter((root) => !isHhpandaRoot(root));
+  return roots.filter(
+    (root) => !isHhpandaRoot(root) && !isStpRoot(root) && !isSportsRoot(root),
+  );
 }
 
 export function withHhpandaRoot(
@@ -111,7 +133,12 @@ export function withHhpandaRoot(
 ): RootFolder[] {
   const real = stripHhpandaRoots(roots);
   if (!gateEnabled) return real;
-  return [...real, buildHhpandaRootFolder(name)];
+  return [
+    ...real,
+    buildHhpandaRootFolder(name),
+    buildStpRootFolder(),
+    buildSportsRootFolder(),
+  ];
 }
 
 export interface HhpandaGateFallbackTarget {
@@ -157,10 +184,18 @@ export function isHhpandaTrack(track: {
   id?: string | undefined;
   source?: string | undefined;
   hhpanda?: unknown;
+  stp?: unknown;
+  sports?: unknown;
 }): boolean {
   return (
     track.source === HHPANDA_ROOT_SOURCE ||
+    track.source === STP_ROOT_SOURCE ||
+    track.source === SPORTS_ROOT_SOURCE ||
     track.hhpanda !== undefined ||
+    track.stp !== undefined ||
+    track.sports !== undefined ||
+    isStpTrack(track) ||
+    isSportsTrack(track) ||
     (typeof track.id === "string" && isHhpandaSyntheticId(track.id))
   );
 }
@@ -173,7 +208,11 @@ export function isHhpandaItem(item: {
 }): boolean {
   if (
     item.sourceKind === HHPANDA_ROOT_SOURCE ||
-    item.trackInfo?.source === HHPANDA_ROOT_SOURCE
+    item.sourceKind === STP_ROOT_SOURCE ||
+    item.sourceKind === SPORTS_ROOT_SOURCE ||
+    item.trackInfo?.source === HHPANDA_ROOT_SOURCE ||
+    item.trackInfo?.source === STP_ROOT_SOURCE ||
+    item.trackInfo?.source === SPORTS_ROOT_SOURCE
   ) {
     return true;
   }

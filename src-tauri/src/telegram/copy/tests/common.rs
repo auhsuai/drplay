@@ -33,6 +33,7 @@ pub(super) fn copy_request(copy_id: &str) -> TelegramCopyRequest {
         account_id: "user@example.com".to_string(),
         peer_id: PEER.to_string(),
         message_id: MSG,
+        manifest_message_id: None,
         parent_id: "folder-1".to_string(),
         token: "tok".to_string(),
         conflict_action: TelegramCopyConflictAction::Ask,

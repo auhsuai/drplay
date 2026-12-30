@@ -6,11 +6,14 @@ import type { SongCardMeta } from "../../hooks/useSongCardMetadata";
 import { UnknownValue } from "../../../components/UnknownValue";
 import { formatDuration } from "../../utils/formatDuration";
 import { getListFieldValue } from "../listFieldRegistry";
+import { manifestErrorKey } from "../../../../utils/telegramManifest";
 
 // The subtitle row under the filename (folder label, or a file's
 // "artist • duration"): one shared slot so the two branches cannot drift.
 const SUBTITLE_ROW_CLASS =
   "flex items-center gap-2 text-[13px] text-gray-500 dark:text-gray-400 mt-0.5 min-w-0";
+const NEW_BADGE_CLASS =
+  "shrink-0 rounded-full bg-brand-primary/10 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-brand-text dark:bg-brand-primary/20";
 
 interface SongCardSubtitleProps {
   item: DriveItem;
@@ -56,20 +59,82 @@ export function SongCardSubtitle({
           value: getListFieldValue(fieldId, { item, meta, t }),
         }))
       : [];
+  const isNewHhpanda =
+    !item.isFolder && item.trackInfo?.hhpanda?.isNew === true;
+  const hhpandaNewCount = item.isFolder ? (item.hhpandaNewCount ?? 0) : 0;
+  const isNewStp = !item.isFolder && item.trackInfo?.stp?.isNew === true;
+  const stpNewCount = item.isFolder ? (item.stpNewCount ?? 0) : 0;
+  const manifest = item.trackInfo?.telegramManifest;
+  const manifestText =
+    manifest === undefined
+      ? ""
+      : manifest.status === "incomplete"
+        ? t("telegram.manifest.status_incomplete", {
+            missing: manifest.missingCount,
+            corrupt: manifest.corruptCount,
+          })
+        : manifest.status === "invalid"
+          ? `${t("telegram.manifest.status_invalid")}: ${t(
+              manifestErrorKey(manifest.errorCode),
+            )}`
+          : t("telegram.manifest.status_ok", { parts: manifest.partCount });
   return item.isFolder ? (
     <div className={SUBTITLE_ROW_CLASS}>
       <span className="truncate">
         {needsLogin ? t("drive.needs_login") : t("drive.folders")}
       </span>
+      {hhpandaNewCount > 0 ? (
+        <span
+          data-testid="hhpanda-show-new-badge"
+          className={NEW_BADGE_CLASS}
+        >
+          {t("hhpanda.badge.new_count", { count: hhpandaNewCount })}
+        </span>
+      ) : null}
+      {stpNewCount > 0 ? (
+        <span data-testid="stp-show-new-badge" className={NEW_BADGE_CLASS}>
+          {t("stp.badge.new_count", { count: stpNewCount })}
+        </span>
+      ) : null}
     </div>
   ) : metadataEntries.length > 0 ||
     subtitle !== "" ||
-    trimmedFilePath !== "" ? (
+    trimmedFilePath !== "" ||
+    manifestText !== "" ||
+    isNewHhpanda ||
+    isNewStp ? (
     // One line: configured metadata fields joined by " · " when
     // any are chosen, else the existing "artist • duration" (or
     // whichever half is known), followed by the containing-folder
     // path on search file rows.
     <div data-testid="song-card-subtitle" className={SUBTITLE_ROW_CLASS}>
+      {isNewHhpanda ? (
+        <span
+          data-testid="hhpanda-episode-new-badge"
+          className={NEW_BADGE_CLASS}
+        >
+          {t("hhpanda.badge.new_episode")}
+        </span>
+      ) : null}
+      {isNewStp ? (
+        <span data-testid="stp-episode-new-badge" className={NEW_BADGE_CLASS}>
+          {t("stp.badge.new_episode")}
+        </span>
+      ) : null}
+      {manifestText !== "" ? (
+        <span
+          data-testid="song-card-manifest-status"
+          className={`truncate text-[11px] font-medium ${
+            manifest?.status === "invalid"
+              ? "text-red-600 dark:text-red-400"
+              : manifest?.status === "incomplete"
+                ? "text-amber-600 dark:text-amber-400"
+                : "text-gray-500 dark:text-gray-400"
+          }`}
+        >
+          {manifestText}
+        </span>
+      ) : null}
       {metadataEntries.length > 0 ? (
         <span
           data-testid="song-card-metadata-line"

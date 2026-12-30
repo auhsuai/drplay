@@ -22,11 +22,13 @@
 
 export { cancelJob, pauseJob, resumeJob } from "./controls";
 export {
+  enqueueDriveToTelegramCopies,
   enqueueTelegramCopies,
   enqueueUploads,
+  retryDriveToTelegramJob,
   retryTelegramCopyJob,
 } from "./enqueue";
-export type { TelegramCopyInput } from "./enqueue";
+export type { DriveToTelegramInput, TelegramCopyInput } from "./enqueue";
 export {
   clearFinishedJobs,
   discardAllUploads,
@@ -38,8 +40,13 @@ export {
   retryJob,
 } from "./lifecycle";
 export { subscribeUploads } from "../uploadEvents";
-export { MAX_UPLOAD_FILE_BYTES, UPLOAD_ERROR_CODES } from "../uploadJobTypes";
+export {
+  MAX_UPLOAD_FILE_BYTES,
+  UPLOAD_ERROR_CODES,
+} from "../uploadJobTypes";
 export type {
+  DriveToTelegramJobData,
+  DriveToTelegramTarget,
   UploadConflictAction,
   UploadErrorCode,
   UploadFileInput,

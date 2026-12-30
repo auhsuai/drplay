@@ -108,11 +108,30 @@ export function UploadJobRow({ job, t }: UploadJobRowProps) {
     >
       <div className="flex items-center gap-2 px-3 py-2">
         <FileTypeIcon mimeType={job.mimeType} />
-        <span
-          className="flex-1 min-w-0 truncate text-sm text-gray-900 dark:text-white"
-          title={job.fileName}
-        >
-          {job.fileName}
+        <span className="flex-1 min-w-0 flex flex-col" title={job.fileName}>
+          <span className="truncate text-sm text-gray-900 dark:text-white">
+            {job.fileName}
+          </span>
+          {job.driveToTelegram !== undefined && (
+            <span
+              data-testid={`upload-job-${job.id}-target`}
+              className="truncate text-xs text-gray-500 dark:text-gray-400"
+              title={job.driveToTelegram.targetName}
+            >
+              → {job.driveToTelegram.targetName}
+            </span>
+          )}
+          {job.partIndex !== undefined && job.partCount !== undefined && (
+            <span
+              data-testid={`upload-job-${job.id}-part`}
+              className="truncate text-xs text-gray-500 dark:text-gray-400"
+            >
+              {t("upload.part_progress", {
+                index: job.partIndex,
+                total: job.partCount,
+              })}
+            </span>
+          )}
         </span>
         <span
           data-testid={`upload-job-${job.id}-size`}

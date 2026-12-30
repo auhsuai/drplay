@@ -47,8 +47,32 @@ export type TelegramTransferErrorCode =
   | "io"
   | "http_status";
 
+export type TelegramManifestErrorCode =
+  | "manifest_too_large"
+  | "manifest_unreadable"
+  | "invalid_json"
+  | "unsupported_schema"
+  | "unsupported_version"
+  | "invalid_manifest"
+  | "empty_parts"
+  | "too_many_parts"
+  | "invalid_part_index"
+  | "invalid_part_size"
+  | "invalid_part_sha256"
+  | "invalid_part_message_id"
+  | "duplicate_part_message_id"
+  | "part_name_mismatch"
+  | "total_size_mismatch"
+  | "invalid_sha256"
+  | "invalid_total_size"
+  | "invalid_original_name"
+  | "manifest_not_found"
+  | "manifest_incomplete";
+
 export type TelegramErrorCode =
-  TelegramLoginErrorCode | TelegramTransferErrorCode;
+  | TelegramLoginErrorCode
+  | TelegramTransferErrorCode
+  | TelegramManifestErrorCode;
 
 export interface TelegramProfile {
   id: number;
@@ -111,6 +135,8 @@ export interface TelegramAudioTrack {
    * `modifiedTime` (Unix seconds: edit_date if present, else date).
    */
   modifiedTime: string | null;
+  /** Document MIME type when known (video/audio document pass). */
+  mimeType?: string | null | undefined;
 }
 
 export interface TelegramAudioPage {
@@ -137,8 +163,18 @@ export interface TelegramDownloadRequest {
   downloadId: string;
   peerId: string;
   messageId: number;
+  manifestMessageId?: number;
   destPath: string;
   expectedSize?: number;
+}
+
+export interface TelegramManifestPrepareResult {
+  peerId: string;
+  messageId: number;
+  originalName: string;
+  totalSize: number;
+  mimeType: string;
+  partCount: number;
 }
 
 export interface TelegramDownloadResult {
@@ -161,4 +197,46 @@ export interface TelegramAudioPageOptions {
   offsetId?: number | null;
   minId?: number | null;
   topicId?: number | null;
+}
+
+export type TelegramManifestStatus = "ok" | "incomplete" | "invalid";
+
+export type TelegramManifestPartStatusKind = "ok" | "missing" | "corrupt";
+
+export interface TelegramManifestPartStatus {
+  index: number;
+  fileName: string;
+  size: number;
+  sha256: string;
+  messageId: number;
+  status: TelegramManifestPartStatusKind;
+  reason: string | null;
+}
+
+export interface TelegramManifestItem {
+  peerId: string;
+  messageId: number;
+  topicId: number | null;
+  fileName: string;
+  /** ISO-8601 converted from the backend's Unix seconds, like audio tracks. */
+  modifiedTime: string | null;
+  status: TelegramManifestStatus;
+  errorCode: string | null;
+  errorDetail: string | null;
+  originalName: string | null;
+  totalSize: number;
+  mimeType: string | null;
+  sha256: string | null;
+  manifestPeerId: string | null;
+  manifestTopicId: number | null;
+  createdAt: string | null;
+  parts: TelegramManifestPartStatus[];
+  partMessageIds: number[];
+}
+
+export interface TelegramManifestPage {
+  manifests: TelegramManifestItem[];
+  /** Media documents found by the same document-filter pass. */
+  mediaTracks?: TelegramAudioTrack[] | undefined;
+  nextOffsetId: number | null;
 }

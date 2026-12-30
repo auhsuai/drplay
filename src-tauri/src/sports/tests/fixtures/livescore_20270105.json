@@ -1,0 +1,340 @@
+{
+ "Ts": 1798560305,
+ "Stages": [
+  {
+   "Sid": "25458",
+   "Snm": "Serie A",
+   "Scd": "serie-a",
+   "Cnm": "Italy",
+   "CnmT": "italy",
+   "Csnm": "Italy",
+   "Ccd": "italy",
+   "CompId": "77",
+   "CompN": "Serie A",
+   "CompUrlName": "serie-a",
+   "CompD": "Italy",
+   "CompST": "Italy",
+   "Scu": 0,
+   "badgeUrl": "2023-italy-serie-a.png",
+   "firstColor": "1F3860",
+   "Feed": {
+    "Id": "cp:77",
+    "Items": [
+     "cp:77-a:4537605",
+     "cp:77-a:4536398",
+     "cp:77-a:4536396",
+     "cp:77-a:4538033",
+     "cp:77-a:4538004"
+    ]
+   },
+   "Events": [
+    {
+     "Eid": "1785473",
+     "Pids": {
+      "112": "SBTE_2_1027911537",
+      "8": "1785473"
+     },
+     "Media": {
+      "112": [
+       {
+        "eventId": "FuboTV",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "fubo.png",
+        "allowedCountries": [
+         "US",
+         "CA"
+        ]
+       },
+       {
+        "eventId": "DAZN",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "dazn.png",
+        "allowedCountries": [
+         "GB",
+         "IE",
+         "CA"
+        ]
+       },
+       {
+        "eventId": "Disney+",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "allowedCountries": [
+         "MX"
+        ]
+       },
+       {
+        "eventId": "ESPN",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "espn.png",
+        "allowedCountries": [
+         "MX"
+        ]
+       },
+       {
+        "eventId": "Paramount+",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "allowedCountries": [
+         "US",
+         "US"
+        ]
+       }
+      ]
+     },
+     "T1": [
+      {
+       "ID": "3179",
+       "Nm": "Genoa",
+       "Img": "enet/10233.png",
+       "NewsTag": "/team/genoa-2021020913320920836-276/",
+       "Abr": "GEN",
+       "Fc": "AD1919",
+       "Sc": "05232F"
+      }
+     ],
+     "T2": [
+      {
+       "ID": "4224",
+       "Nm": "Monza",
+       "Img": "enet/6504.png",
+       "NewsTag": "/team/monza-2021020913320920836-771/",
+       "Abr": "MNZ",
+       "Fc": "ed1639",
+       "Sc": "FDFDFD"
+      }
+     ],
+     "Eps": "NS",
+     "Esid": 1,
+     "Epr": 0,
+     "Ecov": 0,
+     "ErnInf": "18",
+     "Et": 1,
+     "Esd": 20270105173000,
+     "EO": 807256103,
+     "EOX": 807256103,
+     "Spid": 1,
+     "Pid": 8
+    },
+    {
+     "Eid": "1785480",
+     "Pids": {
+      "112": "SBTE_2_1027911677",
+      "8": "1785480"
+     },
+     "Media": {
+      "112": [
+       {
+        "eventId": "FuboTV",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "fubo.png",
+        "allowedCountries": [
+         "US",
+         "CA"
+        ]
+       },
+       {
+        "eventId": "DAZN",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "thumbnail": "dazn.png",
+        "allowedCountries": [
+         "GB",
+         "IE",
+         "CA"
+        ]
+       },
+       {
+        "eventId": "Disney+",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "allowedCountries": [
+         "MX"
+        ]
+       },
+       {
+        "eventId": "Paramount+",
+        "provider": "ABELSON",
+        "type": "TV_CHANNEL",
+        "allowedCountries": [
+         "US",
+         "US"
+        ]
+       }
+      ]
+     },
+     "T1": [
+      {
+       "ID": "4652",
+       "Nm": "Venezia",
+       "Img": "teambadge/venezia.png",
+       "NewsTag": "/team/venezia-2021020913320920836-241/",
+       "Abr": "VEN",
+       "Fc": "000000",
+       "Sc": "ffffff"
+      }
+     ],
+     "T2": [
+      {
+       "ID": "4237",
+       "Nm": "AS Roma",
+       "Img": "enet/8686.png",
+       "NewsTag": "/team/roma-2021020913320920836-249/",
+       "Abr": "ROM",
+       "Fc": "8E1F2F",
+       "Sc": "F0BC42"
+      }
+     ],
+     "Eps": "NS",
+     "Esid": 1,
+     "Epr": 0,
+     "Ecov": 0,
+     "ErnInf": "18",
+     "Et": 1,
+     "Esd": 20270105173000,
+     "EO": 807256103,
+     "EOX": 807256103,
+     "Spid": 1,
+     "Pid": 8
+    }
+   ]
+  },
+  {
+   "Sid": "26557",
+   "Snm": "Copa del Rey: Round of 16",
+   "Scd": "copa-del-rey-round-of-16-2024-2025",
+   "Cnm": "Spain",
+   "CnmT": "spain",
+   "Csnm": "Spain",
+   "Ccd": "spain",
+   "CompId": "139",
+   "CompN": "Copa del Rey",
+   "CompUrlName": "copa-del-rey",
+   "CompD": "Spain",
+   "Scu": 1,
+   "badgeUrl": "2023-copa-del-rey.png",
+   "firstColor": "8B0D11",
+   "Feed": {
+    "Id": "cp:139",
+    "Items": [
+     "cp:139-a:4535901",
+     "cp:139-a:4529024",
+     "cp:139-a:4496372",
+     "cp:139-a:4490864",
+     "cp:139-a:4490415"
+    ]
+   },
+   "Events": [
+    {
+     "Eid": "1931105",
+     "Pids": {
+      "8": "1931105"
+     },
+     "T1": [
+      {
+       "ID": "3297",
+       "Nm": "Rayo Majadahonda",
+       "Img": "enet/189674.png",
+       "Abr": "RAY",
+       "Fc": "ffffff",
+       "Sc": "ff0000"
+      }
+     ],
+     "T2": [
+      {
+       "ID": "2912",
+       "Nm": "Atletico Madrid",
+       "Img": "teambadge/atletico-madrid-2024.png",
+       "NewsTag": "/team/atletico-madrid-2021020913320920836-209/",
+       "Abr": "ATM",
+       "Fc": "CB3524",
+       "Sc": "272E61"
+      }
+     ],
+     "Eps": "NS",
+     "Esid": 1,
+     "Epr": 0,
+     "Ecov": 0,
+     "ErnInf": "1/8",
+     "Et": 1,
+     "Esd": 20270105200000,
+     "EO": 2417279015,
+     "EOX": 2417279015,
+     "Spid": 1,
+     "Pid": 8
+    }
+   ]
+  },
+  {
+   "Sid": "26865",
+   "Snm": "EFL Trophy: Knockout Stage",
+   "Scd": "efl-trophy-knockout-stage",
+   "Cnm": "England",
+   "CnmT": "england",
+   "Csnm": "England",
+   "Ccd": "england",
+   "CompId": "118",
+   "CompN": "EFL Trophy",
+   "CompUrlName": "efl-trophy",
+   "CompD": "England",
+   "Scu": 1,
+   "badgeUrl": "2023-efl-trophy.png",
+   "firstColor": "B90B2F",
+   "Feed": {
+    "Id": "cp:118",
+    "Items": [
+     "cp:118-a:4509575",
+     "cp:118-a:4501929",
+     "cp:118-a:4491911",
+     "cp:118-a:4450566",
+     "cp:118-a:4440768"
+    ]
+   },
+   "Events": [
+    {
+     "Eid": "1922407",
+     "Pids": {
+      "8": "1922407"
+     },
+     "T1": [
+      {
+       "ID": "3020",
+       "Nm": "Fleetwood Town",
+       "Img": "enet/45723.png",
+       "NewsTag": "/team/fleetwood-2022081113203185684-3016/",
+       "Abr": "FLE",
+       "Fc": "d91920",
+       "Sc": "FDFDFD"
+      }
+     ],
+     "T2": [
+      {
+       "ID": "3144",
+       "Nm": "Sheffield Wednesday",
+       "Img": "teambadge/sheffield-wednesday.png",
+       "NewsTag": "/team/sheffield-wednesday-2021020913320920836-138/",
+       "Abr": "SHW",
+       "Fc": "FDFDFD",
+       "Sc": "4681cf"
+      }
+     ],
+     "Eps": "NS",
+     "Esid": 1,
+     "Epr": 0,
+     "Ecov": 0,
+     "ErnInf": "1/16",
+     "Et": 1,
+     "Esd": 20270105194500,
+     "EO": 2417262631,
+     "EOX": 2417262631,
+     "Spid": 1,
+     "Pid": 8
+    }
+   ]
+  }
+ ]
+}

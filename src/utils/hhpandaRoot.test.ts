@@ -58,11 +58,19 @@ describe("hhpanda virtual root helpers", () => {
     expect(stripHhpandaRoots(stored)).toEqual([GOOGLE_ROOT]);
 
     const once = withHhpandaRoot(stored, true);
-    expect(once.map((root) => root.id)).toEqual(["root-A", "hhpanda"]);
+    expect(once.map((root) => root.id)).toEqual([
+      "root-A",
+      "hhpanda",
+      "sieutamphim",
+      "sports",
+    ]);
     expect(once[1]?.name).toBe("HHPanda");
+    expect(once[2]?.name).toBe("Siêu Tầm Phim");
     expect(withHhpandaRoot(once, true)).toEqual(once);
     expect(withHhpandaRoot([], true).map((root) => root.id)).toEqual([
       "hhpanda",
+      "sieutamphim",
+      "sports",
     ]);
   });
 

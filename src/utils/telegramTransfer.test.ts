@@ -103,6 +103,8 @@ describe("telegramStreamExtension", () => {
   it.each([
     ["Song.FLAC", "flac"],
     ["movie.MP4", "mp4"],
+    ["One Piece_0001.MKV", "mkv"],
+    ["clip.avi", "avi"],
     ["track.m4a", "m4a"],
     ["track.wave", "wave"],
     ["archive.exe", undefined],

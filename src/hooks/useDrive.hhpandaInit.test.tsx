@@ -24,6 +24,8 @@ import {
 } from "../utils/driveConstants";
 import { setHhpandaGateEnabled } from "../utils/hhpandaGate";
 import { HHPANDA_ROOT_ID } from "../utils/hhpandaRoot";
+import { STP_ROOT_ID } from "../utils/sieutamphimRoot";
+import { SPORTS_ROOT_ID } from "../utils/sportsRoot";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -81,27 +83,38 @@ describe("useDrive init HHPanda root injection", () => {
     expect(state.rootFolders.map((root) => root.id)).toEqual([
       "root-A",
       HHPANDA_ROOT_ID,
+      STP_ROOT_ID,
+      SPORTS_ROOT_ID,
     ]);
     expect(state.rootFolders[1]).toMatchObject({
       name: "HHPanda",
       source: "hhpanda",
+    });
+    expect(state.rootFolders[2]).toMatchObject({
+      name: "Siêu Tầm Phim",
+      source: "sieutamphim",
     });
     expect(state.appRootFolder).toBe("root-A");
     expect(state.currentFolderId).toBe(VIRTUAL_ROOT_ID);
     expect(state.currentFolderName).toBe(VIRTUAL_ROOT_NAME);
     const stored = readStoredRoots();
     expect(JSON.stringify(stored)).not.toContain("hhpanda");
+    expect(JSON.stringify(stored)).not.toContain("sieutamphim");
   });
 
-  it("lands on the HHPanda root itself when it is the only root", async () => {
+  it("lands on the virtual root when only the two hidden roots exist", async () => {
     setHhpandaGateEnabled(true);
     mockedGetAppConfig.mockResolvedValue(missingConfig());
     renderHook(() => useDrive(true, "tok1"));
     await waitForInit();
     const state = useDriveStore.getState();
-    expect(state.rootFolders.map((root) => root.id)).toEqual([HHPANDA_ROOT_ID]);
+    expect(state.rootFolders.map((root) => root.id)).toEqual([
+      HHPANDA_ROOT_ID,
+      STP_ROOT_ID,
+      SPORTS_ROOT_ID,
+    ]);
     expect(state.appRootFolder).toBe(HHPANDA_ROOT_ID);
-    expect(state.currentFolderId).toBe(HHPANDA_ROOT_ID);
-    expect(state.currentFolderName).toBe("HHPanda");
+    expect(state.currentFolderId).toBe(VIRTUAL_ROOT_ID);
+    expect(state.currentFolderName).toBe(VIRTUAL_ROOT_NAME);
   });
 });

@@ -59,6 +59,8 @@ describe("useHhpandaRootSync", () => {
       expect(useDriveStore.getState().rootFolders.map((r) => r.id)).toEqual([
         "root-A",
         "hhpanda",
+        "sieutamphim",
+        "sports",
       ]);
     });
 

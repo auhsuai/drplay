@@ -10,7 +10,9 @@ import {
   type TelegramAudioPage,
   type TelegramAudioTrack,
   type TelegramErrorCode,
+  type TelegramManifestPage,
 } from "./telegram";
+import { saveTelegramManifests } from "./telegramManifestIndex";
 import {
   countTelegramTopicTracks,
   countTelegramTracks,
@@ -23,6 +25,8 @@ import {
 import type { TelegramScanRow, TelegramTopicScanRow } from "../db/db";
 
 export const DEFAULT_TELEGRAM_SCAN_PAGE_DELAY_MS = 750;
+/** Bounded document pages per scan so a huge chat cannot scan forever. */
+export const DEFAULT_MAX_MANIFEST_SCAN_PAGES = 50;
 const DEFAULT_PAUSE_POLL_MS = 500;
 const DEFAULT_MAX_TRANSIENT_RETRIES = 2;
 const FLOOD_WAIT_CHUNK_MS = 1000;
@@ -58,6 +62,16 @@ export interface ScanTelegramChannelOptions {
       topicId?: number | null;
     },
   ) => Promise<TelegramAudioPage>;
+  /** When provided, a best-effort manifest document pass runs after audio. */
+  fetchManifestPage?: (
+    peerId: string,
+    opts: {
+      offsetId?: number | null;
+      minId?: number | null;
+      topicId?: number | null;
+    },
+  ) => Promise<TelegramManifestPage>;
+  maxManifestPages?: number;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   shouldPause?: () => boolean;
   onProgress?: (progress: TelegramScanProgress) => void;
@@ -102,6 +116,7 @@ export async function scanTelegramChannel(
     accountId,
     peerId,
     fetchPage = fetchTelegramAudioPage,
+    fetchManifestPage,
     sleep = defaultSleep,
     shouldPause = defaultShouldPauseScan,
     onProgress,
@@ -269,6 +284,119 @@ export async function scanTelegramChannel(
     }
   };
 
+  const runManifestPass = async (): Promise<"done" | "aborted"> => {
+    if (fetchManifestPage === undefined) return "done";
+    const maxPages = Math.max(
+      1,
+      options.maxManifestPages ?? DEFAULT_MAX_MANIFEST_SCAN_PAGES,
+    );
+    let manifestCursor: number | null = null;
+    let pages = 0;
+    while (pages < maxPages) {
+      if (isAborted()) return "aborted";
+      const pauseOutcome = await waitWhilePaused();
+      if (pauseOutcome === "aborted") return "aborted";
+      let transientRetries = 0;
+      let page: TelegramManifestPage | null = null;
+      for (;;) {
+        if (isAborted()) return "aborted";
+        try {
+          page = await fetchManifestPage(peerId, {
+            offsetId: manifestCursor,
+            minId: null,
+            ...(hasTopic ? { topicId } : {}),
+          });
+          if (isAborted()) return "aborted";
+          break;
+        } catch (err: unknown) {
+          if (isAborted()) return "aborted";
+          const normalized = normalizeTelegramError(err);
+          if (
+            normalized.code === "flood_wait" &&
+            (normalized.retryAfterSecs ?? 0) > 0
+          ) {
+            let remainingMs = (normalized.retryAfterSecs ?? 0) * 1000;
+            while (remainingMs > 0) {
+              if (isAborted()) return "aborted";
+              emit({
+                peerId,
+                ...topicField,
+                phase: "waiting",
+                indexedCount,
+                waitSeconds: Math.ceil(remainingMs / 1000),
+                mode,
+              });
+              const chunkMs = Math.min(FLOOD_WAIT_CHUNK_MS, remainingMs);
+              const waited = await wait(chunkMs);
+              if (!waited) return "aborted";
+              remainingMs -= chunkMs;
+            }
+            continue;
+          }
+          if (
+            TRANSIENT_CODES.has(normalized.code) &&
+            transientRetries < maxTransientRetries
+          ) {
+            const delayMs = backoffDelay(transientRetries);
+            transientRetries += 1;
+            const waited = await wait(delayMs);
+            if (!waited) return "aborted";
+            continue;
+          }
+          // Manifest scanning is best-effort: a transport error here must
+          // never fail the audio scan or drop already-indexed rows.
+          void captureError({
+            level: "warn",
+            source: SOURCE,
+            message: `manifest-scan-failed: ${normalized.code}`,
+          });
+          return "done";
+        }
+      }
+      const items = hasTopic
+        ? page.manifests.map((item) => ({
+            ...item,
+            topicId: item.topicId ?? topicId,
+          }))
+        : page.manifests;
+      const rawMediaTracks = page.mediaTracks ?? [];
+      const mediaTracks = hasTopic
+        ? rawMediaTracks.map((track) => ({
+            ...track,
+            topicId: track.topicId ?? topicId,
+          }))
+        : rawMediaTracks;
+      try {
+        await saveTelegramManifests(accountId, peerId, items);
+        if (mediaTracks.length > 0) {
+          await saveTelegramTracks(accountId, peerId, mediaTracks);
+          indexedCount = hasTopic
+            ? await countTelegramTopicTracks(accountId, peerId, topicId)
+            : await countTelegramTracks(accountId, peerId);
+        }
+      } catch (err: unknown) {
+        void captureError({
+          level: "warn",
+          source: SOURCE,
+          message: `manifest-save-failed: ${classifyError(err)}`,
+        });
+        return "done";
+      }
+      pages += 1;
+      const nextOffsetId = page.nextOffsetId ?? null;
+      if (nextOffsetId === null) return "done";
+      manifestCursor = nextOffsetId;
+      const throttled = await wait(pageDelayMs);
+      if (!throttled) return "aborted";
+    }
+    void captureError({
+      level: "warn",
+      source: SOURCE,
+      message: `manifest-scan-page-cap: ${String(maxPages)}`,
+    });
+    return "done";
+  };
+
   for (;;) {
     if (isAborted()) return "aborted";
     const fetched = await fetchPageWithRecovery();
@@ -313,6 +441,8 @@ export async function scanTelegramChannel(
 
     emit({ peerId, ...topicField, phase: "scanning", indexedCount, mode });
     if (isLast) {
+      const manifestOutcome = await runManifestPass();
+      if (manifestOutcome === "aborted") return "aborted";
       emit({ peerId, ...topicField, phase: "done", indexedCount, mode });
       return "done";
     }

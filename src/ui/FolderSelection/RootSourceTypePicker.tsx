@@ -9,8 +9,12 @@ import {
   LIST_ROW_PADDING,
 } from "../MainContent/components/listColumnLayout";
 
-// HHPanda is a hidden source: it is never offered in the manual add picker.
-export type PickerRootSource = Exclude<RootSource, "hhpanda">;
+// HHPanda, SieuTamPhim and Sports are hidden shared-gate sources: never
+// offered in the manual add picker.
+export type PickerRootSource = Exclude<
+  RootSource,
+  "hhpanda" | "sieutamphim" | "sports"
+>;
 
 const SOURCE_OPTIONS = [
   { source: "google", labelKey: "drive.source_google" },

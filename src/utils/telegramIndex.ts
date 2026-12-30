@@ -11,6 +11,26 @@ import {
   TELEGRAM_GENERAL_TOPIC_ID,
   telegramTopicTitle,
 } from "./telegramTrackMapping";
+import {
+  isTelegramManifestFileName,
+  isTelegramPartFileName,
+} from "./telegramManifest";
+import { listTelegramManifestPartMessageIds } from "./telegramManifestIndex";
+
+async function filterVisibleTracks(
+  accountId: string,
+  peerId: string,
+  rows: TelegramTrackRow[],
+): Promise<TelegramTrackRow[]> {
+  const hiddenIds = await listTelegramManifestPartMessageIds(
+    accountId,
+    peerId,
+  );
+  return rows.filter(
+    (row) =>
+      !isTelegramPartFileName(row.fileName) && !hiddenIds.has(row.messageId),
+  );
+}
 
 const SOURCE = "telegramIndex";
 
@@ -35,7 +55,7 @@ export async function listTelegramTracks(
       .equals([accountId, peerId])
       .toArray();
     rows.sort((a, b) => a.messageId - b.messageId);
-    return rows;
+    return await filterVisibleTracks(accountId, peerId, rows);
   } catch (err: unknown) {
     void captureError({
       level: "warn",
@@ -80,6 +100,15 @@ export async function saveTelegramTracks(
   const indexedAt = Date.now();
   const byMessageId = new Map<number, TelegramTrackRow>();
   for (const track of tracks) {
+    // Split-copy part messages stay in Telegram/DB if they somehow arrive as
+    // audio rows, but are never indexed as standalone tracks. Manifest JSON
+    // documents have their own table and never become media tracks.
+    if (
+      isTelegramPartFileName(track.fileName) ||
+      isTelegramManifestFileName(track.fileName)
+    ) {
+      continue;
+    }
     byMessageId.set(track.messageId, {
       accountId,
       peerId,
@@ -154,7 +183,7 @@ export async function listTelegramTopicTracks(
       .equals([accountId, peerId, topicId])
       .toArray();
     rows.sort((a, b) => a.messageId - b.messageId);
-    return rows;
+    return await filterVisibleTracks(accountId, peerId, rows);
   } catch (err: unknown) {
     void captureError({
       level: "warn",
@@ -348,6 +377,7 @@ export async function wipeTelegramAccountData(
       "telegramScans",
       "telegramTopics",
       "telegramTopicScans",
+      "telegramManifests",
     ]) {
       const table = dbRecord[name];
       if (table === undefined || typeof table.where !== "function") continue;

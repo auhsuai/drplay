@@ -3,9 +3,13 @@ import type { ReactNode, RefObject } from "react";
 import type { useDriveExplorer } from "../../../hooks/useDriveExplorer";
 import type { SearchMode } from "../../../hooks/useDriveSearch";
 import type { useBulkDownload } from "../../../hooks/useBulkDownload";
+import type { HhpandaListingRefreshState } from "../../../hooks/useHhpandaListingRefresh";
+import type { StpListingRefreshState } from "../../../hooks/useSieutamphimListingRefresh";
+import type { SportsListingRefreshState } from "../../../hooks/useSportsListingRefresh";
 import { TopNavigationBar } from "./TopNavigationBar";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { FileListHeader } from "./FileListHeader";
+import { SportsListHeader } from "./SportsListHeader";
 
 /**
  * The sticky header chrome: navigation bar, selection toolbar and the
@@ -37,15 +41,22 @@ interface MainHeaderChromeProps {
   onBulkDownloadClick: () => void;
   onBulkAddToQueueClick?: (() => void) | undefined;
   onBulkCopyClick?: (() => void) | undefined;
+  onBulkCopyToTelegramClick?: (() => void) | undefined;
   canAddChildren: boolean;
   canBulkMove: boolean;
   canBulkDelete: boolean;
   canBulkDownload: boolean;
   showBulkAddToQueue?: boolean;
   showBulkCopyToGoogle?: boolean;
+  showBulkCopyToTelegram?: boolean;
   headerSortOption: string;
   headerOnSortChange: ((option: string) => void) | undefined;
   isSearchActive: boolean;
+  hhpandaRefresh?: HhpandaListingRefreshState | undefined;
+  stpRefresh?: StpListingRefreshState | undefined;
+  sportsRefresh?: SportsListingRefreshState | undefined;
+  sportsRootActive?: boolean | undefined;
+  sportsMatchActive?: boolean | undefined;
   sourceFilterBar?: ReactNode;
 }
 
@@ -70,15 +81,22 @@ export function MainHeaderChrome({
   onBulkDownloadClick,
   onBulkAddToQueueClick,
   onBulkCopyClick,
+  onBulkCopyToTelegramClick,
   canAddChildren,
   canBulkMove,
   canBulkDelete,
   canBulkDownload,
   showBulkAddToQueue = false,
   showBulkCopyToGoogle = false,
+  showBulkCopyToTelegram = false,
   headerSortOption,
   headerOnSortChange,
   isSearchActive,
+  hhpandaRefresh,
+  stpRefresh,
+  sportsRefresh,
+  sportsRootActive = false,
+  sportsMatchActive = false,
   sourceFilterBar,
 }: MainHeaderChromeProps) {
   return (
@@ -131,6 +149,8 @@ export function MainHeaderChrome({
         onBulkAddToQueueClick={onBulkAddToQueueClick}
         showCopyToGoogle={showBulkCopyToGoogle}
         onBulkCopyClick={onBulkCopyClick}
+        showCopyToTelegram={showBulkCopyToTelegram}
+        onBulkCopyToTelegramClick={onBulkCopyToTelegramClick}
       />
 
       {/* Trash-style sortable column header, living INSIDE the sticky
@@ -157,6 +177,7 @@ export function MainHeaderChrome({
         existing useDriveExplorer contract. */}
       {!explorer.isSelectionMode &&
         headerOnSortChange !== undefined &&
+        !sportsMatchActive &&
         (isSearchActive || !explorer.isVirtualRoot) && (
           <>
             {/* Toolbar divider. Edges are pinned to the toolbar's own
@@ -170,10 +191,16 @@ export function MainHeaderChrome({
               aria-hidden="true"
               className="mt-2 ml-[6px] h-px shrink-0 bg-gray-200 dark:bg-[#2A2A2A]"
             />
-            <FileListHeader
-              sortOption={headerSortOption}
-              onSortChange={headerOnSortChange}
-            />
+            {sportsRootActive && !isSearchActive ? (
+              <SportsListHeader refresh={sportsRefresh} />
+            ) : (
+              <FileListHeader
+                sortOption={headerSortOption}
+                onSortChange={headerOnSortChange}
+                hhpandaRefresh={isSearchActive ? undefined : hhpandaRefresh}
+                stpRefresh={isSearchActive ? undefined : stpRefresh}
+              />
+            )}
           </>
         )}
     </div>

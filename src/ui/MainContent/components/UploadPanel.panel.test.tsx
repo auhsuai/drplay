@@ -126,6 +126,33 @@ describe("UploadPanel", () => {
     );
   });
 
+  it("shows split part progress only for jobs that report it", () => {
+    renderPanel({
+      jobs: [
+        job({
+          id: "split",
+          status: "uploading",
+          uploaded: 500,
+          total: 1000,
+          partIndex: 2,
+          partCount: 5,
+          driveToTelegram: {
+            driveFileId: "drive-1",
+            peerId: "self",
+            targetName: "Saved Messages",
+            accountId: "g@example.com",
+          },
+        }),
+        job({ id: "plain", status: "uploading", uploaded: 500, total: 1000 }),
+      ],
+    });
+
+    expect(screen.getByTestId("upload-job-split-part").textContent).toBe(
+      copy("upload.part_progress", { index: 2, total: 5 }),
+    );
+    expect(screen.queryByTestId("upload-job-plain-part")).toBeNull();
+  });
+
   it("says 'finalizing' once every byte is sent but the server is not done", () => {
     renderPanel({
       jobs: [job({ id: "run", status: "uploading", uploaded: 1000 })],

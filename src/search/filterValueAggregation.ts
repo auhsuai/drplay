@@ -6,7 +6,9 @@ import type {
 } from "../db/db";
 import type { CachedMetadata } from "../utils/metadata";
 import { rootSource, type RootFolder } from "../utils/rootFolders";
+import { isRootAllowedByHhpandaGate } from "../utils/hhpandaGate";
 import { mapTelegramTrackRow } from "../utils/telegramTrackMapping";
+import { isTelegramPartFileName } from "../utils/telegramManifest";
 import {
   collectAvailableFilterValues,
   filterableItemFromDriveFile,
@@ -87,7 +89,8 @@ function driveItem(
 export function buildAvailableFilterValues(
   input: BuildAvailableFilterValuesInput,
 ): AvailableValuesMap {
-  const rootById = new Map(input.rootFolders.map((root) => [root.id, root]));
+  const rootFolders = input.rootFolders.filter(isRootAllowedByHhpandaGate);
+  const rootById = new Map(rootFolders.map((root) => [root.id, root]));
   const ownerFiles = input.files.filter(
     (file) => file.userEmail === input.accountId && !file.trashed,
   );
@@ -120,24 +123,25 @@ export function buildAvailableFilterValues(
 
   const items: FilterableItem[] = [];
   for (const file of ownerFiles) {
-    const root = resolveDriveRoot(file, input.rootFolders, rootById, fileById);
-    if (input.rootFolders.length > 0 && root === undefined) continue;
+    const root = resolveDriveRoot(file, rootFolders, rootById, fileById);
+    if (rootFolders.length > 0 && root === undefined) continue;
     items.push(driveItem(file, input, root, playCounts, recentTracks));
   }
 
   for (const row of input.telegramTracks) {
     if (row.accountId !== input.accountId) continue;
+    if (isTelegramPartFileName(row.fileName)) continue;
     const display = mapTelegramTrackRow(row);
     const root =
-      input.rootFolders.length === 0
+      rootFolders.length === 0
         ? undefined
         : (rootById.get(display.rootId) ??
-          input.rootFolders.find(
+          rootFolders.find(
             (candidate) =>
               rootSource(candidate) === "telegram" &&
               candidate.telegramPeerId === row.peerId,
           ));
-    if (input.rootFolders.length > 0 && root === undefined) continue;
+    if (rootFolders.length > 0 && root === undefined) continue;
     const base = filterableItemFromTelegramRow(row, {
       source: "telegram",
       inLibrary: root !== undefined,

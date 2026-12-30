@@ -12,6 +12,9 @@ use grammers_client::{Client, InvocationError, SenderPool};
 use super::config::TelegramConfig;
 use super::error::TelegramError;
 use super::storage::FileSession;
+use super::library::{
+    ManifestOperationError, ManifestPartMessageInfo, ResolvedManifestDocument, TelegramManifestPage,
+};
 use super::types::{
     BasicProfile, DialogEntry, FetchedProfile, SentCodeInfo, TelegramAudioPage,
     TelegramForumTopic,
@@ -21,6 +24,7 @@ use login::map_invocation_error;
 
 mod forum;
 mod login;
+mod manifests;
 mod tracks;
 
 #[cfg(test)]
@@ -34,7 +38,13 @@ pub(crate) use forum::{
 #[allow(unused_imports)]
 pub(crate) use tracks::{
     audio_page_from_messages, audio_page_from_response, build_audio_search_request,
+    document_media_tracks_from_messages, is_video_media,
 };
+#[allow(unused_imports)]
+pub(crate) use manifests::{
+    build_document_search_request, manifest_candidate_from_message, part_message_info_from_message,
+};
+
 
 const MAX_AVATAR_BYTES: usize = 5 * 1024 * 1024;
 const AUDIO_PAGE_LIMIT: i32 = 100;
@@ -102,6 +112,56 @@ pub trait LoginClient: Send + Sync + 'static {
         min_id: Option<i32>,
         topic_id: Option<i32>,
     ) -> BoxFut<'a, Result<TelegramAudioPage, TelegramError>>;
+
+    fn fetch_manifest_page<'a>(
+        &'a self,
+        peer_id: &'a str,
+        offset_id: Option<i32>,
+        min_id: Option<i32>,
+        topic_id: Option<i32>,
+    ) -> BoxFut<'a, Result<TelegramManifestPage, TelegramError>>;
+
+    /// Reads and validates the manifest document referenced by peer+message id.
+    fn read_manifest_document<'a>(
+        &'a self,
+        _peer_id: &'a str,
+        _message_id: i32,
+    ) -> BoxFut<'a, Result<ResolvedManifestDocument, ManifestOperationError>> {
+        Box::pin(async {
+            Err(ManifestOperationError::InvalidRequest(
+                "manifest operations are not supported by this client".to_string(),
+            ))
+        })
+    }
+
+    /// Fetches document shape/topic facts for a list of message ids.
+    fn fetch_message_infos<'a>(
+        &'a self,
+        _peer_id: &'a str,
+        _message_ids: &'a [i32],
+    ) -> BoxFut<'a, Result<std::collections::HashMap<i32, ManifestPartMessageInfo>, ManifestOperationError>>
+    {
+        Box::pin(async {
+            Err(ManifestOperationError::InvalidRequest(
+                "manifest operations are not supported by this client".to_string(),
+            ))
+        })
+    }
+
+    /// Deletes the given message ids in one peer. Channel peers use
+    /// channels.deleteMessages; Saved Messages/private/chat use
+    /// messages.deleteMessages with revoke=true.
+    fn delete_messages_batch<'a>(
+        &'a self,
+        _peer_id: &'a str,
+        _message_ids: &'a [i32],
+    ) -> BoxFut<'a, Result<(), ManifestOperationError>> {
+        Box::pin(async {
+            Err(ManifestOperationError::InvalidRequest(
+                "manifest operations are not supported by this client".to_string(),
+            ))
+        })
+    }
 }
 
 pub trait ClientFactory: Send + Sync + 'static {

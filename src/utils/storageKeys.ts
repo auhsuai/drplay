@@ -15,6 +15,9 @@ export const CURRENT_FOLDER_ID_KEY = "drplay_current_folder_id";
 export const CURRENT_FOLDER_NAME_KEY = "drplay_current_folder_name";
 export const FOLDER_HISTORY_KEY = "drplay_folder_history";
 export const SORT_OPTION_KEY = "drplay_sort_option";
+// Sports root sort choice ("time" | "league" | "name"); independent from the
+// Drive/Telegram sort key above.
+export const SPORTS_SORT_KEY = "drplay_sports_sort";
 export const DB_NAV_STATE_KEY = "drplay_nav_state";
 export const ACCESS_TOKEN_KEY = "drplay_access_token";
 export const REFRESH_TOKEN_KEY = "drplay_refresh_token";

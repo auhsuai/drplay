@@ -185,6 +185,7 @@ async fn fetch_audio_page_forwards_cursor_and_returns_page() {
         file_size: 4_200_000,
         topic_id: None,
         modified_time: 1_700_000_000,
+        mime_type: None,
     };
     server.lock().audio_page = TelegramAudioPage {
         tracks: vec![track.clone()],
@@ -229,6 +230,7 @@ fn test_track(
         file_size: 1_000,
         topic_id,
         modified_time: 1_700_000_000,
+        mime_type: None,
     }
 }
 
@@ -442,6 +444,7 @@ fn channel_wire_types_serialize_camel_case_with_string_peer_id() {
             file_size: 4_200_000,
             topic_id: Some(7),
             modified_time: 1_700_000_500,
+            mime_type: None,
         }],
         next_offset_id: Some(555),
     };
@@ -492,4 +495,103 @@ fn code_request_result_serializes_camel_case() {
     assert_eq!(json["nextCodeType"], "sms");
     assert_eq!(json["emailPattern"], "a***@b.c");
     assert!(json.get("phoneCodeHash").is_none());
+}
+
+#[tokio::test]
+async fn fetch_manifest_page_forwards_cursors_and_returns_items() {
+    let server = FakeServer::new();
+    let (service, root) = make_service("manifest_page", enabled_config(), &server);
+    login_service(&service).await;
+    let item = crate::telegram::library::TelegramManifestItem {
+        peer_id: "-1001234567890".to_string(),
+        message_id: 77,
+        topic_id: Some(7),
+        file_name: "movie.mkv.drplay-manifest.json".to_string(),
+        modified_time: 1_700_000_000,
+        status: "ok".to_string(),
+        error_code: None,
+        error_detail: None,
+        original_name: Some("movie.mkv".to_string()),
+        total_size: 30,
+        mime_type: Some("video/x-matroska".to_string()),
+        sha256: Some("a".repeat(64)),
+        manifest_peer_id: Some("self".to_string()),
+        manifest_topic_id: Some(7),
+        created_at: Some("2026-01-01T00:00:00.000Z".to_string()),
+        parts: vec![crate::telegram::library::TelegramManifestPartStatus {
+            index: 1,
+            file_name: "movie.mkv.001".to_string(),
+            size: 30,
+            sha256: "b".repeat(64),
+            message_id: 76,
+            status: "ok".to_string(),
+            reason: None,
+        }],
+        part_message_ids: vec![76],
+    };
+    server.lock().manifest_page = crate::telegram::library::TelegramManifestPage {
+        manifests: vec![item],
+        media_tracks: Vec::new(),
+        next_offset_id: Some(50),
+    };
+    let page = service
+        .fetch_manifest_page("-1001234567890", Some(900), Some(500), Some(7))
+        .await
+        .unwrap();
+    assert_eq!(page.next_offset_id, Some(50));
+    assert_eq!(page.manifests.len(), 1);
+    assert_eq!(page.manifests[0].original_name.as_deref(), Some("movie.mkv"));
+    assert_eq!(
+        server.lock().last_manifest_call,
+        Some((
+            "-1001234567890".to_string(),
+            Some(900),
+            Some(500),
+            Some(7)
+        ))
+    );
+
+    server.lock().manifest_error = Some(TelegramError::Network);
+    let err = service
+        .fetch_manifest_page("-1001234567890", None, None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(err, TelegramError::Network);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn manifest_page_serializes_camel_case() {
+    let page = crate::telegram::library::TelegramManifestPage {
+        manifests: vec![crate::telegram::library::TelegramManifestItem {
+            peer_id: "-1001".to_string(),
+            message_id: 2,
+            topic_id: None,
+            file_name: "m.drplay-manifest.json".to_string(),
+            modified_time: 10,
+            status: "invalid".to_string(),
+            error_code: Some("invalid_json".to_string()),
+            error_detail: Some("bad".to_string()),
+            original_name: Some("m".to_string()),
+            total_size: 0,
+            mime_type: None,
+            sha256: None,
+            manifest_peer_id: None,
+            manifest_topic_id: None,
+            created_at: None,
+            parts: Vec::new(),
+            part_message_ids: vec![1],
+        }],
+        media_tracks: Vec::new(),
+        next_offset_id: Some(2),
+    };
+    let json = serde_json::to_value(&page).unwrap();
+    assert_eq!(json["nextOffsetId"], 2);
+    let item = &json["manifests"][0];
+    assert_eq!(item["peerId"], "-1001");
+    assert_eq!(item["messageId"], 2);
+    assert_eq!(item["fileName"], "m.drplay-manifest.json");
+    assert_eq!(item["errorCode"], "invalid_json");
+    assert_eq!(item["partMessageIds"], serde_json::json!([1]));
+    assert!(item.get("peer_id").is_none());
 }

@@ -1,8 +1,79 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { DriveItem } from "../types";
-import type { DriveFile, TelegramTopicRow, TelegramTrackRow } from "../db/db";
+import type {
+  DriveFile,
+  HhpandaEpisodeRow,
+  HhpandaShowRow,
+  SportsFixtureRow,
+  StpEpisodeRow,
+  StpShowRow,
+  TelegramManifestRow,
+  TelegramTopicRow,
+  TelegramTrackRow,
+} from "../db/db";
 import { db } from "../db/db";
 import { useLiveQuery } from "dexie-react-hooks";
+import { useHhpandaGateEnabled } from "./useHhpandaGateEnabled";
+import {
+  clearHhpandaEpisodesNew,
+  countHhpandaNewEpisodesByShow,
+  getHhpandaShow,
+  getHhpandaSyncState,
+  HHPANDA_SHOWS_SCOPE,
+  hhpandaShowScope,
+  listHhpandaShowEpisodes,
+  listHhpandaShows,
+} from "../utils/hhpandaIndex";
+import { cacheHhpandaCoversForShows } from "../utils/hhpandaCovers";
+import { cacheStpCoversForShows } from "../utils/sieutamphimCovers";
+import {
+  clearStpEpisodesNew,
+  countStpNewEpisodesByShow,
+  getStpShow,
+  getStpSyncState,
+  listStpShowEpisodes,
+  listStpShows,
+  STP_SHOWS_SCOPE,
+  stpShowScope,
+} from "../utils/sieutamphimIndex";
+import {
+  groupStpEpisodeRows,
+  stpEpisodeToDriveItem,
+  stpShowToDriveItem,
+} from "../utils/sieutamphimMapping";
+import {
+  parseStpShowFolderId,
+  STP_ROOT_ID,
+} from "../utils/sieutamphimRoot";
+import {
+  parseSportsMatchFolderId,
+  parseSportsSourceId,
+  SPORTS_ROOT_ID,
+} from "../utils/sportsRoot";
+import { sportsFixtureToDriveItem } from "../utils/sportsMapping";
+import { visibleSportsFixturesNow } from "../utils/sportsFixtures";
+import {
+  getSportsSyncState,
+  listSportsFixtures,
+  SPORTS_FIXTURES_SCOPE,
+} from "../utils/sportsIndex";
+import {
+  getSportsSort,
+  sortSportsFixtures,
+  subscribeSportsSort,
+  type SportsSortKey,
+} from "../utils/sportsSort";
+import {
+  groupHhpandaEpisodeRows,
+  hhpandaEpisodeToDriveItem,
+  hhpandaShowToDriveItem,
+} from "../utils/hhpandaMapping";
+import {
+  HHPANDA_ROOT_ID,
+  isHhpandaSyntheticId,
+  parseHhpandaShowFolderId,
+  withHhpandaRoot,
+} from "../utils/hhpandaRoot";
 import { metadataCache } from "../utils/metadata";
 import { stripAudioExtension } from "../utils/pathUtils";
 import { normalizeDriveResourceKey } from "../utils/driveTypes";
@@ -16,6 +87,15 @@ import {
   listTelegramTopics,
   listTelegramTracks,
 } from "../utils/telegramIndex";
+import {
+  isTelegramPartFileName,
+  manifestSummary,
+  mapTelegramManifestRow,
+} from "../utils/telegramManifest";
+import {
+  listTelegramManifests,
+  listTelegramTopicManifests,
+} from "../utils/telegramManifestIndex";
 import {
   mapTelegramTrackRow,
   parseTelegramTopicFolderId,
@@ -35,6 +115,8 @@ const cachedTitle = (id: string): string | undefined =>
   metadataCache.get(id)?.title;
 
 const EMPTY_DRIVE_FILES: DriveFile[] = [];
+
+const getServerSportsSort = (): SportsSortKey => "time";
 
 // Telegram rows map onto the same DriveItem + Track shape the list renders;
 // the shared mapper keeps listing and search result metadata identical.
@@ -75,6 +157,48 @@ function telegramTrackToDriveItem(
         : {}),
       parentId,
       parentName,
+    },
+  };
+}
+
+function telegramManifestToDriveItem(
+  row: TelegramManifestRow,
+  parentId: string,
+  parentName: string,
+  telegramUsername?: string | null,
+): DriveItem {
+  const display = mapTelegramManifestRow(row);
+  const summary = manifestSummary(row);
+  const username = telegramUsername?.trim();
+  return {
+    id: display.id,
+    title: display.title,
+    isFolder: false,
+    ...(display.size !== undefined ? { size: display.size } : {}),
+    ...(display.modifiedTime !== undefined
+      ? { modifiedTime: display.modifiedTime }
+      : {}),
+    parentId,
+    sourceKind: "telegram",
+    capabilities: { ...TELEGRAM_TRACK_CAPABILITIES },
+    trackInfo: {
+      id: display.id,
+      title: display.title,
+      artist: display.artist,
+      streamUrl: "",
+      source: "telegram",
+      ...(display.size !== undefined ? { size: display.size } : {}),
+      originalName: display.originalName,
+      ...(username !== undefined && username !== ""
+        ? { telegramUsername: username }
+        : {}),
+      ...(display.topicId !== undefined ? { topicId: display.topicId } : {}),
+      ...(display.modifiedTime !== undefined
+        ? { modifiedTime: display.modifiedTime }
+        : {}),
+      parentId,
+      parentName,
+      telegramManifest: summary,
     },
   };
 }
@@ -166,7 +290,38 @@ export function useDriveListing({
   const rootFolders = useDriveStore((state) => state.rootFolders);
   const folderHistory = useDriveStore((state) => state.folderHistory);
   const isVirtualRoot = currentFolderId === VIRTUAL_ROOT_ID;
+  const hhpandaGateEnabled = useHhpandaGateEnabled();
   const currentRoot = rootFolders.find((root) => root.id === currentFolderId);
+  const hhpandaShowSlug = hhpandaGateEnabled
+    ? parseHhpandaShowFolderId(currentFolderId)
+    : null;
+  const isHhpandaRoot =
+    hhpandaGateEnabled &&
+    (currentFolderId === HHPANDA_ROOT_ID ||
+      (currentRoot !== undefined && rootSource(currentRoot) === "hhpanda"));
+  const stpShowSlug = hhpandaGateEnabled
+    ? parseStpShowFolderId(currentFolderId)
+    : null;
+  const isStpRoot =
+    hhpandaGateEnabled &&
+    (currentFolderId === STP_ROOT_ID ||
+      (currentRoot !== undefined &&
+        rootSource(currentRoot) === "sieutamphim"));
+  const sportsSort = useSyncExternalStore(
+    subscribeSportsSort,
+    getSportsSort,
+    getServerSportsSort,
+  );
+  const isSportsRoot =
+    hhpandaGateEnabled &&
+    (currentFolderId === SPORTS_ROOT_ID ||
+      (currentRoot !== undefined && rootSource(currentRoot) === "sports"));
+  // Match/source detail folders render through SportsMatchDetail in
+  // MainContentBody; the listing stays empty and never queries Drive with a
+  // synthetic id.
+  const isSportsPlaceholder =
+    parseSportsMatchFolderId(currentFolderId) !== null ||
+    parseSportsSourceId(currentFolderId) !== null;
   const isTelegramRoot =
     currentRoot !== undefined && rootSource(currentRoot) === "telegram";
   const isTelegramForumRoot =
@@ -236,6 +391,7 @@ export function useDriveListing({
         folderId: string;
         kind: "telegram-flat";
         rows: TelegramTrackRow[];
+        manifests: TelegramManifestRow[];
       }
     | {
         email: string;
@@ -248,20 +404,74 @@ export function useDriveListing({
         folderId: string;
         kind: "telegram-topic";
         rows: TelegramTrackRow[];
+        manifests: TelegramManifestRow[];
         topic: TelegramTopicRow | undefined;
+      }
+    | {
+        email: string;
+        folderId: string;
+        kind: "hhpanda-shows";
+        rows: HhpandaShowRow[];
+        newCounts: Record<string, number>;
+        synced: boolean;
+      }
+    | {
+        email: string;
+        folderId: string;
+        kind: "hhpanda-episodes";
+        rows: HhpandaEpisodeRow[];
+        show: HhpandaShowRow | undefined;
+        synced: boolean;
+      }
+    | {
+        email: string;
+        folderId: string;
+        kind: "stp-shows";
+        rows: StpShowRow[];
+        newCounts: Record<string, number>;
+        synced: boolean;
+      }
+    | {
+        email: string;
+        folderId: string;
+        kind: "stp-episodes";
+        rows: StpEpisodeRow[];
+        show: StpShowRow | undefined;
+        synced: boolean;
+      }
+    | {
+        email: string;
+        folderId: string;
+        kind: "sports-fixtures";
+        rows: SportsFixtureRow[];
+        synced: boolean;
       };
   const expectedKind: ListingResult["kind"] =
     !currentFolderId || currentFolderId === VIRTUAL_ROOT_ID
       ? "idle"
-      : isTelegramTopic
-        ? "telegram-topic"
-        : isTelegramRoot
-          ? telegramPeerId === undefined
-            ? "telegram-flat"
-            : isTelegramForumRoot
-              ? "telegram-forum"
-              : "telegram-flat"
-          : "drive";
+      : !hhpandaGateEnabled && isHhpandaSyntheticId(currentFolderId)
+        ? "idle"
+        : isSportsPlaceholder
+          ? "idle"
+          : isHhpandaRoot
+            ? "hhpanda-shows"
+            : hhpandaShowSlug !== null
+              ? "hhpanda-episodes"
+              : isStpRoot
+                ? "stp-shows"
+                : stpShowSlug !== null
+                  ? "stp-episodes"
+                  : isSportsRoot
+                    ? "sports-fixtures"
+                    : isTelegramTopic
+                      ? "telegram-topic"
+                      : isTelegramRoot
+                        ? telegramPeerId === undefined
+                          ? "telegram-flat"
+                          : isTelegramForumRoot
+                            ? "telegram-forum"
+                            : "telegram-flat"
+                        : "drive";
   const result = useLiveQuery<ListingResult | undefined>(async () => {
     if (!currentFolderId || currentFolderId === VIRTUAL_ROOT_ID) {
       return {
@@ -271,16 +481,161 @@ export function useDriveListing({
         rows: [] as DriveFile[],
       };
     }
+    if (!hhpandaGateEnabled && isHhpandaSyntheticId(currentFolderId)) {
+      return {
+        email: accountEmail,
+        folderId: currentFolderId,
+        kind: "idle",
+        rows: [] as DriveFile[],
+      };
+    }
+    if (isSportsPlaceholder) {
+      return {
+        email: accountEmail,
+        folderId: currentFolderId,
+        kind: "idle",
+        rows: [] as DriveFile[],
+      };
+    }
+    if (isSportsRoot) {
+      try {
+        const [rows, sync] = await Promise.all([
+          listSportsFixtures(accountEmail),
+          getSportsSyncState(accountEmail, SPORTS_FIXTURES_SCOPE),
+        ]);
+        return {
+          email: accountEmail,
+          folderId: currentFolderId,
+          kind: "sports-fixtures",
+          rows,
+          synced: sync !== null,
+        };
+      } catch {
+        return {
+          email: accountEmail,
+          folderId: currentFolderId,
+          kind: "sports-fixtures",
+          rows: [] as SportsFixtureRow[],
+          synced: false,
+        };
+      }
+    }
+    if (isHhpandaRoot) {
+      try {
+        const [rows, sync, newCounts] = await Promise.all([
+          listHhpandaShows(accountEmail),
+          getHhpandaSyncState(accountEmail, HHPANDA_SHOWS_SCOPE),
+          countHhpandaNewEpisodesByShow(accountEmail),
+        ]);
+        return {
+          email: accountEmail,
+          folderId: currentFolderId,
+          kind: "hhpanda-shows",
+          rows,
+          newCounts,
+          synced: sync !== null,
+        };
+      } catch {
+        return {
+          email: accountEmail,
+          folderId: currentFolderId,
+          kind: "hhpanda-shows",
+          rows: [] as HhpandaShowRow[],
+          newCounts: {},
+          synced: false,
+        };
+      }
+    }
+    if (hhpandaShowSlug !== null) {
+      try {
+        const [rows, sync, show] = await Promise.all([
+          listHhpandaShowEpisodes(accountEmail, hhpandaShowSlug),
+          getHhpandaSyncState(accountEmail, hhpandaShowScope(hhpandaShowSlug)),
+          getHhpandaShow(accountEmail, hhpandaShowSlug),
+        ]);
+        return {
+          email: accountEmail,
+          folderId: currentFolderId,
+          kind: "hhpanda-episodes",
+          rows,
+          show: show ?? undefined,
+          synced: sync !== null,
+        };
+      } catch {
+        return {
+          email: accountEmail,
+          folderId: currentFolderId,
+          kind: "hhpanda-episodes",
+          rows: [] as HhpandaEpisodeRow[],
+          show: undefined,
+          synced: false,
+        };
+      }
+    }
+    if (isStpRoot) {
+      try {
+        const [rows, sync, newCounts] = await Promise.all([
+          listStpShows(accountEmail),
+          getStpSyncState(accountEmail, STP_SHOWS_SCOPE),
+          countStpNewEpisodesByShow(accountEmail),
+        ]);
+        return {
+          email: accountEmail,
+          folderId: currentFolderId,
+          kind: "stp-shows",
+          rows,
+          newCounts,
+          synced: sync !== null,
+        };
+      } catch {
+        return {
+          email: accountEmail,
+          folderId: currentFolderId,
+          kind: "stp-shows",
+          rows: [] as StpShowRow[],
+          newCounts: {},
+          synced: false,
+        };
+      }
+    }
+    if (stpShowSlug !== null) {
+      try {
+        const [rows, sync, show] = await Promise.all([
+          listStpShowEpisodes(accountEmail, stpShowSlug),
+          getStpSyncState(accountEmail, stpShowScope(stpShowSlug)),
+          getStpShow(accountEmail, stpShowSlug),
+        ]);
+        return {
+          email: accountEmail,
+          folderId: currentFolderId,
+          kind: "stp-episodes",
+          rows,
+          show: show ?? undefined,
+          synced: sync !== null,
+        };
+      } catch {
+        return {
+          email: accountEmail,
+          folderId: currentFolderId,
+          kind: "stp-episodes",
+          rows: [] as StpEpisodeRow[],
+          show: undefined,
+          synced: false,
+        };
+      }
+    }
     if (isTelegramTopic && topicPeerId !== null && topicId !== null) {
-      const [rows, topic] = await Promise.all([
+      const [rows, topic, manifests] = await Promise.all([
         listTelegramTopicTracks(accountEmail, topicPeerId, topicId),
         getTelegramTopic(accountEmail, topicPeerId, topicId),
+        listTelegramTopicManifests(accountEmail, topicPeerId, topicId),
       ]);
       return {
         email: accountEmail,
         folderId: currentFolderId,
         kind: "telegram-topic",
         rows,
+        manifests,
         topic: topic ?? undefined,
       };
     }
@@ -291,6 +646,7 @@ export function useDriveListing({
           folderId: currentFolderId,
           kind: "telegram-flat",
           rows: [] as TelegramTrackRow[],
+          manifests: [] as TelegramManifestRow[],
         };
       }
       if (isTelegramForumRoot) {
@@ -302,12 +658,17 @@ export function useDriveListing({
           rows,
         };
       }
-      const rows = await listTelegramTracks(accountEmail, telegramPeerId);
+      const [rows, allManifests] = await Promise.all([
+        listTelegramTracks(accountEmail, telegramPeerId),
+        listTelegramManifests(accountEmail, telegramPeerId),
+      ]);
+      const manifests = allManifests.filter((row) => row.topicId === null);
       return {
         email: accountEmail,
         folderId: currentFolderId,
         kind: "telegram-flat",
         rows,
+        manifests,
       };
     }
     // Per-user scoping (schema v10): only the signed-in account's rows.
@@ -331,6 +692,13 @@ export function useDriveListing({
     topicPeerId,
     topicId,
     telegramPeerId,
+    isHhpandaRoot,
+    hhpandaShowSlug,
+    isStpRoot,
+    stpShowSlug,
+    isSportsRoot,
+    isSportsPlaceholder,
+    hhpandaGateEnabled,
   ]);
 
   // A result answered for another account/folder/source is exposed as
@@ -353,7 +721,112 @@ export function useDriveListing({
   // "The mirror still owes us an answer" — distinct from "the answer is zero
   // rows". `undefined` alone cannot carry that on the virtual root (which never
   // reaches Dexie and is complete on the first frame), hence the explicit flag.
-  const isListingPending = !isVirtualRoot && settled === undefined;
+  const hhpandaAwaitingFirstSync =
+    settled !== undefined &&
+    (settled.kind === "hhpanda-shows" ||
+      settled.kind === "hhpanda-episodes" ||
+      settled.kind === "stp-shows" ||
+      settled.kind === "stp-episodes") &&
+    settled.rows.length === 0 &&
+    !settled.synced;
+  const isListingPending =
+    !isVirtualRoot && (settled === undefined || hhpandaAwaitingFirstSync);
+
+  // Opening an HHPanda show folder marks the episodes that were on screen as
+  // seen — once per folder visit, using that first snapshot. An episode added
+  // concurrently (not in the snapshot, or arriving while the folder stays
+  // open) keeps its badge until the user reopens the folder.
+  const hhpandaSeenVisitRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      !hhpandaGateEnabled ||
+      hhpandaShowSlug === null ||
+      settled?.kind !== "hhpanda-episodes"
+    ) {
+      hhpandaSeenVisitRef.current = null;
+      return;
+    }
+    const visitKey = `${accountEmail}|${hhpandaShowSlug}`;
+    if (hhpandaSeenVisitRef.current === visitKey) return;
+    hhpandaSeenVisitRef.current = visitKey;
+    const snapshot = settled.rows
+      .filter((row) => row.isNew === true)
+      .map((row) => ({ ep: row.ep, sv: row.sv }));
+    if (snapshot.length === 0) return;
+    void clearHhpandaEpisodesNew(accountEmail, hhpandaShowSlug, snapshot).catch(
+      () => {
+        // Already logged by hhpandaIndex; the list keeps working.
+      },
+    );
+  }, [accountEmail, hhpandaGateEnabled, hhpandaShowSlug, settled]);
+
+  // Same seen-on-open contract for SieuTamPhim show folders: the snapshot of
+  // flagged episodes on screen when the folder opens is cleared once; a newer
+  // episode arriving concurrently keeps its badge until the folder is reopened.
+  const stpSeenVisitRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      !hhpandaGateEnabled ||
+      stpShowSlug === null ||
+      settled?.kind !== "stp-episodes"
+    ) {
+      stpSeenVisitRef.current = null;
+      return;
+    }
+    const visitKey = `${accountEmail}|${stpShowSlug}`;
+    if (stpSeenVisitRef.current === visitKey) return;
+    stpSeenVisitRef.current = visitKey;
+    const snapshot = settled.rows
+      .filter((row) => row.isNew === true)
+      .map((row) => ({ ep: row.ep }));
+    if (snapshot.length === 0) return;
+    void clearStpEpisodesNew(accountEmail, stpShowSlug, snapshot).catch(() => {
+      // Already logged by sieutamphimIndex; the list keeps working.
+    });
+  }, [accountEmail, hhpandaGateEnabled, stpShowSlug, settled]);
+
+  // Root listing background fill: download permanent local covers for shows
+  // that have a thumbnail but no coverPath yet (bounded queue + dedupe in
+  // hhpandaCovers); each persisted coverPath re-emits the live query above and
+  // the row switches from the folder icon to <img>.
+  useEffect(() => {
+    if (
+      !hhpandaGateEnabled ||
+      !isHhpandaRoot ||
+      settled?.kind !== "hhpanda-shows" ||
+      settled.rows.length === 0
+    ) {
+      return;
+    }
+    void cacheHhpandaCoversForShows(accountEmail, settled.rows);
+  }, [accountEmail, hhpandaGateEnabled, isHhpandaRoot, settled]);
+
+  // STP root/show background fill: one queue pass per listing snapshot (keyed
+  // by folder + slug list) so each persisted coverPath live-query re-emit does
+  // not re-walk thousands of already-attempted rows.
+  const stpCoverQueueKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!hhpandaGateEnabled) {
+      stpCoverQueueKeyRef.current = null;
+      return;
+    }
+    let rows: StpShowRow[];
+    let folderKey: string;
+    if (settled?.kind === "stp-shows" && settled.rows.length > 0) {
+      rows = settled.rows;
+      folderKey = `shows:${currentFolderId}`;
+    } else if (settled?.kind === "stp-episodes" && settled.show !== undefined) {
+      rows = [settled.show];
+      folderKey = `show:${currentFolderId}:${settled.show.slug}`;
+    } else {
+      stpCoverQueueKeyRef.current = null;
+      return;
+    }
+    const key = `${accountEmail}|${folderKey}|${rows.map((row) => row.slug).join(",")}`;
+    if (stpCoverQueueKeyRef.current === key) return;
+    stpCoverQueueKeyRef.current = key;
+    void cacheStpCoversForShows(accountEmail, rows);
+  }, [accountEmail, hhpandaGateEnabled, currentFolderId, settled]);
 
   // Items memo: maps rows to DriveItems; the O(n log n) sort runs below on
   // the same memo so a dbFiles change re-maps + re-sorts once.
@@ -363,7 +836,10 @@ export function useDriveListing({
       // listing (folders-first, then the active sort option). parentId is the
       // virtual sentinel so opening a root pushes the virtual node into the
       // breadcrumb trail (useDriveNavigation).
-      const rootItems: DriveItem[] = rootFolders.map((root) => ({
+      const rootItems: DriveItem[] = withHhpandaRoot(
+        rootFolders,
+        hhpandaGateEnabled,
+      ).map((root) => ({
         id: root.id,
         title: root.name,
         isFolder: true,
@@ -384,6 +860,60 @@ export function useDriveListing({
         pinnedIds,
       );
     }
+    if (isHhpandaRoot) {
+      if (settled?.kind !== "hhpanda-shows") return [];
+      const showItems = settled.rows.map((row) =>
+        hhpandaShowToDriveItem(row, settled.newCounts[row.slug] ?? 0),
+      );
+      return sortDriveItems(
+        showItems,
+        sortOption,
+        SORT_COLLATOR,
+        cachedTitle,
+        pinnedIds,
+      );
+    }
+    if (hhpandaShowSlug !== null) {
+      if (settled?.kind !== "hhpanda-episodes") return [];
+      const showTitle =
+        settled.show?.title.trim() || currentFolderName || hhpandaShowSlug;
+      return groupHhpandaEpisodeRows(settled.rows).map((display) =>
+        hhpandaEpisodeToDriveItem(display, currentFolderId, showTitle),
+      );
+    }
+    if (isStpRoot) {
+      if (settled?.kind !== "stp-shows") return [];
+      const showItems = settled.rows.map((row) =>
+        stpShowToDriveItem(row, settled.newCounts[row.slug] ?? 0),
+      );
+      return sortDriveItems(
+        showItems,
+        sortOption,
+        SORT_COLLATOR,
+        cachedTitle,
+        pinnedIds,
+      );
+    }
+    if (stpShowSlug !== null) {
+      if (settled?.kind !== "stp-episodes") return [];
+      const showTitle =
+        settled.show?.title.trim() || currentFolderName || stpShowSlug;
+      return groupStpEpisodeRows(settled.rows).map((display) =>
+        stpEpisodeToDriveItem(
+          display,
+          currentFolderId,
+          showTitle,
+          settled.show?.poster,
+        ),
+      );
+    }
+    if (isSportsRoot) {
+      if (settled?.kind !== "sports-fixtures") return [];
+      const visible = visibleSportsFixturesNow(settled.rows);
+      return sortSportsFixtures(visible, sportsSort, SORT_COLLATOR).map((row) =>
+        sportsFixtureToDriveItem(row),
+      );
+    }
     if (isTelegramTopic) {
       if (
         topicPeerId === null ||
@@ -393,15 +923,27 @@ export function useDriveListing({
         return [];
       }
       const topicTitle = telegramTopicTitle(topicId, settled.topic?.title);
-      const topicItems = settled.rows.map((row) =>
-        telegramTrackToDriveItem(
-          row,
-          topicPeerId,
-          currentFolderId,
-          topicTitle,
-          telegramUsername,
-        ),
-      );
+      const topicItems: DriveItem[] = settled.rows
+        .filter((row) => !isTelegramPartFileName(row.fileName))
+        .map((row) =>
+          telegramTrackToDriveItem(
+            row,
+            topicPeerId,
+            currentFolderId,
+            topicTitle,
+            telegramUsername,
+          ),
+        );
+      for (const manifest of settled.manifests) {
+        topicItems.push(
+          telegramManifestToDriveItem(
+            manifest,
+            currentFolderId,
+            topicTitle,
+            telegramUsername,
+          ),
+        );
+      }
       return sortDriveItems(
         topicItems,
         sortOption,
@@ -430,15 +972,27 @@ export function useDriveListing({
         );
       }
       if (settled?.kind !== "telegram-flat") return [];
-      const telegramItems = settled.rows.map((row) =>
-        telegramTrackToDriveItem(
-          row,
-          telegramPeerId,
-          currentFolderId,
-          telegramParentName,
-          telegramUsername,
-        ),
-      );
+      const telegramItems: DriveItem[] = settled.rows
+        .filter((row) => !isTelegramPartFileName(row.fileName))
+        .map((row) =>
+          telegramTrackToDriveItem(
+            row,
+            telegramPeerId,
+            currentFolderId,
+            telegramParentName,
+            telegramUsername,
+          ),
+        );
+      for (const manifest of settled.manifests) {
+        telegramItems.push(
+          telegramManifestToDriveItem(
+            manifest,
+            currentFolderId,
+            telegramParentName,
+            telegramUsername,
+          ),
+        );
+      }
       return sortDriveItems(
         telegramItems,
         sortOption,
@@ -523,6 +1077,13 @@ export function useDriveListing({
     rootFolders,
     pinnedIds,
     driveTrackSource,
+    hhpandaGateEnabled,
+    isHhpandaRoot,
+    hhpandaShowSlug,
+    isStpRoot,
+    stpShowSlug,
+    isSportsRoot,
+    sportsSort,
   ]);
 
   return { items, dbFiles, isListingPending };

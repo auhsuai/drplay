@@ -2,11 +2,15 @@
 
 import { normalizeDriveResourceKey } from "../../utils/driveTypes";
 import type { Track } from "../../types";
+import type { TrackTelegramManifestPart } from "../../types";
 import {
   isTelegramTrack,
   parseTelegramTrackId,
   telegramStreamExtension,
 } from "../../utils/telegram";
+import { telegramManifestPlaybackTarget } from "../../utils/telegramManifest";
+import { isHhpandaTrack } from "../../utils/hhpandaRoot";
+import { isStpTrack } from "../../utils/sieutamphimRoot";
 import { PROXY_ORIGIN, STREAM_PATH } from "./constants";
 
 /** Single source of truth for a track's local stream-proxy URL.
@@ -41,12 +45,58 @@ export function buildTelegramProxyStreamUrl(
   return ext === undefined ? base : `${base}?ext=${ext}`;
 }
 
+/** Virtual multi-part route: `<messageId>-<size>` entries joined by `_`. */
+export function serializeTelegramVirtualParts(
+  parts: readonly TrackTelegramManifestPart[],
+): string {
+  return parts
+    .map((part) => `${String(part.messageId)}-${String(part.size)}`)
+    .join("_");
+}
+
+/** Virtual split-copy route: `/stream/{capability}/vf/{peerId}/{partsSpec}`. */
+export function buildTelegramVirtualProxyStreamUrl(
+  peerId: string,
+  parts: readonly TrackTelegramManifestPart[],
+  port: number,
+  capability: string,
+  originalName?: string,
+): string {
+  const partsSpec = serializeTelegramVirtualParts(parts);
+  const base = `${PROXY_ORIGIN}:${String(port)}${STREAM_PATH}${capability}/vf/${peerId}/${partsSpec}`;
+  const ext = telegramStreamExtension(originalName);
+  return ext === undefined ? base : `${base}?ext=${ext}`;
+}
+
 /** Source-aware local stream URL: Telegram uses the tg route, Drive keeps `/stream/{cap}/{id}`. */
 export function buildTrackProxyStreamUrl(
-  track: Pick<Track, "id" | "originalName" | "resourceKey" | "source">,
+  track: Pick<
+    Track,
+    "id" | "originalName" | "resourceKey" | "source" | "telegramManifest"
+  > & {
+    hhpanda?: Track["hhpanda"];
+    stp?: Track["stp"];
+    streamUrl?: string | undefined;
+  },
   port: number,
   capability: string,
 ): string {
+  // SieuTamPhim streams are relayed by the stp/ route session opened by
+  // `sieutamphim_open_stream`; its URL is already the final localhost entry URL.
+  if (isStpTrack(track)) return track.streamUrl ?? "";
+  // HHPanda streams are relayed by the hh/ route session opened by
+  // `hhpanda_open_stream`; its URL is already the final localhost entry URL.
+  if (isHhpandaTrack(track)) return track.streamUrl ?? "";
+  const manifestTarget = telegramManifestPlaybackTarget(track);
+  if (manifestTarget !== null) {
+    return buildTelegramVirtualProxyStreamUrl(
+      manifestTarget.peerId,
+      manifestTarget.parts,
+      port,
+      capability,
+      track.originalName,
+    );
+  }
   if (isTelegramTrack(track)) {
     const target = parseTelegramTrackId(track.id);
     if (target !== null) {

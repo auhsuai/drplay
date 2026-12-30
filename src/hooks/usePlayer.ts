@@ -22,6 +22,19 @@ import {
   logUsePlayer,
 } from "./player/usePlayerLifecycle";
 import { usePlayerTrackPlayback } from "./player/usePlayerTrackPlayback";
+import { telegramManifestPlaybackTarget } from "../utils/telegramManifest";
+import { isHhpandaTrack } from "../utils/hhpandaRoot";
+import { isStpTrack } from "../utils/sieutamphimRoot";
+import {
+  hhpandaPlaybackMessageKey,
+  resolveHhpandaPlaybackSource,
+  type HhpandaPlaybackSource,
+} from "../utils/hhpandaPlayback";
+import {
+  resolveStpPlaybackSource,
+  stpPlaybackMessageKey,
+  type StpPlaybackSource,
+} from "../utils/sieutamphimPlayback";
 import { usePlayerSession } from "./player/usePlayerSession";
 import { usePlayerQueue } from "./player/usePlayerQueue";
 import { usePlayerPlaybackPolicy } from "./player/usePlayerPlaybackPolicy";
@@ -224,16 +237,23 @@ export const usePlayer = (accessToken: string | null) => {
         const intent = beginIntent("resume");
         const signal = intent.abortSignal;
         const telegram = isTelegramTrack(currentTrack);
+        const stp = isStpTrack(currentTrack);
+        const hhpanda = !stp && isHhpandaTrack(currentTrack);
         const telegramTarget = telegram
           ? parseTelegramTrackId(currentTrack.id)
           : null;
-        if (telegram && telegramTarget === null) {
+        const manifestTarget =
+          telegram && telegramTarget === null
+            ? telegramManifestPlaybackTarget(currentTrack)
+            : null;
+        if (telegram && telegramTarget === null && manifestTarget === null) {
           showErrorToast(t("player.playback_failed"));
           return;
         }
-        const prefetchedUrl = telegram
-          ? undefined
-          : getPrefetchedStreamUrl(currentTrack.id);
+        const prefetchedUrl =
+          telegram || hhpanda || stp
+            ? undefined
+            : getPrefetchedStreamUrl(currentTrack.id);
 
         if (prefetchedUrl) {
           setCurrentTrack((prev) =>
@@ -254,6 +274,8 @@ export const usePlayer = (accessToken: string | null) => {
 
         setIsDownloading(true);
         resumeIntentRef.current = intent;
+        let hhpandaSource: HhpandaPlaybackSource | null = null;
+        let stpSource: StpPlaybackSource | null = null;
         try {
           if (telegram && telegramTarget !== null) {
             await prepareTelegramTransfer(
@@ -265,6 +287,33 @@ export const usePlayer = (accessToken: string | null) => {
               telegramTarget.peerId,
               telegramTarget.messageId,
             );
+          } else if (manifestTarget !== null) {
+            // Virtual manifest playback needs no per-message prepare; the
+            // stream proxy fetches each part on demand.
+          } else if (stp) {
+            try {
+              stpSource = await resolveStpPlaybackSource(currentTrack, {
+                signal,
+              });
+            } catch (e: unknown) {
+              if (isAbortError(e)) return;
+              void logUsePlayer("warn", `stp-resume-fail: ${errMsg(e)}`);
+              showErrorToast(t(stpPlaybackMessageKey(e)));
+              return;
+            }
+            if (signal.aborted) return;
+          } else if (hhpanda) {
+            try {
+              hhpandaSource = await resolveHhpandaPlaybackSource(currentTrack, {
+                signal,
+              });
+            } catch (e: unknown) {
+              if (isAbortError(e)) return;
+              void logUsePlayer("warn", `hhpanda-resume-fail: ${errMsg(e)}`);
+              showErrorToast(t(hhpandaPlaybackMessageKey(e)));
+              return;
+            }
+            if (signal.aborted) return;
           } else {
             const freshToken = await getValidToken(false, signal);
 
@@ -280,16 +329,29 @@ export const usePlayer = (accessToken: string | null) => {
           if (isSignalAborted(signal)) return;
 
           const url =
-            telegram && telegramTarget !== null
-              ? (getPrefetchedStreamUrl(currentTrack.id) ??
-                buildTelegramStreamMarker(telegramTarget))
-              : currentTrack.resourceKey !== undefined
-                ? buildStreamUrl(
-                    currentTrack.id,
-                    currentTrack.originalName,
-                    currentTrack.resourceKey,
-                  )
-                : buildStreamUrl(currentTrack.id, currentTrack.originalName);
+            stpSource !== null
+              ? stpSource.url
+              : hhpandaSource !== null
+                ? hhpandaSource.url
+                : telegram && telegramTarget !== null
+                  ? (getPrefetchedStreamUrl(currentTrack.id) ??
+                    buildTelegramStreamMarker(telegramTarget))
+                  : manifestTarget !== null
+                    ? (getPrefetchedStreamUrl(currentTrack.id) ??
+                      buildTelegramStreamMarker({
+                        peerId: manifestTarget.peerId,
+                        messageId: manifestTarget.messageId,
+                      }))
+                    : currentTrack.resourceKey !== undefined
+                      ? buildStreamUrl(
+                          currentTrack.id,
+                          currentTrack.originalName,
+                          currentTrack.resourceKey,
+                        )
+                      : buildStreamUrl(
+                          currentTrack.id,
+                          currentTrack.originalName,
+                        );
 
           commitIfCurrent(intent.id, () => {
             setCurrentTrack((prev) =>
@@ -312,7 +374,13 @@ export const usePlayer = (accessToken: string | null) => {
         } catch (e: unknown) {
           if (isAbortError(e)) return;
           void logUsePlayer("error", `stream-url-resume-fail: ${errMsg(e)}`);
-          showErrorToast(t("player.playback_failed"));
+          showErrorToast(
+            stp
+              ? t(stpPlaybackMessageKey(e))
+              : hhpanda
+                ? t(hhpandaPlaybackMessageKey(e))
+                : t("player.playback_failed"),
+          );
         } finally {
           if (resumeIntentRef.current === intent)
             resumeIntentRef.current = null;

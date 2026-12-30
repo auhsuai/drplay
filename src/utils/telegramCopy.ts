@@ -27,6 +27,8 @@ export interface TelegramCopyRequest {
   accountId: string;
   peerId: string;
   messageId: number;
+  /** Present only when copying a split-copy manifest as one Drive file. */
+  manifestMessageId?: number | undefined;
   parentId: string;
   token: string;
   conflictAction?: TelegramCopyConflictAction | undefined;
@@ -38,6 +40,7 @@ export interface TelegramCopyRequest {
 export interface TelegramCopyInspectRequest {
   peerId: string;
   messageId: number;
+  manifestMessageId?: number | undefined;
   parentId: string;
   token: string;
 }
@@ -214,6 +217,9 @@ export async function startTelegramCopy(
         accountId: request.accountId,
         peerId: request.peerId,
         messageId: request.messageId,
+        ...(request.manifestMessageId !== undefined
+          ? { manifestMessageId: request.manifestMessageId }
+          : {}),
         parentId: request.parentId,
         token: request.token,
         conflictAction: request.conflictAction ?? "ask",
@@ -237,6 +243,9 @@ export async function inspectTelegramCopy(
       request: {
         peerId: request.peerId,
         messageId: request.messageId,
+        ...(request.manifestMessageId !== undefined
+          ? { manifestMessageId: request.manifestMessageId }
+          : {}),
         parentId: request.parentId,
         token: request.token,
       },

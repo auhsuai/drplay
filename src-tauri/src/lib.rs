@@ -35,6 +35,7 @@ mod stream_proxy;
 mod path_scope;
 mod drive_resource_key;
 mod file_download;
+mod media_download;
 mod telegram;
 // Resumable upload engine (P1) + its Tauri commands (P2). The module stays
 // `pub` (like `protocol`): the commands are reached through it by path, and the
@@ -49,6 +50,8 @@ mod hhpanda_gate;
 pub mod hhpanda;
 // sieutamphim pure-HTTP resolver (Slice S1: base_url/show/list/resolve hx+kp).
 pub mod sieutamphim;
+// Sports fixtures data layer (Slice Sports-A: multi-provider list + health probe).
+pub mod sports;
 // Audio editor backend (chunked Drive transfer, Symphonia decode/peaks,
 // three-thread cpal engine). Commands are reached through the module path.
 pub mod audio_editor;
@@ -334,6 +337,10 @@ pub fn run() {
             // Telegram MTProto login state (session/profile/avatar under app data).
             match app.path().app_data_dir() {
                 Ok(data_dir) => {
+                    // HHPanda show covers live permanently under app data and
+                    // are never touched by cache cleanup / GC.
+                    hhpanda::init_hhpanda_covers_root(data_dir.join("hhpanda-covers"));
+                    sieutamphim::init_stp_covers_root(data_dir.join("stp-covers"));
                     app.manage(telegram::TelegramState::init(
                         app.handle().clone(),
                         data_dir.join("telegram"),
@@ -434,6 +441,8 @@ pub fn run() {
             file_download::cancel_file_download,
             file_download::file_download_free_space,
             file_download::ensure_download_directory,
+            media_download::hhpanda_download_media,
+            media_download::sieutamphim_download_media,
             file_upload::commands::start_file_upload,
             file_upload::commands::pause_upload,
             file_upload::commands::resume_upload,
@@ -451,16 +460,25 @@ pub fn run() {
             token_store::delete_refresh_token,
             hhpanda_gate::verify_hhpanda_gate_key,
             hhpanda::hhpanda_search_shows,
+            hhpanda::hhpanda_list_shows,
+            hhpanda::hhpanda_fetch_updates,
             hhpanda::hhpanda_fetch_show,
+            hhpanda::hhpanda_cache_cover,
             hhpanda::hhpanda_resolve_stream,
             sieutamphim::sieutamphim_get_base_url,
             sieutamphim::sieutamphim_list_shows,
+            sieutamphim::sieutamphim_fetch_updates,
+            sieutamphim::sieutamphim_search_shows,
+            sieutamphim::sieutamphim_cache_cover,
             sieutamphim::sieutamphim_fetch_show,
             sieutamphim::sieutamphim_resolve_stream,
-            sieutamphim::sieutamphim_open_stream,
-            sieutamphim::sieutamphim_close_stream,
+            sports::sports_list_matches,
+            sports::sports_probe_health,
+            sports::sports_match_sources,
             stream_proxy::hhpanda_open_stream,
             stream_proxy::hhpanda_close_stream,
+            stream_proxy::sieutamphim_open_stream,
+            stream_proxy::sieutamphim_close_stream,
             stream_proxy::stream_proxy_start,
             stream_proxy::stream_proxy_clear_token,
             // Embedded chapter metadata: reads the chapter list of the track
@@ -531,12 +549,15 @@ pub fn run() {
             telegram::telegram_list_joined_chats,
             telegram::telegram_list_forum_topics,
             telegram::telegram_fetch_audio_page,
+            telegram::telegram_fetch_manifest_page,
             telegram::telegram_transfer_prepare,
             telegram::telegram_set_premium,
             telegram::telegram_set_playback,
             telegram::telegram_clear_playback,
             telegram::telegram_report_buffer,
             telegram::telegram_prefetch_track,
+            telegram::telegram_prepare_manifest,
+            telegram::telegram_delete_manifest,
             telegram::telegram_start_download,
             telegram::telegram_pause_download,
             telegram::telegram_resume_download,
@@ -547,6 +568,11 @@ pub fn run() {
             telegram::copy::telegram_copy_resume,
             telegram::copy::telegram_copy_cancel,
             telegram::copy::telegram_copy_clear_sessions,
+            telegram::send::drive_telegram_copy_start,
+            telegram::send::drive_telegram_copy_pause,
+            telegram::send::drive_telegram_copy_resume,
+            telegram::send::drive_telegram_copy_cancel,
+            telegram::send::drive_telegram_copy_clear_sessions,
         ])
         .build(tauri::generate_context!());
 

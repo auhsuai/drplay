@@ -30,6 +30,14 @@ import {
   parseHhpandaEpisodeId,
   parseHhpandaShowFolderId,
 } from "../utils/hhpandaRoot";
+import {
+  isStpSyntheticId,
+  parseStpEpisodeId,
+  parseStpShowFolderId,
+  STP_ROOT_ID,
+  STP_ROOT_NAME,
+  stpShowFolderId,
+} from "../utils/sieutamphimRoot";
 
 function positiveTopicId(value: unknown): number | null {
   return typeof value === "number" &&
@@ -88,6 +96,21 @@ async function readHhpandaShowTitle(
   slug: string,
 ): Promise<string | null> {
   const table = (db as unknown as HhpandaLocateTables).hhpandaShows;
+  if (table === undefined) return null;
+  const row = await table.get([accountId, slug]);
+  const title = typeof row?.title === "string" ? row.title.trim() : "";
+  return title === "" ? null : title;
+}
+
+async function readStpShowTitle(
+  accountId: string,
+  slug: string,
+): Promise<string | null> {
+  const table = (
+    db as unknown as {
+      stpShows?: HhpandaLocateTables["hhpandaShows"];
+    }
+  ).stpShows;
   if (table === undefined) return null;
   const row = await table.get([accountId, slug]);
   const title = typeof row?.title === "string" ? row.title.trim() : "";
@@ -179,6 +202,88 @@ export function useLocateFile(
       // They resolve inside the virtual HHPanda tree instead.
       if (isHhpandaSyntheticId(fileId)) {
         if (!isHhpandaGateEnabled()) return;
+        if (isStpSyntheticId(fileId)) {
+          const stpEpisode = parseStpEpisodeId(fileId);
+          if (stpEpisode !== null) {
+            const showFolderId = stpShowFolderId(stpEpisode.slug);
+            let showTitle =
+              typeof detail.parentName === "string" &&
+              detail.parentName.trim() !== ""
+                ? detail.parentName.trim()
+                : null;
+            if (showTitle === null) {
+              try {
+                showTitle = await readStpShowTitle(
+                  getActiveAccountId(),
+                  stpEpisode.slug,
+                );
+              } catch (e: unknown) {
+                void captureError({
+                  level: "warn",
+                  source: "useLocateFile",
+                  message: `SieutamPhim show title lookup failed: ${
+                    e instanceof Error ? e.name : typeof e
+                  }`,
+                });
+              }
+            }
+            if (!stillMounted()) return;
+            if (currentFolderId !== showFolderId) {
+              const { rootFolders } = useDriveStore.getState();
+              const rootName =
+                rootFolders.find(
+                  (entry) =>
+                    entry.id === STP_ROOT_ID ||
+                    entry.source === "sieutamphim",
+                )?.name ?? STP_ROOT_NAME;
+              setFolderHistory(
+                rootFolders.length > 1
+                  ? [
+                      { id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME },
+                      { id: STP_ROOT_ID, name: rootName },
+                    ]
+                  : [{ id: STP_ROOT_ID, name: rootName }],
+              );
+              setCurrentFolderId(showFolderId);
+              setCurrentFolderName(showTitle ?? stpEpisode.slug);
+            }
+            setActiveTab(MY_DRIVE_TAB);
+            setHighlightedFileId({
+              id: fileId,
+              ts: Date.now(),
+              folderId: showFolderId,
+            });
+            scheduleHighlightClear();
+            return;
+          }
+          if (parseStpShowFolderId(fileId) !== null) {
+            if (currentFolderId !== STP_ROOT_ID) {
+              const { rootFolders } = useDriveStore.getState();
+              const rootName =
+                rootFolders.find(
+                  (entry) =>
+                    entry.id === STP_ROOT_ID ||
+                    entry.source === "sieutamphim",
+                )?.name ?? STP_ROOT_NAME;
+              setFolderHistory(
+                rootFolders.length > 1
+                  ? [{ id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME }]
+                  : [],
+              );
+              setCurrentFolderId(STP_ROOT_ID);
+              setCurrentFolderName(rootName);
+            }
+            setActiveTab(MY_DRIVE_TAB);
+            setHighlightedFileId({
+              id: fileId,
+              ts: Date.now(),
+              folderId: STP_ROOT_ID,
+            });
+            scheduleHighlightClear();
+            return;
+          }
+          return;
+        }
         const episode = parseHhpandaEpisodeId(fileId);
         if (episode !== null) {
           const showFolderId = hhpandaShowFolderId(episode.slug);

@@ -30,4 +30,26 @@ export const UPLOAD_ERROR_CODES = [
   "already_in_progress",
 ] as const;
 
-export type UploadErrorCode = (typeof UPLOAD_ERROR_CODES)[number];
+/** UI error slugs for Drive -> Telegram copy jobs. Kept separate from
+ *  `UPLOAD_ERROR_CODES` (which mirrors the Rust upload engine's closed set) so
+ *  the copy feature can give Telegram-specific failures their own sentences. */
+export const DRIVE_TO_TELEGRAM_ERROR_CODES = [
+  "not_downloadable",
+  "copy_too_large",
+  "source_changed",
+  "drive_not_found",
+  "telegram_forbidden",
+  "telegram_topic_invalid",
+  "flood_wait",
+  "telegram_auth",
+  "telegram_target_unavailable",
+  "telegram_rejected",
+  "copy_invalid_response",
+  "copy_failed",
+] as const;
+
+export type DriveToTelegramErrorCode =
+  (typeof DRIVE_TO_TELEGRAM_ERROR_CODES)[number];
+
+export type UploadErrorCode =
+  (typeof UPLOAD_ERROR_CODES)[number] | DriveToTelegramErrorCode;

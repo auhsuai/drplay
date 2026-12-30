@@ -3,6 +3,10 @@ import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import type { Track } from "../../types";
 import { recordPlay } from "../../utils/history";
+import {
+  manifestErrorKey,
+  telegramManifestPlaybackTarget,
+} from "../../utils/telegramManifest";
 import { getTrackMetadata, metadataCache } from "../../utils/metadata";
 import { identityFromFile } from "../../utils/metadata/identity";
 import { getValidToken } from "../../utils/apiClient";
@@ -23,6 +27,20 @@ import {
   type TelegramTransferMetadata,
 } from "../../utils/telegram";
 import { isAbortError, resolveNextTrack } from "./utils";
+import { isHhpandaTrack } from "../../utils/hhpandaRoot";
+import { isStpTrack } from "../../utils/sieutamphimRoot";
+import {
+  hhpandaPlaybackMessageKey,
+  releaseHhpandaPlayback,
+  resolveHhpandaPlaybackSource,
+  type HhpandaPlaybackSource,
+} from "../../utils/hhpandaPlayback";
+import {
+  releaseStpPlayback,
+  resolveStpPlaybackSource,
+  stpPlaybackMessageKey,
+  type StpPlaybackSource,
+} from "../../utils/sieutamphimPlayback";
 import { onceAfterFirstAudio } from "./deferOnce";
 import { METADATA_DEFER_FALLBACK_MS } from "./metadataDefer";
 import {
@@ -116,6 +134,8 @@ export function usePlayerTrackPlayback(
     };
     const handleStop = () => {
       clearIfTelegram();
+      releaseHhpandaPlayback();
+      releaseStpPlayback();
       // Abort the active attempt (whatever owns it now) AND this hook's own
       // last signal even if that intent already ended: the deferred
       // metadata/SW continuations hang off it and must drop on stop.
@@ -126,6 +146,8 @@ export function usePlayerTrackPlayback(
     return () => {
       window.removeEventListener(PLAYER_STOP_EVENT, handleStop);
       clearIfTelegram();
+      releaseHhpandaPlayback();
+      releaseStpPlayback();
       abortCurrentIntent();
       intentRef.current?.abort();
       // Retire the attempt this hook still owns: a pending token await must
@@ -187,17 +209,46 @@ export function usePlayerTrackPlayback(
       activeTab?: TabKey,
       resumeFromWatch: boolean = false,
     ) => {
+      const isStp = isStpTrack(track);
+      const isHhpanda = !isStp && isHhpandaTrack(track);
+      const manifest = track.telegramManifest;
+      const manifestTarget =
+        manifest === undefined ? null : telegramManifestPlaybackTarget(track);
+      if (manifest !== undefined && manifestTarget === null) {
+        const reason =
+          manifest.status === "incomplete"
+            ? t("telegram.manifest.play_unavailable_incomplete", {
+                missing: manifest.missingCount,
+                corrupt: manifest.corruptCount,
+              })
+            : manifest.status === "invalid"
+              ? `${t("telegram.manifest.play_unavailable_invalid")} ${t(
+                  manifestErrorKey(manifest.errorCode),
+                )}`
+              : t("telegram.manifest.play_unavailable_ok");
+        showErrorToast(reason);
+        return;
+      }
       const isTelegram = isTelegramTrack(track);
-      const telegramTarget = isTelegram ? parseTelegramTrackId(track.id) : null;
-      if (!accessToken && !isTelegram) return;
-      if (isTelegram && telegramTarget === null) {
+      const isTelegramManifest = manifestTarget !== null;
+      const telegramTarget =
+        isTelegram && !isTelegramManifest
+          ? parseTelegramTrackId(track.id)
+          : null;
+      if (!accessToken && !isTelegram && !isHhpanda && !isStp) return;
+      if (isTelegram && !isTelegramManifest && telegramTarget === null) {
         showErrorToast(t("player.playback_failed"));
         return;
       }
 
       const { currentTrack } = usePlayerStore.getState();
 
-      if (currentTrack?.id === track.id && !isNavigation) {
+      if (
+        currentTrack?.id === track.id &&
+        !isNavigation &&
+        !(isHhpanda && currentTrack.streamUrl === "") &&
+        !(isStp && currentTrack.streamUrl === "")
+      ) {
         if (!usePlayerStore.getState().isPlaying) {
           commitIsPlaying("intent", true);
           // R3.5: the intent layer issues the engine command at commit time
@@ -283,13 +334,16 @@ export function usePlayerTrackPlayback(
       // Chromium HTTP cache (and re-enabling that cache is not safe — see the
       // sw.js comment on Chromium bug #1026867 / PIPELINE_ERROR_READ).
 
-      const prefetchedUrl = isTelegram
-        ? undefined
-        : getPrefetchedStreamUrl(targetTrack.id);
+      const prefetchedUrl =
+        isTelegram || isHhpanda || isStp
+          ? undefined
+          : getPrefetchedStreamUrl(targetTrack.id);
 
       try {
         let freshToken: string | null = null;
         let telegramMetadata: TelegramTransferMetadata | null = null;
+        let hhpandaSource: HhpandaPlaybackSource | null = null;
+        let stpSource: StpPlaybackSource | null = null;
         if (isTelegram && telegramTarget !== null) {
           telegramMetadata = await prepareTelegramTransfer(
             telegramTarget.peerId,
@@ -304,6 +358,54 @@ export function usePlayerTrackPlayback(
             telegramTarget.peerId,
             telegramTarget.messageId,
           );
+          if (isAborted(signal)) {
+            finishPlaybackTimeline("aborted");
+            if (isCurrentAttempt(signal)) setIsDownloading(false);
+            return;
+          }
+          markPlayback("token", { trackId: targetTrack.id });
+        } else if (isTelegramManifest) {
+          markPlayback("token", { trackId: targetTrack.id });
+        } else if (isStp) {
+          try {
+            stpSource = await resolveStpPlaybackSource(targetTrack, {
+              signal,
+            });
+          } catch (e: unknown) {
+            if (isAbortError(e)) {
+              finishPlaybackTimeline("aborted");
+              if (isCurrentAttempt(signal)) setIsDownloading(false);
+              return;
+            }
+            finishPlaybackTimeline("error");
+            void logUsePlayer("warn", `stp-play-fail: ${errMsg(e)}`);
+            showErrorToast(t(stpPlaybackMessageKey(e)));
+            if (isCurrentAttempt(signal)) setIsDownloading(false);
+            return;
+          }
+          if (isAborted(signal)) {
+            finishPlaybackTimeline("aborted");
+            if (isCurrentAttempt(signal)) setIsDownloading(false);
+            return;
+          }
+          markPlayback("token", { trackId: targetTrack.id });
+        } else if (isHhpanda) {
+          try {
+            hhpandaSource = await resolveHhpandaPlaybackSource(targetTrack, {
+              signal,
+            });
+          } catch (e: unknown) {
+            if (isAbortError(e)) {
+              finishPlaybackTimeline("aborted");
+              if (isCurrentAttempt(signal)) setIsDownloading(false);
+              return;
+            }
+            finishPlaybackTimeline("error");
+            void logUsePlayer("warn", `hhpanda-play-fail: ${errMsg(e)}`);
+            showErrorToast(t(hhpandaPlaybackMessageKey(e)));
+            if (isCurrentAttempt(signal)) setIsDownloading(false);
+            return;
+          }
           if (isAborted(signal)) {
             finishPlaybackTimeline("aborted");
             if (isCurrentAttempt(signal)) setIsDownloading(false);
@@ -354,17 +456,30 @@ export function usePlayerTrackPlayback(
         }
 
         const streamUrl =
-          isTelegram && telegramTarget !== null
-            ? (getPrefetchedStreamUrl(targetTrack.id) ??
-              buildTelegramStreamMarker(telegramTarget))
-            : prefetchedUrl ||
-              (targetTrack.resourceKey !== undefined
-                ? buildStreamUrl(
-                    targetTrack.id,
-                    targetTrack.originalName,
-                    targetTrack.resourceKey,
-                  )
-                : buildStreamUrl(targetTrack.id, targetTrack.originalName));
+          stpSource !== null
+            ? stpSource.url
+            : hhpandaSource !== null
+              ? hhpandaSource.url
+              : manifestTarget !== null
+                ? (getPrefetchedStreamUrl(targetTrack.id) ??
+                  buildTelegramStreamMarker({
+                    peerId: manifestTarget.peerId,
+                    messageId: manifestTarget.messageId,
+                  }))
+                : isTelegram && telegramTarget !== null
+                  ? (getPrefetchedStreamUrl(targetTrack.id) ??
+                    buildTelegramStreamMarker(telegramTarget))
+                  : prefetchedUrl ||
+                    (targetTrack.resourceKey !== undefined
+                      ? buildStreamUrl(
+                          targetTrack.id,
+                          targetTrack.originalName,
+                          targetTrack.resourceKey,
+                        )
+                      : buildStreamUrl(
+                          targetTrack.id,
+                          targetTrack.originalName,
+                        ));
         // R3.1a: this is the play intent's commit point — a superseded attempt
         // (newer user intent) or an epoch-invalidated one (delete/logout) must
         // not touch store/engine/recordPlay even if its token resolves late.
@@ -382,6 +497,12 @@ export function usePlayerTrackPlayback(
         const committed = commitIfCurrent(intent.id, () => {
           if (!isTelegram) {
             clearTelegramPlaybackIfTrack(currentTrack);
+          }
+          if (!isHhpanda) {
+            releaseHhpandaPlayback();
+          }
+          if (!isStp) {
+            releaseStpPlayback();
           }
           // Timing: the commit point of the play intent (store + engine
           // command), i.e. the last thing between the token and loadfile.
@@ -421,7 +542,7 @@ export function usePlayerTrackPlayback(
             // URL-set time, so the spinner/disabled play button actually cover
             // the window where the new track has produced no audio yet.
             setIsDownloading(false);
-            if (isTelegram || !freshToken) return;
+            if (isTelegram || isHhpanda || isStp || !freshToken) return;
             void (async () => {
               try {
                 const metadata = await getTrackMetadata(
@@ -514,12 +635,16 @@ export function usePlayerTrackPlayback(
         finishPlaybackTimeline("error");
         void logUsePlayer("error", `network-playback-error: ${errMsg(e)}`);
         showErrorToast(
-          isTelegram
-            ? t("player.playback_failed")
-            : t(
-                "player.exception_toast",
-                "An exception occurred! Open Developer Tools (Ctrl+Shift+I) for details.",
-              ),
+          isStp
+            ? t(stpPlaybackMessageKey(e))
+            : isHhpanda
+              ? t(hhpandaPlaybackMessageKey(e))
+              : isTelegram
+                ? t("player.playback_failed")
+                : t(
+                    "player.exception_toast",
+                    "An exception occurred! Open Developer Tools (Ctrl+Shift+I) for details.",
+                  ),
         );
         setIsDownloading(false);
       } finally {

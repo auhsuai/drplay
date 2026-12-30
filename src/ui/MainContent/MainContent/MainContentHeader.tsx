@@ -2,6 +2,9 @@ import type { Dispatch, RefObject, SetStateAction } from "react";
 import type { useDriveExplorer } from "../../../hooks/useDriveExplorer";
 import type { useBulkDownload } from "../../../hooks/useBulkDownload";
 import type { SearchSort } from "../../../hooks/useDriveSearch";
+import type { HhpandaListingRefreshState } from "../../../hooks/useHhpandaListingRefresh";
+import type { StpListingRefreshState } from "../../../hooks/useSieutamphimListingRefresh";
+import type { SportsListingRefreshState } from "../../../hooks/useSportsListingRefresh";
 import type { RootSource } from "../../../utils/rootFolders";
 import { MainHeaderChrome } from "../components/MainHeaderChrome";
 import { RootSourceFilterBar } from "../components/RootSourceFilterBar";
@@ -31,12 +34,19 @@ interface MainContentHeaderProps {
   onBulkDownloadClick: () => void;
   onBulkAddToQueueClick: () => void;
   onBulkCopyClick: () => void;
+  onBulkCopyToTelegramClick?: (() => void) | undefined;
+  showBulkCopyToTelegram?: boolean | undefined;
   canBulkMove: boolean;
   canBulkDelete: boolean;
   canBulkDownload: boolean;
   showBulkAddToQueue: boolean;
   showBulkCopyToGoogle: boolean;
   isVirtualRoot: boolean;
+  hhpandaRefresh?: HhpandaListingRefreshState | undefined;
+  stpRefresh?: StpListingRefreshState | undefined;
+  sportsRefresh?: SportsListingRefreshState | undefined;
+  sportsRootActive?: boolean | undefined;
+  sportsMatchActive?: boolean | undefined;
   effectiveSourceFilter: RootSource[];
   availableRootSources: RootSource[];
   setSourceFilter: Dispatch<SetStateAction<RootSource[]>>;
@@ -63,12 +73,19 @@ export function MainContentHeader({
   onBulkDownloadClick,
   onBulkAddToQueueClick,
   onBulkCopyClick,
+  onBulkCopyToTelegramClick,
+  showBulkCopyToTelegram = false,
   canBulkMove,
   canBulkDelete,
   canBulkDownload,
   showBulkAddToQueue,
   showBulkCopyToGoogle,
   isVirtualRoot,
+  hhpandaRefresh,
+  stpRefresh,
+  sportsRefresh,
+  sportsRootActive = false,
+  sportsMatchActive = false,
   effectiveSourceFilter,
   availableRootSources,
   setSourceFilter,
@@ -119,6 +136,8 @@ export function MainContentHeader({
       onBulkDownloadClick={onBulkDownloadClick}
       onBulkAddToQueueClick={onBulkAddToQueueClick}
       onBulkCopyClick={onBulkCopyClick}
+      onBulkCopyToTelegramClick={onBulkCopyToTelegramClick}
+      showBulkCopyToTelegram={showBulkCopyToTelegram}
       canAddChildren={canAddChildren}
       canBulkMove={canBulkMove}
       canBulkDelete={canBulkDelete}
@@ -128,6 +147,11 @@ export function MainContentHeader({
       headerSortOption={headerSortOption}
       headerOnSortChange={headerOnSortChange}
       isSearchActive={isSearchActive}
+      hhpandaRefresh={isSearchActive ? undefined : hhpandaRefresh}
+      stpRefresh={isSearchActive ? undefined : stpRefresh}
+      sportsRefresh={isSearchActive ? undefined : sportsRefresh}
+      sportsRootActive={isSearchActive ? false : sportsRootActive}
+      sportsMatchActive={isSearchActive ? false : sportsMatchActive}
       sourceFilterBar={
         isVirtualRoot ? (
           <RootSourceFilterBar

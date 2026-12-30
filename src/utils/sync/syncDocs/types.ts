@@ -41,7 +41,13 @@ export type SyncedTrack = {
   resourceKey?: string;
   parentId?: string;
   parentName?: string;
-  source?: "google" | "telegram" | "shared" | "hhpanda";
+  source?:
+    | "google"
+    | "telegram"
+    | "shared"
+    | "hhpanda"
+    | "sieutamphim"
+    | "sports";
   durationSecs?: number;
 };
 

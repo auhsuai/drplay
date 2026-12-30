@@ -51,6 +51,45 @@
       "not_configured": "Thông tin đăng nhập Telegram chưa được cấu hình trong bản dựng này.",
       "io_error": "Không thể lưu dữ liệu Telegram trên thiết bị. Vui lòng thử lại.",
       "generic": "Đã xảy ra lỗi. Vui lòng thử lại."
+    },
+    "manifest": {
+      "status_ok": "Video chia phần Telegram ({{parts}} phần)",
+      "status_incomplete": "Thiếu/hỏng: thiếu {{missing}} phần, hỏng {{corrupt}} phần",
+      "status_invalid": "Lỗi manifest",
+      "play_unavailable_ok": "Không thể phát video này: manifest không có danh sách phần hợp lệ.",
+      "play_unavailable_incomplete": "Không thể phát video này: thiếu {{missing}} phần, hỏng {{corrupt}} phần.",
+      "play_unavailable_invalid": "Không thể phát video này: manifest không hợp lệ.",
+      "delete_action": "Xóa khỏi Telegram",
+      "delete_title": "Xóa video chia phần khỏi Telegram?",
+      "delete_confirm": "Thao tác này sẽ xóa vĩnh viễn {{parts}} tin nhắn phần và tin nhắn manifest (tổng cộng {{total}} tin nhắn) khỏi Telegram.",
+      "delete_confirm_button": "Xóa",
+      "deleting": "Đang xóa…",
+      "delete_success": "Đã xóa {{deleted}} tin nhắn khỏi Telegram.",
+      "delete_partial": "Đã xóa {{deleted}}/{{total}} tin nhắn; không xóa được {{failed}} tin nhắn.",
+      "delete_failed": "Không thể xóa video chia phần khỏi Telegram. Vui lòng thử lại.",
+      "errors": {
+        "manifest_too_large": "file manifest quá lớn",
+        "manifest_unreadable": "không đọc được file manifest",
+        "invalid_json": "manifest không phải JSON hợp lệ",
+        "unsupported_schema": "không hỗ trợ schema manifest này",
+        "unsupported_version": "không hỗ trợ phiên bản manifest này",
+        "invalid_manifest": "manifest thiếu trường bắt buộc",
+        "empty_parts": "manifest không có phần nào",
+        "too_many_parts": "manifest có quá nhiều phần",
+        "invalid_part_index": "đánh số phần trong manifest không hợp lệ",
+        "invalid_part_size": "một phần trong manifest có dung lượng không hợp lệ",
+        "invalid_part_sha256": "một phần trong manifest có mã kiểm tra không hợp lệ",
+        "invalid_part_message_id": "một phần trong manifest có message id không hợp lệ",
+        "duplicate_part_message_id": "hai phần trong manifest trùng message id",
+        "part_name_mismatch": "tên một phần không khớp với file gốc",
+        "total_size_mismatch": "tổng dung lượng các phần không khớp tổng dung lượng",
+        "invalid_sha256": "mã kiểm tra manifest không hợp lệ",
+        "invalid_total_size": "tổng dung lượng manifest không hợp lệ",
+        "invalid_original_name": "tên gốc trong manifest không hợp lệ",
+        "manifest_not_found": "không tìm thấy tin nhắn manifest trong Telegram",
+        "manifest_incomplete": "một hoặc nhiều phần của manifest bị thiếu hoặc hỏng",
+        "unknown": "lỗi manifest không xác định"
+      }
     }
   },
   "common": {
@@ -143,6 +182,24 @@
     "kind_group": "Nhóm",
     "kind_unknown": "Trò chuyện"
   },
+  "drive_to_telegram": {
+    "title": "Sao chép đến Telegram",
+    "subtitle": "Chọn nhóm, chủ đề hoặc Tin nhắn đã lưu.",
+    "saved_messages": "Tin nhắn đã lưu",
+    "loading_chats": "Đang tải các cuộc trò chuyện Telegram…",
+    "empty": "Không tìm thấy nhóm hoặc kênh Telegram. Hãy kết nối Telegram trong Cài đặt trước.",
+    "no_results": "Không có nhóm hoặc kênh phù hợp.",
+    "topics_label": "Chủ đề",
+    "topics_loading": "Đang tải chủ đề…",
+    "topics_empty": "Nhóm này không có chủ đề.",
+    "topic_general": "Chung (không chọn chủ đề)",
+    "topics_error": "Không tải được chủ đề của nhóm này.",
+    "folder_empty": "Thư mục này không có tệp phát được để sao chép.",
+    "folder_summary": "Đã thêm {{queued}} tệp vào Telegram ({{skipped}} bỏ qua, {{failed}} lỗi).",
+    "folder_truncated": "Thư mục quá lớn nên chỉ sao chép được một phần.",
+    "folder_scan_failed": "Không đọc được thư mục. Hãy thử lại.",
+    "sign_in_required": "Hãy đăng nhập Google Drive để sao chép thư mục."
+  },
   "telegram_root": {
     "scanning": "Đang quét… {{indexed}} bài hát",
     "waiting": "Telegram giới hạn tốc độ — chờ {{seconds}} giây",
@@ -220,6 +277,9 @@
     "source_google": "Google",
     "source_telegram": "Telegram",
     "source_shared": "Được chia sẻ với tôi",
+    "source_hhpanda": "HHPanda",
+    "source_sieutamphim": "Siêu Tầm Phim",
+    "source_sports": "Thể thao",
     "service_unavailable": "Dịch vụ này không khả dụng",
     "needs_login": "Cần đăng nhập"
   },
@@ -481,6 +541,7 @@
     "copy_link_error": "Không sao chép được liên kết.",
     "copy_to": "Sao chép đến…",
     "copy_to_desc": "Chọn nơi sao chép đến cho",
+    "copy_to_telegram": "Sao chép đến Telegram…",
     "copy_failed": "Không sao chép được tệp. Hãy thử lại.",
     "download": "Tải tệp xuống",
     "downloading": "Đang tải…",
@@ -508,6 +569,9 @@
     "download_failed_telegram_not_found": "Tệp này không còn trong Telegram.",
     "download_failed_telegram_unavailable": "Telegram chưa được kết nối. Hãy kết nối trong Cài đặt và thử lại.",
     "download_failed_telegram_failed": "Không thể truyền tệp này từ Telegram. Hãy thử lại.",
+    "download_failed_media": "Không thể chuẩn bị video để tải. Hãy thử lại sau ít phút.",
+    "download_failed_unsupported": "Định dạng video này chưa được hỗ trợ tải về.",
+    "download_cooldown": "Lần tải tiếp theo bắt đầu sau {{seconds}} giây để tránh bị giới hạn.",
     "download_paused": "Đã tạm dừng",
     "download_resume": "Tiếp tục",
     "download_pause": "Tạm dừng",
@@ -654,6 +718,20 @@
     "upload_fab_behavior_right": "Phải",
     "upload_fab_behavior_free": "Kéo",
     "upload_fab_behavior_hidden": "Ẩn",
+    "media_download_cooldown_section": "Độ trễ tải phim (HHPanda & Siêu Tầm Phim)",
+    "media_download_cooldown_desc": "Thời gian chờ giữa các tập khi tải từ HHPanda và Siêu Tầm Phim. Chế độ ngẫu nhiên sẽ chờ 20–40 giây.",
+    "media_download_cooldown_label": "Thời gian chờ giữa các tập",
+    "media_download_cooldown_random": "Ngẫu nhiên",
+    "media_download_cooldown_custom": "Tự nhập số",
+    "media_download_cooldown_off": "Không ngẫu nhiên",
+    "media_download_cooldown_input_label": "Độ trễ (giây)",
+    "media_download_cooldown_placeholder": "vd 25 hoặc 12.5-30.5",
+    "media_download_cooldown_helper": "Nhập một số (vd 25) hoặc một khoảng (vd 12.5-30.5), tối đa 3600 giây.",
+    "media_download_cooldown_invalid": "Nhập độ trễ hợp lệ từ 0 đến 3600 giây, hoặc khoảng như 12.5-30.5 với số sau không nhỏ hơn số trước.",
+    "media_download_cooldown_warning_title": "Tắt độ trễ tải phim?",
+    "media_download_cooldown_warning_body": "Tắt độ trễ đồng nghĩa các tập sẽ được tải liên tục. Tải quá nhiều tập theo cách này có thể khiến nguồn giới hạn tốc độ hoặc chặn IP của bạn, khiến bạn tạm thời không thể truy cập. Bạn có muốn tiếp tục không?",
+    "media_download_cooldown_warning_cancel": "Huỷ",
+    "media_download_cooldown_warning_confirm": "Tắt độ trễ",
     "copy": "Sao chép",
     "copied": "Đã sao chép",
     "open_link": "Mở liên kết",
@@ -995,6 +1073,7 @@
     "summary_partial_skipped_other": "Đã tải lên {{done}} trên {{count}} tệp · {{failed}} lỗi · {{skipped}} bỏ qua",
     "show_details": "Xem chi tiết",
     "hide_details": "Thu gọn",
+    "part_progress": "Phần {{index}}/{{total}}",
     "group_summary": "{{done}}/{{total}} tệp",
     "group_failed_one": "{{count}} lỗi",
     "group_failed_other": "{{count}} lỗi",
@@ -1074,6 +1153,18 @@
       "invalid_response": "Google Drive trả về phản hồi không mong đợi. Hãy thử lại.",
       "verification_failed": "Tệp sao chép không vượt qua kiểm tra. Hãy thử lại.",
       "already_in_progress": "Tệp này đang được tải lên.",
+      "not_downloadable": "Tệp Drive này được bảo vệ hoặc không cho phép tải xuống nên không thể sao chép.",
+      "copy_too_large": "Tệp quá lớn để sao chép sang Telegram.",
+      "source_changed": "Tệp nguồn đã thay đổi trong lúc sao chép. Hãy thử sao chép lại.",
+      "drive_not_found": "Không tìm thấy tệp Drive hoặc bạn không có quyền truy cập.",
+      "telegram_forbidden": "Bạn không có quyền gửi tệp vào nhóm Telegram này.",
+      "telegram_topic_invalid": "Chủ đề Telegram này không khả dụng hoặc không thể nhận tệp.",
+      "flood_wait": "Telegram yêu cầu chờ trước khi nhận thêm tệp. Hãy thử lại sau ít phút.",
+      "telegram_auth": "Telegram chưa được kết nối. Hãy kết nối trong Cài đặt rồi thử lại.",
+      "telegram_target_unavailable": "Nhóm Telegram này không khả dụng. Hãy chọn đích khác.",
+      "telegram_rejected": "Telegram từ chối tệp này. Hãy thử lại sau giây lát.",
+      "copy_invalid_response": "Telegram trả về phản hồi không mong đợi. Hãy thử lại.",
+      "copy_failed": "Không thể sao chép tệp sang Telegram. Hãy thử lại.",
       "unknown": "Tải lên thất bại. Hãy thử lại."
     }
   },
@@ -1268,9 +1359,123 @@
       "list_label": "Gợi ý bộ lọc"
     }
   },
+  "hhpanda": {
+    "loading": "Đang tải HHPanda…",
+    "load_failed": "Không thể tải HHPanda. Vui lòng thử lại.",
+    "refresh": "Làm mới HHPanda",
+    "refreshing": "Đang làm mới HHPanda…",
+    "badge": {
+      "new_episode": "Mới",
+      "new_count": "{{count}} mới",
+      "new_count_one": "{{count}} mới",
+      "new_count_other": "{{count}} mới"
+    },
+    "search": {
+      "heading": "HHPanda",
+      "loading": "Đang tìm trên HHPanda…",
+      "empty": "Không tìm thấy trên HHPanda.",
+      "error": "Không thể tìm kiếm HHPanda. Vui lòng thử lại."
+    },
+    "menu": {
+      "source": "Nguồn phát",
+      "audio": "Âm thanh",
+      "quality": "Chất lượng",
+      "source_vietsub": "Vietsub",
+      "source_thuyet_minh": "Thuyết Minh",
+      "quality_1080": "1080p",
+      "quality_4k": "4K"
+    },
+    "playback": {
+      "unavailable": "Không thể phát tập HHPanda này.",
+      "gate_disabled": "HHPanda đang tắt.",
+      "quality_unavailable": "Không có luồng HHPanda khả dụng cho tập này.",
+      "network_error": "Lỗi mạng HHPanda. Vui lòng thử lại.",
+      "proxy_failed": "Không thể khởi động proxy phát trực tuyến cho HHPanda.",
+      "playback_failed": "Không thể phát tập HHPanda này. Vui lòng thử lại."
+    }
+  },
+  "stp": {
+    "loading": "Đang tải Siêu Tầm Phim…",
+    "load_failed": "Không thể tải Siêu Tầm Phim. Vui lòng thử lại.",
+    "refresh": "Làm mới Siêu Tầm Phim",
+    "refreshing": "Đang làm mới Siêu Tầm Phim…",
+    "badge": {
+      "new_episode": "Mới",
+      "new_count": "{{count}} mới",
+      "new_count_one": "{{count}} mới",
+      "new_count_other": "{{count}} mới"
+    },
+    "search": {
+      "heading": "Siêu Tầm Phim",
+      "loading": "Đang tìm trên Siêu Tầm Phim…",
+      "empty": "Không tìm thấy trên Siêu Tầm Phim.",
+      "error": "Không thể tìm kiếm Siêu Tầm Phim. Vui lòng thử lại."
+    },
+    "menu": {
+      "source": "Nguồn phát",
+      "quality": "Chất lượng",
+      "quality_1080": "1080p",
+      "quality_720": "720p",
+      "quality_360": "360p"
+    },
+    "playback": {
+      "unavailable": "Không thể phát tập Siêu Tầm Phim này.",
+      "gate_disabled": "Siêu Tầm Phim đang tắt.",
+      "quality_unavailable": "Không có luồng Siêu Tầm Phim khả dụng ở chất lượng này cho tập này.",
+      "server_unavailable": "Máy chủ Siêu Tầm Phim không khả dụng cho tập này.",
+      "base_url_unavailable": "Không thể truy cập trang Siêu Tầm Phim.",
+      "resolve_failed": "Không thể phân giải tập Siêu Tầm Phim này.",
+      "network_error": "Lỗi mạng Siêu Tầm Phim. Vui lòng thử lại.",
+      "proxy_failed": "Không thể khởi động proxy phát trực tuyến cho Siêu Tầm Phim.",
+      "playback_failed": "Không thể phát tập Siêu Tầm Phim này. Vui lòng thử lại."
+    }
+  },
+  "sports": {
+    "root_name": "Thể thao",
+    "empty": "Hiện chưa có trận đấu nào để hiển thị.",
+    "loading": "Đang tải bảng đấu thể thao…",
+    "load_failed": "Không tải được danh sách trận đấu. Vui lòng thử lại.",
+    "refresh": "Làm mới thể thao",
+    "refreshing": "Đang làm mới thể thao…",
+    "countdown": "còn {{time}}",
+    "sort": {
+      "name": "Tên",
+      "league": "Giải",
+      "time": "Thời gian"
+    },
+    "status": {
+      "halftime": "Nghỉ giữa hiệp",
+      "penalties": "Đang đá luân lưu",
+      "waiting": "Chờ bắt đầu"
+    },
+    "led": {
+      "green": "Ổn định",
+      "orange": "Hơi lag hoặc hơi mờ",
+      "red": "Chưa vào xem được"
+    },
+    "halftime_transition": "Nghỉ giữa hiệp: {{home}} vs {{away}}. Hiệp hai sẽ bắt đầu sau ít phút.",
+    "halftime_enter": "Nghỉ giữa hiệp: {{home}} vs {{away}}. Đang ở giờ giải lao, hiệp sau sẽ bắt đầu sau ít phút.",
+    "detail": {
+      "loading": "Đang tải trận đấu…",
+      "not_found": "Trận đấu này không còn khả dụng."
+    },
+    "sources": {
+      "title": "Nguồn phát",
+      "refresh": "Làm mới nguồn phát",
+      "loading": "Đang kiểm tra nguồn phát…",
+      "load_failed": "Không tải được nguồn phát. Vui lòng thử lại.",
+      "pre_live": "Trận chưa mở nguồn phát — link thường mở trước giờ bóng lăn khoảng 60 phút.",
+      "unavailable": "Không có nguồn phát khả dụng cho trận này.",
+      "empty": "Không tìm thấy nguồn phát nào.",
+      "not_open_yet": "Trận chưa mở nguồn phát — link thường mở trước giờ bóng lăn khoảng 60 phút.",
+      "finished": "Trận đã kết thúc — không có nguồn phát trực tiếp.",
+      "play_next_step": "Phát trực tiếp sẽ có ở bước tiếp theo."
+    }
+  },
   "hhpanda_gate": {
     "key_dialog_title": "Nhập mã truy cập",
-    "key_dialog_body": "Nhập mã truy cập để bật HHPanda.",
+    "key_dialog_body_enable": "Nhập mã truy cập để bật tính năng này.",
+    "key_dialog_body_disable": "Nhập mã truy cập để tắt tính năng này.",
     "key_label": "Mã truy cập",
     "confirm": "Xác nhận",
     "cancel": "Hủy",

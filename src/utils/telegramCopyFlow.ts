@@ -198,6 +198,9 @@ async function inspectOne(entry: CopyEntry): Promise<void> {
     info = await inspectTelegramCopy({
       peerId: job.copy.peerId,
       messageId: job.copy.messageId,
+      ...(job.copy.manifest === true
+        ? { manifestMessageId: job.copy.messageId }
+        : {}),
       parentId: job.parentId,
       token: tokenOutcome.token,
     });

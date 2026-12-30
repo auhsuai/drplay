@@ -56,7 +56,9 @@ function isRootSource(value: unknown): value is RootSource {
     value === "google" ||
     value === "telegram" ||
     value === "shared" ||
-    value === "hhpanda"
+    value === "hhpanda" ||
+    value === "sieutamphim" ||
+    value === "sports"
   );
 }
 

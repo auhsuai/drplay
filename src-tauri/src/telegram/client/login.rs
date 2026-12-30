@@ -279,6 +279,66 @@ impl LoginClient for GrammersClient {
             ))
         })
     }
+
+    fn fetch_manifest_page<'a>(
+        &'a self,
+        peer_id: &'a str,
+        offset_id: Option<i32>,
+        min_id: Option<i32>,
+        topic_id: Option<i32>,
+    ) -> BoxFut<'a, Result<crate::telegram::library::TelegramManifestPage, TelegramError>> {
+        Box::pin(async move {
+            super::manifests::fetch_manifest_page(
+                self, peer_id, offset_id, min_id, topic_id,
+            )
+            .await
+        })
+    }
+
+    fn read_manifest_document<'a>(
+        &'a self,
+        peer_id: &'a str,
+        message_id: i32,
+    ) -> BoxFut<
+        'a,
+        Result<
+            crate::telegram::library::ResolvedManifestDocument,
+            crate::telegram::library::ManifestOperationError,
+        >,
+    > {
+        Box::pin(async move {
+            self.read_manifest_document_impl(peer_id, message_id).await
+        })
+    }
+
+    fn fetch_message_infos<'a>(
+        &'a self,
+        peer_id: &'a str,
+        message_ids: &'a [i32],
+    ) -> BoxFut<
+        'a,
+        Result<
+            std::collections::HashMap<
+                i32,
+                crate::telegram::library::ManifestPartMessageInfo,
+            >,
+            crate::telegram::library::ManifestOperationError,
+        >,
+    > {
+        Box::pin(async move {
+            self.fetch_message_infos_impl(peer_id, message_ids).await
+        })
+    }
+
+    fn delete_messages_batch<'a>(
+        &'a self,
+        peer_id: &'a str,
+        message_ids: &'a [i32],
+    ) -> BoxFut<'a, Result<(), crate::telegram::library::ManifestOperationError>> {
+        Box::pin(async move {
+            self.delete_messages_batch_impl(peer_id, message_ids).await
+        })
+    }
 }
 
 pub(super) fn parse_sent_code(sent_code: tl::types::auth::SentCode) -> SentCodeInfo {

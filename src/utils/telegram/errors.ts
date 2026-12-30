@@ -1,6 +1,7 @@
 import type { TelegramErrorCode } from "./types";
+import { TELEGRAM_MANIFEST_ERROR_CODES } from "../telegramManifest";
 
-const TELEGRAM_ERROR_CODES: readonly TelegramErrorCode[] = [
+const TELEGRAM_ERROR_CODES: readonly string[] = [
   "not_configured",
   "invalid_phone",
   "invalid_code",
@@ -44,6 +45,7 @@ const TELEGRAM_ERROR_CODES: readonly TelegramErrorCode[] = [
   "publish_failed",
   "io",
   "http_status",
+  ...TELEGRAM_MANIFEST_ERROR_CODES,
 ];
 
 export class TelegramCommandError extends Error {
@@ -76,7 +78,7 @@ export function readString(value: unknown): string | null {
 }
 
 function isTelegramErrorCode(value: string): value is TelegramErrorCode {
-  return (TELEGRAM_ERROR_CODES as readonly string[]).includes(value);
+  return TELEGRAM_ERROR_CODES.includes(value);
 }
 
 /** Map any invoke rejection to the backend's structured error payload. */

@@ -352,6 +352,15 @@ async fn telegram_route_content_type_uses_safe_extension_and_metadata_whitelist(
     assert_eq!(ext.status(), 200);
     assert_eq!(ext.headers().get("content-type").unwrap(), "audio/wav");
 
+    let mkv = get_suffix(port, &format!("{path}?ext=mkv"), None).await;
+    assert_eq!(mkv.status(), 200);
+    assert_eq!(
+        mkv.headers().get("content-type").unwrap(),
+        "video/x-matroska"
+    );
+    let avi = get_suffix(port, &format!("{path}?ext=avi"), None).await;
+    assert_eq!(avi.headers().get("content-type").unwrap(), "video/x-msvideo");
+
     let invalid_ext = get_suffix(port, &format!("{path}?ext=bad%0d%0aX"), None).await;
     assert_eq!(invalid_ext.status(), 400);
 

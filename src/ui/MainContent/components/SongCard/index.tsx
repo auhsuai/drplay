@@ -73,6 +73,7 @@ interface SongCardProps {
   onBulkAddToQueueClick?: (() => void) | undefined;
   onBulkAddToPlaylist?: ((playlistId: string) => Promise<void>) | undefined;
   onBulkCopyClick?: (() => void) | undefined;
+  onBulkCopyToTelegramClick?: (() => void) | undefined;
   /**
    * Fill percentage (0-100) of the thin watch bar along the card's top edge —
    * "where the user last was in this file". Only Recent Files passes it; every
@@ -124,6 +125,7 @@ export const SongCard = React.memo(
     onBulkAddToQueueClick,
     onBulkAddToPlaylist,
     onBulkCopyClick,
+    onBulkCopyToTelegramClick,
     watchProgress,
     filePath,
     columnsConfig = DEFAULT_LIST_COLUMNS_CONFIG,
@@ -338,6 +340,7 @@ export const SongCard = React.memo(
                   onBulkAddToQueueClick={onBulkAddToQueueClick}
                   onBulkAddToPlaylist={onBulkAddToPlaylist}
                   onBulkCopyClick={onBulkCopyClick}
+                  onBulkCopyToTelegramClick={onBulkCopyToTelegramClick}
                 />
               </div>
             )}
@@ -351,6 +354,9 @@ export const SongCard = React.memo(
       prev.item.id === next.item.id &&
       prev.item.title === next.item.title &&
       prev.item.isFolder === next.item.isFolder &&
+      // Show folders swap the folder icon for the local cover once coverPath
+      // is persisted (async live-query re-emit), so a late coverUrl must pass.
+      prev.item.coverUrl === next.item.coverUrl &&
       prev.item.sourceKind === next.item.sourceKind &&
       prev.item.needsLogin === next.item.needsLogin &&
       prev.item.capabilities === next.item.capabilities &&
@@ -366,6 +372,11 @@ export const SongCard = React.memo(
       // delta-sync update that changes it re-sorts the list but leaves the
       // mounted card rendering the stale date.
       prev.item.modifiedTime === next.item.modifiedTime &&
+      prev.item.hhpandaNewCount === next.item.hhpandaNewCount &&
+      prev.item.trackInfo?.hhpanda?.isNew ===
+        next.item.trackInfo?.hhpanda?.isNew &&
+      prev.item.stpNewCount === next.item.stpNewCount &&
+      prev.item.trackInfo?.stp?.isNew === next.item.trackInfo?.stp?.isNew &&
       prev.isCurrent === next.isCurrent &&
       prev.isPlaying === next.isPlaying &&
       prev.isSelected === next.isSelected &&

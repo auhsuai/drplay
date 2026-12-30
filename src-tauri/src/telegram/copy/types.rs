@@ -79,6 +79,10 @@ pub struct TelegramCopyRequest {
     pub account_id: String,
     pub peer_id: String,
     pub message_id: i32,
+    /// When set, `peer_id` + this id point at a split-copy manifest document
+    /// and the whole manifest-backed file is copied as one Drive file.
+    #[serde(default)]
+    pub manifest_message_id: Option<i32>,
     pub parent_id: String,
     pub token: String,
     #[serde(default)]
@@ -97,6 +101,8 @@ pub struct TelegramCopyRequest {
 pub struct TelegramCopyInspectRequest {
     pub peer_id: String,
     pub message_id: i32,
+    #[serde(default)]
+    pub manifest_message_id: Option<i32>,
     pub parent_id: String,
     pub token: String,
 }
@@ -151,10 +157,11 @@ pub enum TelegramCopyError {
     InvalidRequest(String),
     AlreadyInProgress,
     SessionStore(String),
+    Manifest { code: String, detail: String },
 }
 
 impl TelegramCopyError {
-    pub fn code(&self) -> &'static str {
+    pub fn code(&self) -> &str {
         match self {
             Self::Transfer(error) => error.code(),
             Self::Upload(error) => error.code(),
@@ -162,6 +169,7 @@ impl TelegramCopyError {
             Self::InvalidRequest(_) => "invalid_request",
             Self::AlreadyInProgress => "already_in_progress",
             Self::SessionStore(_) => "session_store_error",
+            Self::Manifest { code, .. } => code.as_str(),
         }
     }
 
@@ -185,6 +193,16 @@ impl std::fmt::Display for TelegramCopyError {
             Self::InvalidRequest(detail) => write!(f, "{detail}"),
             Self::AlreadyInProgress => write!(f, "a copy with this id is already running"),
             Self::SessionStore(detail) => write!(f, "the copy session store failed: {detail}"),
+            Self::Manifest { code, detail } => write!(f, "{code}: {detail}"),
+        }
+    }
+}
+
+impl From<super::super::library::ManifestOperationError> for TelegramCopyError {
+    fn from(error: super::super::library::ManifestOperationError) -> Self {
+        Self::Manifest {
+            code: error.code(),
+            detail: error.to_string(),
         }
     }
 }

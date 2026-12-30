@@ -232,6 +232,7 @@ async fn copy_ask_and_inspect_flag_identical_files_by_size_and_md5() {
     let inspect_request = TelegramCopyInspectRequest {
         peer_id: PEER.to_string(),
         message_id: MSG,
+        manifest_message_id: None,
         parent_id: "folder-1".to_string(),
         token: "tok".to_string(),
     };

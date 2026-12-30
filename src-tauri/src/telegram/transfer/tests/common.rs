@@ -106,6 +106,10 @@ pub(crate) struct FakeCdn {
 
 struct FakeState {
     data: Arc<Vec<u8>>,
+    /// Optional per-message data for multi-part manifest tests (`None` keeps
+    /// the legacy single-file behavior for every key).
+    messages: HashMap<i32, Vec<u8>>,
+    message_failures: HashMap<(i32, u64), VecDeque<FakeFailure>>,
     file_name: String,
     mime_type: String,
     duration_secs: u32,
@@ -145,6 +149,8 @@ impl FakeTransferTransport {
         };
         let state = FakeState {
             data: Arc::new(data),
+            messages: HashMap::new(),
+            message_failures: HashMap::new(),
             file_name: "song.mp3".to_string(),
             mime_type: "audio/mpeg".to_string(),
             duration_secs: 120,
@@ -201,6 +207,18 @@ impl FakeTransferTransport {
         self.lock()
             .failures
             .entry(offset)
+            .or_default()
+            .push_back(failure);
+    }
+
+    pub(crate) fn set_message_data(&self, message_id: i32, data: Vec<u8>) {
+        self.lock().messages.insert(message_id, data);
+    }
+
+    pub(crate) fn push_message_failure(&self, message_id: i32, offset: u64, failure: FakeFailure) {
+        self.lock()
+            .message_failures
+            .entry((message_id, offset))
             .or_default()
             .push_back(failure);
     }
@@ -312,10 +330,21 @@ impl UploadTransport for FakeTransferTransport {
             let result = {
                 let mut st = fake.lock();
                 st.upload_active -= 1;
-                let failure = st
-                    .failures
-                    .get_mut(&request.offset)
-                    .and_then(|queue| queue.pop_front());
+                let message_id = request
+                    .file_key
+                    .rsplit(':')
+                    .next()
+                    .and_then(|raw| raw.parse::<i32>().ok());
+                let message_failure = message_id.and_then(|id| {
+                    st.message_failures
+                        .get_mut(&(id, request.offset))
+                        .and_then(|queue| queue.pop_front())
+                });
+                let failure = message_failure.or_else(|| {
+                    st.failures
+                        .get_mut(&request.offset)
+                        .and_then(|queue| queue.pop_front())
+                });
                 if let Some(failure) = failure {
                     Err(failure.to_upload_error())
                 } else {
@@ -339,6 +368,14 @@ impl UploadTransport for FakeTransferTransport {
                         )
                         .map_err(|_| UploadError::Fatal)?;
                         Err(UploadError::CdnRedirectWithMetadata(Box::new(redirect)))
+                    } else if let Some(data) = message_id.and_then(|id| st.messages.get(&id).cloned()) {
+                        let start = request.offset as usize;
+                        if start >= data.len() {
+                            Ok(Vec::new())
+                        } else {
+                            let end = (start + request.limit as usize).min(data.len());
+                            Ok(data[start..end].to_vec())
+                        }
                     } else {
                         let start = request.offset as usize;
                         if start >= st.data.len() {
@@ -460,14 +497,18 @@ impl TransferTransport for FakeTransferTransport {
 
     fn fetch_document_metadata<'a>(
         &'a self,
-        _key: FileRefKey,
+        key: FileRefKey,
     ) -> BoxFut<'a, Result<TransferDocumentMetadata, FileRefError>> {
         let fake = self.clone();
         Box::pin(async move {
             let mut st = fake.lock();
             st.metadata_calls += 1;
             let reference = fake.next_reference(&mut st);
-            let size = st.data.len() as u64;
+            let size = st
+                .messages
+                .get(&key.message_id)
+                .map(|data| data.len() as u64)
+                .unwrap_or_else(|| st.data.len() as u64);
             let duration_secs = st.duration_secs;
             let bitrate_bps = if duration_secs > 0 {
                 size.saturating_mul(8) / duration_secs as u64

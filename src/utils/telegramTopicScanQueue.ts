@@ -1,6 +1,6 @@
 import type { TelegramTopicRow } from "../db/db";
 import { captureError } from "./errorLog";
-import { normalizeTelegramError } from "./telegram";
+import { fetchTelegramManifestPage, normalizeTelegramError } from "./telegram";
 import { listTelegramTopics } from "./telegramIndex";
 import {
   scanTelegramChannel,
@@ -127,6 +127,7 @@ async function runTopicScan(queue: TopicQueue, run: TopicRun): Promise<void> {
       peerId: queue.peerId,
       topicId: run.topicId,
       signal: run.controller.signal,
+      fetchManifestPage: fetchTelegramManifestPage,
       onProgress: (progress) => {
         if (run.finished) return;
         const failed = progress.phase === "error";

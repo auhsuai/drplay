@@ -46,9 +46,27 @@ export interface TelegramCopyJobData {
   peerId: string;
   messageId: number;
   accountId: string;
+  /** True when `messageId` is a split-copy manifest document message. */
+  manifest?: boolean | undefined;
 }
 
-export type UploadJobKind = "upload" | "telegramCopy";
+/** Destination chosen for a Drive -> Telegram copy job. `peerId` is `"self"`
+ *  for Saved Messages, or the same peer id string the Telegram commands use. */
+export interface DriveToTelegramTarget {
+  peerId: string;
+  topicId?: number | undefined;
+  /** Display label kept on the job for the panel row. */
+  targetName: string;
+}
+
+/** Backend scope for a Google Drive -> Telegram copy job. */
+export interface DriveToTelegramJobData extends DriveToTelegramTarget {
+  driveFileId: string;
+  resourceKey?: string | undefined;
+  accountId: string;
+}
+
+export type UploadJobKind = "upload" | "telegramCopy" | "driveToTelegram";
 
 export interface UploadFileInput {
   /** Absolute path of the source file on disk. */
@@ -115,6 +133,7 @@ export interface UploadFileInput {
   conflictAction?: UploadConflictAction | undefined;
   kind?: UploadJobKind | undefined;
   copy?: TelegramCopyJobData | undefined;
+  driveToTelegram?: DriveToTelegramJobData | undefined;
   /** Error carried by a restored `failed` row so the entry comes back failed
    *  with its reason instead of being dropped or silently retried. */
   initialError?: UploadJobError | undefined;
@@ -140,6 +159,9 @@ export interface UploadJob {
   /** Path inside the upload root; for a loose file this is `fileName`. */
   relativePath: string;
   speedBytesPerSec?: number | undefined;
+  /** Split Drive -> Telegram copy: current 1-based part and total parts. */
+  partIndex?: number | undefined;
+  partCount?: number | undefined;
   error?: UploadJobError | undefined;
   /** Chunk size in bytes actually used for this transfer (0 = not decided yet). */
   chunkSize?: number | undefined;
@@ -169,6 +191,7 @@ export interface UploadJob {
   conflictAction?: UploadConflictAction | undefined;
   kind?: UploadJobKind | undefined;
   copy?: TelegramCopyJobData | undefined;
+  driveToTelegram?: DriveToTelegramJobData | undefined;
 }
 
 /** Progress payload from the Rust `Channel`, mirroring `UploadProgress`. */
@@ -251,6 +274,8 @@ export function snapshotJob(job: UploadJob): UploadJob {
     folderName: job.folderName,
     relativePath: job.relativePath,
     speedBytesPerSec: job.speedBytesPerSec,
+    partIndex: job.partIndex,
+    partCount: job.partCount,
     error: job.error ? { ...job.error } : undefined,
     chunkSize: job.chunkSize,
     fileId: job.fileId,
@@ -259,6 +284,9 @@ export function snapshotJob(job: UploadJob): UploadJob {
     conflictAction: job.conflictAction,
     kind: job.kind,
     copy: job.copy ? { ...job.copy } : undefined,
+    driveToTelegram: job.driveToTelegram
+      ? { ...job.driveToTelegram }
+      : undefined,
   };
 }
 

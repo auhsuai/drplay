@@ -4,9 +4,16 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use grammers_client::session::Session as _;
 use uuid::Uuid;
 
+use std::collections::HashSet;
+
 use super::client::{AuthOutcome, ClientFactory, LoginClient, PasswordOutcome};
 use super::config::TelegramConfig;
 use super::error::TelegramError;
+use super::library::{
+    delete_manifest_messages, manifest_delete_target_ids, manifest_part_message_ids,
+    verify_manifest_parts, ManifestDeleteOutcome, ManifestOperationError, ResolvedManifestDocument,
+    TelegramManifestPage,
+};
 use super::storage::{FileSession, TelegramPaths};
 use super::types::{
     build_profile, joined_chats_from_dialogs, BasicProfile, FetchedProfile, SentCodeInfo,
@@ -353,6 +360,113 @@ impl<F: ClientFactory> TelegramService<F> {
         client
             .fetch_audio_page(peer_id, offset_id, min_id, topic_id)
             .await
+    }
+
+    pub async fn fetch_manifest_page(
+        &self,
+        peer_id: &str,
+        offset_id: Option<i32>,
+        min_id: Option<i32>,
+        topic_id: Option<i32>,
+    ) -> Result<TelegramManifestPage, TelegramError> {
+        let op = self.ops.lock().await;
+        self.ensure_connected(&op)?;
+        let client = self.factory.create(&self.config, Arc::clone(&op.session))?;
+        client
+            .fetch_manifest_page(peer_id, offset_id, min_id, topic_id)
+            .await
+    }
+
+    /// Resolves a manifest from Telegram and verifies every referenced part
+    /// exists with the expected document shape before download/copy starts.
+    pub async fn resolve_manifest(
+        &self,
+        peer_id: &str,
+        message_id: i32,
+    ) -> Result<ResolvedManifestDocument, ManifestOperationError> {
+        let op = self.ops.lock().await;
+        self.ensure_connected(&op)
+            .map_err(ManifestOperationError::Telegram)?;
+        let client = self
+            .factory
+            .create(&self.config, Arc::clone(&op.session))
+            .map_err(ManifestOperationError::Telegram)?;
+        let document = client.read_manifest_document(peer_id, message_id).await?;
+        let part_ids = manifest_part_message_ids(&document.manifest);
+        let infos = client.fetch_message_infos(peer_id, &part_ids).await?;
+        verify_manifest_parts(
+            &document.manifest,
+            document.document.topic_id,
+            &infos,
+        )?;
+        Ok(document)
+    }
+
+    /// Deletes exactly the manifest message plus the part messages it names.
+    /// An unreadable/invalid manifest stops before any delete is sent; missing
+    /// parts are skipped and reported while existing ones are still deleted.
+    pub async fn delete_manifest(
+        &self,
+        peer_id: &str,
+        message_id: i32,
+    ) -> Result<ManifestDeleteOutcome, ManifestOperationError> {
+        let op = self.ops.lock().await;
+        self.ensure_connected(&op)
+            .map_err(ManifestOperationError::Telegram)?;
+        let client = self
+            .factory
+            .create(&self.config, Arc::clone(&op.session))
+            .map_err(ManifestOperationError::Telegram)?;
+        let document = client.read_manifest_document(peer_id, message_id).await?;
+        let target_ids = manifest_delete_target_ids(&document.manifest, message_id);
+        let part_ids: Vec<i32> = target_ids
+            .iter()
+            .copied()
+            .filter(|id| *id != message_id)
+            .collect();
+        let infos = client.fetch_message_infos(peer_id, &part_ids).await?;
+        let existing: HashSet<i32> = infos
+            .iter()
+            .filter_map(|(&id, info)| info.exists.then_some(id))
+            .collect();
+        let client_ref = &client;
+        let mut outcome = delete_manifest_messages(&part_ids, &existing, |ids| async move {
+            client_ref
+                .delete_messages_batch(peer_id, &ids)
+                .await
+                .map_err(|error| error.code())
+        })
+        .await;
+        let part_blocked = outcome
+            .failed
+            .iter()
+            .any(|failure| failure.code != super::library::MANIFEST_DELETE_MISSING);
+        outcome.total_count = target_ids.len();
+        if part_blocked {
+            // Never delete the manifest while a real part failure would leave
+            // orphaned parts that a retry can no longer locate.
+            outcome.failed.push(super::library::ManifestDeleteFailure {
+                message_id,
+                code: "skipped_part_failed".to_string(),
+            });
+            outcome.partial = !outcome.deleted_message_ids.is_empty();
+            return Ok(outcome);
+        }
+        match client.delete_messages_batch(peer_id, &[message_id]).await {
+            Ok(()) => {
+                outcome.deleted_message_ids.push(message_id);
+                outcome.deleted_count += 1;
+            }
+            Err(error) => {
+                outcome.failed.push(super::library::ManifestDeleteFailure {
+                    message_id,
+                    code: error.code(),
+                });
+            }
+        }
+        outcome.partial =
+            !outcome.deleted_message_ids.is_empty() && !outcome.failed.is_empty();
+        Ok(outcome)
     }
 
     /// Returns the config + shared session for the long-lived transfer client

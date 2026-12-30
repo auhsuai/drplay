@@ -1,11 +1,20 @@
 import React, { useCallback, useEffect, useRef } from "react";
 import type { TFunction } from "i18next";
-import type { Track } from "../../../../types";
+import type { DriveItem, Track } from "../../../../types";
 import { useBulkDownload } from "../../../../hooks/useBulkDownload";
 import type { useDriveExplorer } from "../../../../hooks/useDriveExplorer";
 import { isTelegramTrack } from "../../../../utils/telegram";
 import { telegramCopyInputForTrack } from "../../../../utils/telegramLinks";
 import { enqueueTelegramCopyTracks } from "../../../../utils/telegramCopyEnqueue";
+import { enqueueDriveToTelegramCopies } from "../../../../utils/uploadQueue";
+import {
+  driveToTelegramFileInputForItem,
+  isDriveToTelegramFolderItem,
+  type DriveToTelegramFileInput,
+} from "../../../../utils/driveToTelegram";
+import { copyDriveToTelegramFolder } from "../../../../utils/driveToTelegramFolder";
+import { showDriveToTelegramFolderCopySummary } from "../../../../utils/driveToTelegramFolderFeedback";
+import type { DriveToTelegramTarget } from "../../../../utils/uploadJobTypes";
 import { appendTracksToQueue } from "../../../../store/queueOps";
 import { addTracksToPlaylist } from "../../../../utils/playlistBulkAdd";
 import { requestUploadPanel } from "../../../../utils/uploadPanelRequest";
@@ -20,6 +29,7 @@ type DriveExplorer = ReturnType<typeof useDriveExplorer>;
 interface UseBulkActionsParams {
   t: TFunction;
   explorer: DriveExplorer;
+  token: string | null;
   googleAvailable: boolean;
   canBulkMoveSelection: boolean;
   canBulkDeleteSelection: boolean;
@@ -32,6 +42,7 @@ interface UseBulkActionsParams {
 export function useBulkActions({
   t,
   explorer,
+  token,
   googleAvailable,
   canBulkMoveSelection,
   canBulkDeleteSelection,
@@ -145,6 +156,114 @@ export function useBulkActions({
     setShowBulkCopyScreen(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- setter from caller useState, stable
   }, [selectedTelegramTracks]);
+
+  const selectedDriveTelegramSources = React.useCallback(
+    (): { files: DriveToTelegramFileInput[]; folders: DriveItem[] } => {
+      const { filteredItems, selectedIds } = bulkSelectionRef.current;
+      const files: DriveToTelegramFileInput[] = [];
+      const folders: DriveItem[] = [];
+      for (const item of filteredItems) {
+        if (!selectedIds.has(item.id)) continue;
+        const input = driveToTelegramFileInputForItem(item);
+        if (input !== null) {
+          files.push(input);
+        } else if (isDriveToTelegramFolderItem(item)) {
+          folders.push(item);
+        }
+      }
+      return { files, folders };
+    },
+    [],
+  );
+
+  const [showBulkTelegramCopyDialog, setShowBulkTelegramCopyDialog] =
+    React.useState(false);
+
+  const handleBulkCopyToTelegramClick = useCallback(() => {
+    const { files, folders } = selectedDriveTelegramSources();
+    if (files.length === 0 && folders.length === 0) return;
+    setShowBulkTelegramCopyDialog(true);
+  }, [selectedDriveTelegramSources]);
+
+  const handleBulkCopyToTelegramTarget = async (
+    target: DriveToTelegramTarget,
+  ): Promise<void> => {
+    const { files, folders } = selectedDriveTelegramSources();
+    setShowBulkTelegramCopyDialog(false);
+    if (files.length === 0 && folders.length === 0) return;
+    let total = files.length;
+    let queued = 0;
+    let skipped = 0;
+    let failed = 0;
+    let truncated = false;
+    if (files.length > 0) {
+      try {
+        const ids = enqueueDriveToTelegramCopies(
+          files.map((file) => ({ ...file, target })),
+          "",
+        );
+        queued += ids.length;
+        skipped += files.length - ids.length;
+      } catch (err: unknown) {
+        failed += files.length;
+        void captureError({
+          level: "error",
+          source: "MainContent",
+          message: `bulk-copy-to-telegram-failed:${
+            err instanceof Error ? err.name : typeof err
+          }`,
+        });
+      }
+    }
+    if (folders.length > 0 && token === null) {
+      failed += folders.length;
+      showErrorToast(t("drive_to_telegram.sign_in_required"));
+    } else {
+      for (const folder of folders) {
+        if (token === null) break;
+        try {
+          const summary = await copyDriveToTelegramFolder(
+            token,
+            folder,
+            target,
+            folder.parentId ?? "",
+          );
+          total += summary.total;
+          queued += summary.queued;
+          skipped += summary.skipped;
+          failed += summary.failed;
+          truncated = truncated || summary.truncated;
+        } catch (err: unknown) {
+          failed += 1;
+          void captureError({
+            level: "warn",
+            source: "MainContent",
+            message: `bulk-copy-to-telegram-folder-failed:${
+              err instanceof Error ? err.name : typeof err
+            }`,
+          });
+        }
+      }
+    }
+    if (folders.length > 0 && token !== null) {
+      showDriveToTelegramFolderCopySummary(t, {
+        total,
+        queued,
+        skipped,
+        failed,
+        truncated,
+        empty: total === 0 && failed === 0,
+      });
+    } else if (files.length > 0 && failed > 0 && folders.length === 0) {
+      showErrorToast(t("menu.copy_failed"));
+    }
+    if (queued > 0) requestUploadPanel();
+    explorer.exitSelection();
+  };
+
+  const handleBulkCopyToTelegramCancel = (): void => {
+    setShowBulkTelegramCopyDialog(false);
+  };
 
   const handleBulkCopyFolder = (folderId: string): void => {
     const inputs = selectedTelegramTracks()
@@ -266,6 +385,10 @@ export function useBulkActions({
     handleBulkAddToPlaylist,
     handleBulkCopyClick,
     handleBulkCopyFolder,
+    showBulkTelegramCopyDialog,
+    handleBulkCopyToTelegramClick,
+    handleBulkCopyToTelegramTarget,
+    handleBulkCopyToTelegramCancel,
     handleBulkMoveCancel,
     handleBulkMoveSelectFolder,
     handleBulkCopyCancel,

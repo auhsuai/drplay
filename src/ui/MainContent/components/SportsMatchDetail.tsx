@@ -1,0 +1,305 @@
+import { useMemo, useState } from "react";
+import { CircleAlert, LoaderCircle, RefreshCw } from "lucide-react";
+import { useLiveQuery } from "dexie-react-hooks";
+import { useTranslation } from "react-i18next";
+import { db } from "../../../db/db";
+import { useSportsMatchSources } from "../../../hooks/useSportsMatchSources";
+import { useSportsNow } from "../../../hooks/useSportsNow";
+import { useActiveAccountId } from "../../../utils/activeAccount";
+import { useHhpandaGateEnabled } from "../../../hooks/useHhpandaGateEnabled";
+import {
+  getSportsScoreDisplay,
+  SPORTS_LED_CLASS,
+  SPORTS_LED_LABEL_KEY,
+} from "../../../utils/sportsFormat";
+import { sportsSourceId } from "../../../utils/sportsRoot";
+import {
+  isSportsSourcesFetchable,
+  resolveSportsSourceLed,
+  sortSportsSources,
+  type SportsStreamSource,
+} from "../../../utils/sportsSources";
+
+const EMPTY_SHAPE = { status: "upcoming", kickoff: 0 };
+
+const SOURCE_ITEM_CLASS =
+  "w-full flex items-center gap-3 p-3 rounded-xl text-left transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40";
+
+function SourceRow({
+  matchId,
+  source,
+  selected,
+  onSelect,
+}: {
+  matchId: string;
+  source: SportsStreamSource;
+  selected: boolean;
+  onSelect: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  const led = resolveSportsSourceLed(source.health);
+  const ledLabel = t(SPORTS_LED_LABEL_KEY[led]);
+  const title =
+    source.healthReason !== undefined
+      ? `${ledLabel} — ${source.healthReason}`
+      : ledLabel;
+  return (
+    <li>
+      <button
+        type="button"
+        data-testid="sports-source-item"
+        data-source-id={source.id}
+        data-source-key={sportsSourceId(matchId, source.id)}
+        data-source-name={source.name}
+        data-led={led}
+        aria-pressed={selected}
+        onClick={() => {
+          onSelect(source.id);
+        }}
+        className={`${SOURCE_ITEM_CLASS} ${
+          selected
+            ? "ring-2 ring-brand-primary bg-brand-primary/5"
+            : "bg-[#F8F9FA] dark:bg-[#202124] hover:shadow-md"
+        }`}
+      >
+        <span
+          data-testid="sports-source-led"
+          data-led={led}
+          role="img"
+          aria-label={ledLabel}
+          title={title}
+          className={`w-2.5 h-2.5 shrink-0 rounded-full ${SPORTS_LED_CLASS[led]}`}
+        />
+        <span className="flex-1 min-w-0 flex flex-col">
+          <span
+            data-testid="sports-source-name"
+            className="font-semibold text-[15px] truncate leading-tight text-gray-800 dark:text-gray-200"
+          >
+            {source.name}
+          </span>
+          <span className="text-xs text-gray-500 dark:text-gray-400 truncate">
+            {source.provider}
+          </span>
+        </span>
+        {source.qualityHint !== undefined ? (
+          <span
+            data-testid="sports-source-quality"
+            className="shrink-0 rounded bg-brand-primary/10 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-brand-text"
+          >
+            {source.qualityHint}
+          </span>
+        ) : null}
+      </button>
+    </li>
+  );
+}
+
+/**
+ * Match detail (Sports-B2): match header + all playable sources with per-source
+ * health LEDs, sorted green -> orange -> red -> unknown then name A->Z, plus
+ * pre-live/unavailable notices. Selecting a source only highlights it and
+ * shows a next-step notice; live playback arrives in Sports-C.
+ */
+export function SportsMatchDetail({
+  matchId,
+  fallbackName,
+}: {
+  matchId: string;
+  fallbackName: string;
+}) {
+  const { t } = useTranslation();
+  const gateEnabled = useHhpandaGateEnabled();
+  const accountId = useActiveAccountId();
+  const row = useLiveQuery(
+    async () =>
+      gateEnabled
+        ? ((await db.sportsFixtures.get([accountId, matchId])) ?? null)
+        : null,
+    [accountId, gateEnabled, matchId],
+  );
+  const now = useSportsNow(row ?? EMPTY_SHAPE);
+  const eligible = row != null && isSportsSourcesFetchable(row, now);
+  const sourcesState = useSportsMatchSources(
+    gateEnabled ? matchId : null,
+    row?.footybiteUrl,
+    eligible,
+  );
+  const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
+  const [showNextStep, setShowNextStep] = useState(false);
+  const sortedSources = useMemo(
+    () => sortSportsSources(sourcesState.data?.sources ?? []),
+    [sourcesState.data],
+  );
+
+  if (!gateEnabled) return null;
+
+  if (row === undefined) {
+    return (
+      <div data-testid="sports-match-detail" className="pt-4 text-center text-gray-500">
+        <span role="status">{t("sports.detail.loading")}</span>
+      </div>
+    );
+  }
+
+  if (row === null) {
+    return (
+      <div data-testid="sports-match-detail" className="pt-4 text-center text-gray-500">
+        <span data-testid="sports-detail-missing">
+          {t("sports.detail.not_found")}
+        </span>
+      </div>
+    );
+  }
+
+  const score = getSportsScoreDisplay(row);
+  const metaLine = score.hasScore
+    ? `${row.homeTeam} ${score.home} - ${score.away} ${row.awayTeam}${
+        score.stageLabel !== null
+          ? ` · ${score.stageLabel}`
+          : score.clock !== null
+            ? ` · ${score.clock}`
+            : ""
+      }`
+    : `${row.homeTeam} vs ${row.awayTeam}`;
+
+  const data = sourcesState.data;
+  let noticeMessage: string | null = null;
+  if (!eligible) {
+    noticeMessage =
+      row.status === "finished"
+        ? t("sports.sources.finished")
+        : t("sports.sources.not_open_yet");
+  } else if (data !== null) {
+    if (data.state === "pre_live") {
+      noticeMessage = t("sports.sources.pre_live");
+    } else if (sortedSources.length === 0) {
+      noticeMessage =
+        data.state === "unavailable"
+          ? t("sports.sources.unavailable")
+          : t("sports.sources.empty");
+    }
+  }
+
+  return (
+    <section
+      data-testid="sports-match-detail"
+      className="pt-2 flex flex-col gap-4"
+    >
+      <div className="rounded-xl bg-[#F8F9FA] dark:bg-[#202124] p-4">
+        <h2
+          data-testid="sports-detail-title"
+          className="font-semibold text-lg text-gray-900 dark:text-white truncate"
+          title={row.title || fallbackName}
+        >
+          {row.title || fallbackName}
+        </h2>
+        <p
+          data-testid="sports-detail-meta"
+          className="text-sm text-gray-500 dark:text-gray-400 truncate"
+        >
+          {row.leagueName} · {metaLine}
+        </p>
+      </div>
+
+      <div>
+        <div className="flex items-center justify-between gap-3 mb-2">
+          <h3
+            data-testid="sports-sources-title"
+            className="text-[15px] font-semibold text-gray-800 dark:text-gray-200"
+          >
+            {t("sports.sources.title")}
+          </h3>
+          {eligible ? (
+            <button
+              type="button"
+              data-testid="sports-sources-refresh"
+              onClick={sourcesState.refreshNow}
+              disabled={sourcesState.loading || sourcesState.refreshing}
+              aria-label={t("sports.sources.refresh")}
+              title={t("sports.sources.refresh")}
+              className="inline-flex items-center justify-center p-2 rounded-full text-gray-400 hover:bg-gray-100 dark:hover:bg-[#33343a] hover:text-gray-900 dark:hover:text-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40"
+            >
+              <RefreshCw
+                className={`w-4 h-4 ${sourcesState.refreshing ? "animate-spin" : ""}`}
+                aria-hidden
+              />
+            </button>
+          ) : null}
+        </div>
+
+        {eligible && sourcesState.loading ? (
+          <p
+            data-testid="sports-sources-loading"
+            role="status"
+            aria-live="polite"
+            className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400 pb-3"
+          >
+            <LoaderCircle className="w-4 h-4 animate-spin" aria-hidden />
+            {t("sports.sources.loading")}
+          </p>
+        ) : null}
+
+        {eligible && sourcesState.error ? (
+          <p
+            data-testid="sports-sources-error"
+            role="status"
+            aria-live="polite"
+            className="flex flex-wrap items-center gap-2 text-sm text-red-500 pb-3"
+          >
+            <CircleAlert className="w-4 h-4 shrink-0" aria-hidden />
+            {t("sports.sources.load_failed")}
+            <button
+              type="button"
+              data-testid="sports-sources-retry"
+              onClick={sourcesState.retry}
+              className="px-3 py-1 bg-brand-primary hover:bg-brand-hover text-white rounded-lg text-xs font-medium transition-colors"
+            >
+              {t("common.retry")}
+            </button>
+          </p>
+        ) : null}
+
+        {noticeMessage !== null ? (
+          <p
+            data-testid="sports-sources-message"
+            role="status"
+            className="rounded-xl bg-[#F8F9FA] dark:bg-[#202124] p-4 text-sm text-gray-500 dark:text-gray-400"
+          >
+            {noticeMessage}
+          </p>
+        ) : null}
+
+        {eligible && sortedSources.length > 0 && noticeMessage === null ? (
+          <ul
+            data-testid="sports-source-list"
+            className="flex flex-col gap-2 list-none p-0 m-0"
+          >
+            {sortedSources.map((source) => (
+              <SourceRow
+                key={source.id}
+                matchId={matchId}
+                source={source}
+                selected={selectedSourceId === source.id}
+                onSelect={(id) => {
+                  setSelectedSourceId(id);
+                  setShowNextStep(true);
+                }}
+              />
+            ))}
+          </ul>
+        ) : null}
+
+        {showNextStep && selectedSourceId !== null ? (
+          <p
+            data-testid="sports-source-notice"
+            role="status"
+            aria-live="polite"
+            className="mt-2 text-xs text-gray-500 dark:text-gray-400"
+          >
+            {t("sports.sources.play_next_step")}
+          </p>
+        ) : null}
+      </div>
+    </section>
+  );
+}

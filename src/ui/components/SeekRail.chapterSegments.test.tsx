@@ -152,7 +152,9 @@ describe("SeekRail chapter segments — 2 layers, gaps, hover", () => {
         expect(layer.className).toContain("/75");
         expect(layer.className).toContain("absolute");
         expect(layer.className).toContain("pointer-events-none");
-        expect(layer.parentElement).toBe(segment);
+        expect(layer.parentElement?.getAttribute("data-chapter-span")).toBe(
+          "true",
+        );
       }
       expect(colorState(segment, "played")?.className).toContain("opacity-100");
       expect(colorState(segment, "buffered")?.className).toContain(

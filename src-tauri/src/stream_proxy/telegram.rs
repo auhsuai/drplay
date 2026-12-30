@@ -24,11 +24,11 @@ use crate::telegram::transfer::{parse_transfer_peer_id, TelegramTransferMetadata
 
 const TELEGRAM_EXT_QUERY_PARAM: &str = "ext";
 const MAX_EXTENSION_LEN: usize = 10;
-const FALLBACK_CONTENT_TYPE: &str = "application/octet-stream";
+pub(super) const FALLBACK_CONTENT_TYPE: &str = "application/octet-stream";
 const RANGE_UNIT_PREFIX: &str = "bytes=";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TelegramRange {
+pub(super) enum TelegramRange {
     Full,
     Partial { start: u64, end_inclusive: u64 },
 }
@@ -141,7 +141,7 @@ fn telegram_track_id(peer_id: i64, message_id: i32) -> String {
     format!("{peer_id}:{message_id}")
 }
 
-fn parse_telegram_peer_id(raw: &str) -> Option<i64> {
+pub(super) fn parse_telegram_peer_id(raw: &str) -> Option<i64> {
     if raw.is_empty() || raw.len() > 20 {
         return None;
     }
@@ -167,7 +167,7 @@ fn parse_telegram_message_id(raw: &str) -> Option<i32> {
     (parsed > 0 && parsed.to_string() == raw).then_some(parsed)
 }
 
-fn parse_telegram_ext(query: Option<&str>) -> Result<Option<&'static str>, ()> {
+pub(super) fn parse_telegram_ext(query: Option<&str>) -> Result<Option<&'static str>, ()> {
     let Some(query) = query else {
         return Ok(None);
     };
@@ -191,7 +191,7 @@ fn parse_telegram_ext(query: Option<&str>) -> Result<Option<&'static str>, ()> {
     Ok(parsed)
 }
 
-fn parse_telegram_range(
+pub(super) fn parse_telegram_range(
     header: Option<&str>,
     size: u64,
 ) -> Result<TelegramRange, ()> {
@@ -231,7 +231,7 @@ fn parse_telegram_range(
     })
 }
 
-fn range_not_satisfiable(size: u64) -> Response<ProxyBody> {
+pub(super) fn range_not_satisfiable(size: u64) -> Response<ProxyBody> {
     text_response(
         StatusCode::RANGE_NOT_SATISFIABLE,
         "range not satisfiable",
@@ -242,7 +242,7 @@ fn range_not_satisfiable(size: u64) -> Response<ProxyBody> {
     )
 }
 
-fn classify_telegram_error(error: &TransferError) -> (u16, Option<u64>, &'static str) {
+pub(super) fn classify_telegram_error(error: &TransferError) -> (u16, Option<u64>, &'static str) {
     match error {
         TransferError::InvalidPeer | TransferError::InvalidRequest(_) => {
             (400, None, "invalid telegram request")
@@ -311,16 +311,33 @@ fn telegram_content_type(
 fn mime_for_extension(extension: &str) -> Option<&'static str> {
     match extension {
         "mp3" => Some("audio/mpeg"),
-        "m4a" => Some("audio/mp4"),
+        "m4a" | "m4b" => Some("audio/mp4"),
         "mp4" | "m4v" => Some("video/mp4"),
         "aac" => Some("audio/aac"),
         "flac" => Some("audio/flac"),
         "ogg" | "oga" => Some("audio/ogg"),
         "opus" => Some("audio/opus"),
         "wav" | "wave" => Some("audio/wav"),
+        "wma" => Some("audio/x-ms-wma"),
+        "aif" | "aiff" => Some("audio/aiff"),
+        "ape" => Some("audio/x-ape"),
+        "wv" => Some("audio/x-wavpack"),
+        "tak" => Some("audio/x-tak"),
+        "dsf" => Some("audio/x-dsf"),
+        "dff" => Some("audio/x-dff"),
         "webm" => Some("video/webm"),
         "mkv" => Some("video/x-matroska"),
         "mka" => Some("audio/x-matroska"),
+        "avi" => Some("video/x-msvideo"),
+        "mov" => Some("video/quicktime"),
+        "wmv" => Some("video/x-ms-wmv"),
+        "flv" => Some("video/x-flv"),
+        "mpeg" | "mpg" => Some("video/mpeg"),
+        "ogv" => Some("video/ogg"),
+        "3gp" => Some("video/3gpp"),
+        "vob" => Some("video/dvd"),
+        "asf" => Some("video/x-ms-asf"),
+        "ts" => Some("video/mp2t"),
         _ => None,
     }
 }
@@ -341,10 +358,27 @@ fn mime_from_metadata(mime: &str) -> Option<&'static str> {
         "audio/opus" => Some("audio/opus"),
         "audio/wav" | "audio/x-wav" => Some("audio/wav"),
         "audio/webm" => Some("audio/webm"),
+        "audio/x-ms-wma" => Some("audio/x-ms-wma"),
+        "audio/aiff" => Some("audio/aiff"),
+        "audio/x-ape" => Some("audio/x-ape"),
+        "audio/x-wavpack" => Some("audio/x-wavpack"),
+        "audio/x-tak" => Some("audio/x-tak"),
+        "audio/x-dsf" => Some("audio/x-dsf"),
+        "audio/x-dff" => Some("audio/x-dff"),
         "video/mp4" => Some("video/mp4"),
         "video/webm" => Some("video/webm"),
         "video/x-matroska" => Some("video/x-matroska"),
         "audio/x-matroska" => Some("audio/x-matroska"),
+        "video/x-msvideo" => Some("video/x-msvideo"),
+        "video/quicktime" => Some("video/quicktime"),
+        "video/x-ms-wmv" => Some("video/x-ms-wmv"),
+        "video/x-flv" => Some("video/x-flv"),
+        "video/mpeg" => Some("video/mpeg"),
+        "video/ogg" => Some("video/ogg"),
+        "video/3gpp" => Some("video/3gpp"),
+        "video/dvd" => Some("video/dvd"),
+        "video/x-ms-asf" => Some("video/x-ms-asf"),
+        "video/mp2t" => Some("video/mp2t"),
         _ => None,
     }
 }

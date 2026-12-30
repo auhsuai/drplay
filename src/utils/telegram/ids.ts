@@ -14,6 +14,7 @@ const TELEGRAM_STREAM_MARKER_PREFIX = "tg-stream://";
 const TELEGRAM_STREAM_EXTENSIONS: readonly string[] = [
   "mp3",
   "m4a",
+  "m4b",
   "mp4",
   "m4v",
   "aac",
@@ -23,9 +24,28 @@ const TELEGRAM_STREAM_EXTENSIONS: readonly string[] = [
   "opus",
   "wav",
   "wave",
+  "wma",
+  "aif",
+  "aiff",
+  "ape",
+  "wv",
+  "tak",
+  "dsf",
+  "dff",
   "webm",
   "mkv",
   "mka",
+  "avi",
+  "mov",
+  "wmv",
+  "flv",
+  "mpeg",
+  "mpg",
+  "ogv",
+  "3gp",
+  "vob",
+  "asf",
+  "ts",
 ];
 
 export function parseTelegramTrackId(
@@ -56,10 +76,12 @@ export function parseTelegramTrackId(
 export function isTelegramTrack(track: {
   id: string;
   source?: string | null | undefined;
+  telegramManifest?: unknown;
 }): boolean {
   if (track.source !== undefined && track.source !== null) {
     return track.source === "telegram";
   }
+  if (track.telegramManifest !== undefined) return true;
   return parseTelegramTrackId(track.id) !== null;
 }
 

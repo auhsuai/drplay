@@ -48,6 +48,20 @@ describe("Telegram proxy stream URL", () => {
     ).toBe("http://127.0.0.1:45678/stream/cap-1/tg/-100123/42");
   });
 
+  it("routes a Telegram video document track with its mkv extension", () => {
+    expect(
+      buildTrackProxyStreamUrl(
+        {
+          id: "-1001:42",
+          source: "telegram",
+          originalName: "One Piece_0001_HD.mkv",
+        },
+        45678,
+        "cap-1",
+      ),
+    ).toBe("http://127.0.0.1:45678/stream/cap-1/tg/-1001/42?ext=mkv");
+  });
+
   it("routes Telegram tracks to the tel route regardless of resourceKey", () => {
     expect(
       buildTrackProxyStreamUrl(

@@ -152,6 +152,7 @@ async fn transfer_download_failure_cancels_remaining_owned_bulk_requests() {
         download_id: "dl-fail".to_string(),
         peer_id: PEER.to_string(),
         message_id: MSG,
+        manifest_message_id: None,
         dest_path: dest.to_string_lossy().into_owned(),
         expected_size: Some(size),
     };

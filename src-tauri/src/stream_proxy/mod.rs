@@ -23,10 +23,14 @@ mod upstream;
 mod response;
 mod telegram;
 mod timing;
+mod virtual_file;
 mod hhpanda;
+mod sieutamphim;
 
 pub use hhpanda::HhpandaStreamHandle;
 pub(crate) use hhpanda::HhpandaStreamHub;
+pub use sieutamphim::StpStreamHandle;
+pub(crate) use sieutamphim::SieutamphimStreamHub;
 
 // The credential policy for one upstream hop is shared with the download
 // transport (src/file_download.rs): both follow redirects manually, and both
@@ -292,6 +296,8 @@ struct StartedProxy {
     tokens: Arc<DriveTokenSource>,
     /// HHPanda relay session hub shared with the running server.
     hhpanda: Arc<HhpandaStreamHub>,
+    /// sieutamphim relay session hub shared with the running server.
+    sieutamphim: Arc<SieutamphimStreamHub>,
 }
 
 /// Serialized shape of `stream_proxy_start`: the frontend needs the capability
@@ -349,7 +355,8 @@ pub async fn stream_proxy_start(app: tauri::AppHandle) -> Result<StreamProxyInfo
         .try_state::<crate::telegram::TelegramState>()
         .and_then(|state| state.stream_proxy_source());
     let hhpanda = HhpandaStreamHub::new()?;
-    let port = server::spawn_proxy_with_telegram_and_hhpanda(
+    let sieutamphim = SieutamphimStreamHub::new()?;
+    let port = server::spawn_proxy_with_telegram_and_relays(
         sink,
         DRIVE_BASE_URL.to_string(),
         // Hand the server one clone as the trait object while keeping the
@@ -361,12 +368,14 @@ pub async fn stream_proxy_start(app: tauri::AppHandle) -> Result<StreamProxyInfo
         capability.clone(),
         telegram,
         Arc::clone(&hhpanda),
+        Arc::clone(&sieutamphim),
     )?;
     *guard = Some(StartedProxy {
         port,
         capability: capability.clone(),
         tokens,
         hhpanda,
+        sieutamphim,
     });
     log::info!("[stream-proxy] started on 127.0.0.1:{port}");
     Ok(StreamProxyInfo { port, capability })
@@ -439,9 +448,148 @@ pub fn hhpanda_close_stream(app: tauri::AppHandle, url: String) -> Result<bool, 
     Ok(started.hhpanda.close_session(sid))
 }
 
+/// Opens a relay session for an already-resolved HHPanda payload, starting the
+/// localhost proxy first when needed (idempotent). Used by the media
+/// downloader, which resolves server-side without touching playback state.
+pub(crate) async fn open_hhpanda_resolved_stream(
+    app: &tauri::AppHandle,
+    resolved: &crate::hhpanda::HhpandaResolveResult,
+) -> Result<HhpandaStreamHandle, String> {
+    stream_proxy_start(app.clone()).await?;
+    let state = proxy_state(app);
+    let (port, capability, hub) = {
+        let guard = lock_state(&state)?;
+        let started = guard
+            .as_ref()
+            .ok_or_else(|| "stream proxy is not started".to_string())?;
+        (
+            started.port,
+            started.capability.clone(),
+            Arc::clone(&started.hhpanda),
+        )
+    };
+    hub.open_stream(resolved, port, &capability)
+}
+
+/// Opens a relay session for an already-resolved sieutamphim payload, starting
+/// the localhost proxy first when needed (idempotent).
+pub(crate) async fn open_sieutamphim_resolved_stream(
+    app: &tauri::AppHandle,
+    resolved: &crate::sieutamphim::StpResolveResult,
+) -> Result<StpStreamHandle, String> {
+    stream_proxy_start(app.clone()).await?;
+    let state = proxy_state(app);
+    let (port, capability, hub) = {
+        let guard = lock_state(&state)?;
+        let started = guard
+            .as_ref()
+            .ok_or_else(|| "stream proxy is not started".to_string())?;
+        (
+            started.port,
+            started.capability.clone(),
+            Arc::clone(&started.sieutamphim),
+        )
+    };
+    hub.open_stream(resolved, port, &capability).await
+}
+
 /// Extracts `{sid}` from `http://127.0.0.1:{port}/stream/{capability}/hh/{sid}/...`.
 fn hhpanda_session_id_from_url(url: &str) -> Option<&str> {
     let (_, tail) = url.split_once("/hh/")?;
+    let sid = tail.split('/').next()?;
+    if sid.is_empty() {
+        None
+    } else {
+        Some(sid)
+    }
+}
+
+/// Resolves a sieutamphim stream server-side (validated input: slug, episode,
+/// optional server/quality/base override — never a raw URL from JS), registers
+/// a relay session in the running proxy and returns the localhost handle for
+/// mpv. Works for both `hx` (virtual MP4) and `kp` (rewritten HLS).
+#[tauri::command]
+pub async fn sieutamphim_open_stream(
+    app: tauri::AppHandle,
+    slug: String,
+    ep: String,
+    server: Option<String>,
+    quality: Option<String>,
+    base_override: Option<String>,
+) -> Result<StpStreamHandle, String> {
+    let context = format!(
+        "slug={:?} ep={:?} server={:?} quality={:?} override={}",
+        slug.chars().take(80).collect::<String>(),
+        ep.chars().take(16).collect::<String>(),
+        server
+            .as_deref()
+            .map(|value| value.chars().take(16).collect::<String>())
+            .unwrap_or_else(|| "auto".to_string()),
+        quality
+            .as_deref()
+            .map(|value| value.chars().take(16).collect::<String>())
+            .unwrap_or_else(|| "best".to_string()),
+        if base_override
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .is_some()
+        {
+            "Some"
+        } else {
+            "None"
+        }
+    );
+    let resolved = crate::sieutamphim::resolve_stream(
+        &slug,
+        &ep,
+        server.as_deref(),
+        quality.as_deref(),
+        base_override.as_deref(),
+    )
+    .await
+    .map_err(|error| {
+        log::warn!("[stream_proxy] sieutamphim open_stream failed for {context}: {error}");
+        error.to_string()
+    })?;
+    let state = proxy_state(&app);
+    let (port, capability, hub) = {
+        let guard = lock_state(&state)?;
+        let started = guard
+            .as_ref()
+            .ok_or_else(|| "stream proxy is not started".to_string())?;
+        (
+            started.port,
+            started.capability.clone(),
+            Arc::clone(&started.sieutamphim),
+        )
+    };
+    hub.open_stream(&resolved, port, &capability)
+        .await
+        .map_err(|error| {
+            log::warn!("[stream_proxy] sieutamphim open_stream failed for {context}: {error}");
+            error
+        })
+}
+
+/// Releases the relay session identified by a handle URL returned from
+/// `sieutamphim_open_stream`. Idempotent: `true` when a session was removed.
+#[tauri::command]
+pub fn sieutamphim_close_stream(app: tauri::AppHandle, url: String) -> Result<bool, String> {
+    let Some(sid) = sieutamphim_session_id_from_url(&url) else {
+        return Ok(false);
+    };
+    let state = proxy_state(&app);
+    let guard = lock_state(&state)?;
+    let Some(started) = guard.as_ref() else {
+        return Ok(false);
+    };
+    Ok(started.sieutamphim.close_session(sid))
+}
+
+/// Extracts `{sid}` from `http://127.0.0.1:{port}/stream/{capability}/stp/{sid}/...`.
+fn sieutamphim_session_id_from_url(url: &str) -> Option<&str> {
+    let (_, tail) = url.split_once("/stp/")?;
     let sid = tail.split('/').next()?;
     if sid.is_empty() {
         None
@@ -457,4 +605,10 @@ mod tests;
 mod telegram_tests;
 
 #[cfg(test)]
+mod virtual_file_tests;
+
+#[cfg(test)]
 mod hhpanda_tests;
+
+#[cfg(test)]
+mod sieutamphim_tests;

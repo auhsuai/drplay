@@ -14,6 +14,7 @@ import { usePinnedIds } from "../../../hooks/usePinnedIds";
 import type { SearchResultTreeInfo } from "../../../search/groupSearchResults";
 import type { ListColumnsConfig } from "../../../utils/listColumnsConfig";
 import { SongCard } from "./SongCard";
+import { SportsMatchCard } from "./SportsMatchCard";
 import { useKeyboardCardActivationEnabled } from "../../../hooks/useKeyboardCardActivation";
 
 // Estimated height of one virtualized row: SongCard (48px icon + p-3 24px = 72px)
@@ -80,6 +81,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   onBulkAddToQueueClick,
   onBulkAddToPlaylist,
   onBulkCopyClick,
+  onBulkCopyToTelegramClick,
   hideRowMenus = false,
   hideRowColumns = false,
   sharedContext = false,
@@ -129,6 +131,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   onBulkAddToQueueClick?: (() => void) | undefined;
   onBulkAddToPlaylist?: ((playlistId: string) => Promise<void>) | undefined;
   onBulkCopyClick?: (() => void) | undefined;
+  onBulkCopyToTelegramClick?: (() => void) | undefined;
   // Hides each row's MoreMenu + context menu (virtual root: root rows are
   // navigation targets, never delete/move targets).
   hideRowMenus?: boolean;
@@ -301,6 +304,15 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
     if (!item || item.needsLogin === true) return;
     if (isSelectionMode) {
       onToggleSelection(item.id);
+      return;
+    }
+    if (item.sportsMatch !== undefined) {
+      // Sports-B2: match rows open the synthetic match detail folder.
+      if (item.parentId !== undefined) {
+        onOpenFolder(item.id, item.title, item.parentId);
+      } else {
+        onOpenFolder(item.id, item.title);
+      }
       return;
     }
     if (item.isFolder) {
@@ -487,47 +499,61 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
                   : undefined
               }
             >
-              <SongCard
-                item={item}
-                onPlay={onPlay}
-                onOpenFolder={onOpenFolder}
-                token={token}
-                currentFolderId={currentFolderId}
-                currentFolderName={currentFolderName}
-                folderHistory={folderHistory}
-                isHighlighted={item.id === highlightedFileId?.id}
-                highlightTrigger={
-                  item.id === highlightedFileId?.id
-                    ? highlightedFileId.ts
-                    : undefined
-                }
-                isCurrent={
-                  !!currentTrackId && item.trackInfo?.id === currentTrackId
-                }
-                isPlaying={isPlaying}
-                onRefresh={onRefresh}
-                onRemoveItem={onRemoveItem}
-                isSelectionMode={isSelectionMode}
-                isSelected={selectedIds.has(item.id)}
-                onToggleSelection={onToggleSelection}
-                onEnableSelectionMode={onEnableSelectionMode}
-                onSelectionClick={onSelectionClick}
-                onBulkMoveClick={onBulkMoveClick}
-                onBulkDeleteClick={onBulkDeleteClick}
-                onBulkDownloadClick={onBulkDownloadClick}
-                onBulkAddToQueueClick={onBulkAddToQueueClick}
-                onBulkAddToPlaylist={onBulkAddToPlaylist}
-                onBulkCopyClick={onBulkCopyClick}
-                hideMenu={hideRowMenus}
-                hideColumns={hideRowColumns}
-                sharedContext={sharedContext}
-                isPinned={pinnedIds.has(item.id)}
-                watchProgress={watchProgressById?.get(item.id)}
-                filePath={
-                  item.isFolder ? undefined : filePathsById?.get(item.id)
-                }
-                columnsConfig={columnsConfig}
-              />
+              {item.sportsMatch !== undefined ? (
+                <SportsMatchCard
+                  match={item.sportsMatch}
+                  onOpen={() => {
+                    if (item.parentId !== undefined) {
+                      onOpenFolder(item.id, item.title, item.parentId);
+                    } else {
+                      onOpenFolder(item.id, item.title);
+                    }
+                  }}
+                />
+              ) : (
+                <SongCard
+                  item={item}
+                  onPlay={onPlay}
+                  onOpenFolder={onOpenFolder}
+                  token={token}
+                  currentFolderId={currentFolderId}
+                  currentFolderName={currentFolderName}
+                  folderHistory={folderHistory}
+                  isHighlighted={item.id === highlightedFileId?.id}
+                  highlightTrigger={
+                    item.id === highlightedFileId?.id
+                      ? highlightedFileId.ts
+                      : undefined
+                  }
+                  isCurrent={
+                    !!currentTrackId && item.trackInfo?.id === currentTrackId
+                  }
+                  isPlaying={isPlaying}
+                  onRefresh={onRefresh}
+                  onRemoveItem={onRemoveItem}
+                  isSelectionMode={isSelectionMode}
+                  isSelected={selectedIds.has(item.id)}
+                  onToggleSelection={onToggleSelection}
+                  onEnableSelectionMode={onEnableSelectionMode}
+                  onSelectionClick={onSelectionClick}
+                  onBulkMoveClick={onBulkMoveClick}
+                  onBulkDeleteClick={onBulkDeleteClick}
+                  onBulkDownloadClick={onBulkDownloadClick}
+                  onBulkAddToQueueClick={onBulkAddToQueueClick}
+                  onBulkAddToPlaylist={onBulkAddToPlaylist}
+                  onBulkCopyClick={onBulkCopyClick}
+                  onBulkCopyToTelegramClick={onBulkCopyToTelegramClick}
+                  hideMenu={hideRowMenus}
+                  hideColumns={hideRowColumns}
+                  sharedContext={sharedContext}
+                  isPinned={pinnedIds.has(item.id)}
+                  watchProgress={watchProgressById?.get(item.id)}
+                  filePath={
+                    item.isFolder ? undefined : filePathsById?.get(item.id)
+                  }
+                  columnsConfig={columnsConfig}
+                />
+              )}
             </div>
           </div>
         );

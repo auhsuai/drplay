@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use tauri::ipc::Channel;
 
-use super::run::run_copy_with_tuning;
-use super::source::inspect_copy_with;
+use super::run::{run_copy_with_tuning, run_manifest_copy_with_tuning};
+use super::source::{inspect_copy_with, inspect_manifest_copy_with};
 use super::super::transfer::{system_clock_ms, ClockFn};
 use super::super::TelegramState;
 use super::types::{
@@ -40,18 +40,44 @@ pub async fn telegram_copy_start(
         // A closed channel (window gone) must not abort the copy.
         let _ = on_progress.send(event);
     };
-    run_copy_with_tuning(
-        transfer,
-        &upload_transport,
-        Some(&token_source),
-        &sessions,
-        request,
-        &mut emit,
-        &UploadTuning::default(),
-        &clock,
-    )
-    .await
-    .map_err(|error| TelegramCopyErrorDto::from(&error))
+    match request.manifest_message_id {
+        Some(manifest_message_id) => {
+            let service = state
+                .require_service()
+                .map_err(TelegramCopyErrorDto::from_payload)?;
+            let resolved = service
+                .resolve_manifest(&request.peer_id, manifest_message_id)
+                .await
+                .map_err(|error| {
+                    TelegramCopyErrorDto::from(&TelegramCopyError::from(error))
+                })?;
+            run_manifest_copy_with_tuning(
+                transfer,
+                &upload_transport,
+                Some(&token_source),
+                &sessions,
+                request,
+                &resolved.manifest,
+                &mut emit,
+                &UploadTuning::default(),
+                &clock,
+            )
+            .await
+            .map_err(|error| TelegramCopyErrorDto::from(&error))
+        }
+        None => run_copy_with_tuning(
+            transfer,
+            &upload_transport,
+            Some(&token_source),
+            &sessions,
+            request,
+            &mut emit,
+            &UploadTuning::default(),
+            &clock,
+        )
+        .await
+        .map_err(|error| TelegramCopyErrorDto::from(&error)),
+    }
 }
 
 #[tauri::command]
@@ -65,9 +91,30 @@ pub async fn telegram_copy_inspect(
         .map_err(TelegramCopyErrorDto::from_payload)?;
     let upload_transport = HttpUploadTransport::new()
         .map_err(|error| TelegramCopyErrorDto::from(&TelegramCopyError::Upload(error)))?;
-    inspect_copy_with(&transfer, &upload_transport, &request)
-        .await
-        .map_err(|error| TelegramCopyErrorDto::from(&error))
+    match request.manifest_message_id {
+        Some(manifest_message_id) => {
+            let service = state
+                .require_service()
+                .map_err(TelegramCopyErrorDto::from_payload)?;
+            let resolved = service
+                .resolve_manifest(&request.peer_id, manifest_message_id)
+                .await
+                .map_err(|error| {
+                    TelegramCopyErrorDto::from(&TelegramCopyError::from(error))
+                })?;
+            inspect_manifest_copy_with(
+                &transfer,
+                &upload_transport,
+                &request,
+                &resolved.manifest,
+            )
+            .await
+            .map_err(|error| TelegramCopyErrorDto::from(&error))
+        }
+        None => inspect_copy_with(&transfer, &upload_transport, &request)
+            .await
+            .map_err(|error| TelegramCopyErrorDto::from(&error)),
+    }
 }
 
 #[tauri::command]

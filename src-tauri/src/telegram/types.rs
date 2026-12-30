@@ -103,6 +103,9 @@ pub struct TelegramAudioTrack {
     pub topic_id: Option<i32>,
     /// Telegram message edit date when present, else the original date (Unix seconds).
     pub modified_time: i64,
+    /// Document MIME type when scanned from the document pass (video/audio).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

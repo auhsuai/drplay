@@ -115,7 +115,10 @@ vi.mock("../../lib/AudioController", () => ({
 const invokeMock = vi.mocked(invoke);
 const mockedGetValidToken = vi.mocked(getValidToken);
 
-function makeTelegramTrack(messageId: number): Track {
+function makeTelegramTrack(
+  messageId: number,
+  overrides: Partial<Track> = {},
+): Track {
   return {
     id: `-1001:${String(messageId)}`,
     source: "telegram",
@@ -123,6 +126,33 @@ function makeTelegramTrack(messageId: number): Track {
     artist: "TG Artist",
     streamUrl: "",
     originalName: "Song.flac",
+    ...overrides,
+  };
+}
+
+function makeManifestTrack(overrides: Partial<Track> = {}): Track {
+  return {
+    id: "tgmanifest:-1001:77",
+    source: "telegram",
+    title: "movie.mkv",
+    artist: "",
+    streamUrl: "",
+    originalName: "movie.mkv",
+    size: 30,
+    telegramManifest: {
+      peerId: "-1001",
+      messageId: 77,
+      status: "ok",
+      partCount: 2,
+      okCount: 2,
+      missingCount: 0,
+      corruptCount: 0,
+      parts: [
+        { messageId: 50, size: 10 },
+        { messageId: 51, size: 20 },
+      ],
+    },
+    ...overrides,
   };
 }
 
@@ -237,6 +267,36 @@ describe("usePlayerTrackPlayback — Telegram tracks", () => {
     );
   });
 
+  it("plays a Telegram video document track through the same tg playback route", async () => {
+    const { result } = renderPlayback(null);
+    const track = makeTelegramTrack(42, {
+      title: "One Piece_0001_HD.mkv",
+      artist: "",
+      originalName: "One Piece_0001_HD.mkv",
+      size: 310_000_000,
+    });
+
+    await act(async () => {
+      await result.current.handlePlayTrack(track, [track]);
+    });
+
+    expect(invokeCalls("telegram_transfer_prepare")).toEqual([
+      { peerId: "-1001", messageId: 42 },
+    ]);
+    expect(invokeCalls("telegram_set_playback")).toEqual([
+      { peerId: "-1001", messageId: 42 },
+    ]);
+    expect(showErrorToast).not.toHaveBeenCalled();
+    const state = usePlayerStore.getState();
+    expect(state.currentTrack).toMatchObject({
+      id: "-1001:42",
+      source: "telegram",
+      originalName: "One Piece_0001_HD.mkv",
+      streamUrl: "tg-stream://-1001/42",
+    });
+    expect(audioMock.playTrack).toHaveBeenCalledTimes(1);
+  });
+
   it("skips Drive metadata after first-audio for Telegram and prefetches Telegram next track", async () => {
     const { result } = renderPlayback(null);
     const current = makeTelegramTrack(10);
@@ -341,6 +401,90 @@ describe("usePlayerTrackPlayback — Telegram tracks", () => {
       window.dispatchEvent(new Event(PLAYER_STOP_EVENT));
     });
     expect(invokeCalls("telegram_clear_playback")).toHaveLength(2);
+  });
+
+  it("plays a valid split-copy manifest track without calling per-message Telegram prepare", async () => {
+    const { result } = renderPlayback(null);
+    const track = makeManifestTrack();
+
+    await act(async () => {
+      await result.current.handlePlayTrack(track, [track]);
+    });
+
+    expect(mockedGetValidToken).not.toHaveBeenCalled();
+    expect(invokeCalls("telegram_transfer_prepare")).toEqual([]);
+    expect(invokeCalls("telegram_set_playback")).toEqual([]);
+    expect(showErrorToast).not.toHaveBeenCalled();
+    const state = usePlayerStore.getState();
+    expect(state.currentTrack).toMatchObject({
+      id: "tgmanifest:-1001:77",
+      source: "telegram",
+      streamUrl: "tg-stream://-1001/77",
+      telegramManifest: {
+        peerId: "-1001",
+        messageId: 77,
+        status: "ok",
+      },
+    });
+    expect(state.currentTrack?.telegramManifest?.parts).toEqual([
+      { messageId: 50, size: 10 },
+      { messageId: 51, size: 20 },
+    ]);
+    expect(audioMock.playTrack).toHaveBeenCalledTimes(1);
+    expect(audioMock.playTrack).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "tgmanifest:-1001:77" }),
+      undefined,
+    );
+    expect(recordPlay).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "tgmanifest:-1001:77" }),
+    );
+  });
+
+  it("still refuses a manifest track whose parts are missing or incomplete", async () => {
+    const { result } = renderPlayback(null);
+    const missingParts = makeManifestTrack({
+      telegramManifest: {
+        peerId: "-1001",
+        messageId: 77,
+        status: "ok",
+        partCount: 2,
+        okCount: 2,
+        missingCount: 0,
+        corruptCount: 0,
+      },
+    });
+    await act(async () => {
+      await result.current.handlePlayTrack(missingParts);
+    });
+    expect(showErrorToast).toHaveBeenCalledWith("telegram.manifest.play_unavailable_ok");
+    expect(usePlayerStore.getState().currentTrack).toBeNull();
+    expect(audioMock.playTrack).not.toHaveBeenCalled();
+
+    vi.mocked(showErrorToast).mockClear();
+    const incomplete = makeManifestTrack({
+      telegramManifest: {
+        peerId: "-1001",
+        messageId: 77,
+        status: "incomplete",
+        partCount: 2,
+        okCount: 1,
+        missingCount: 1,
+        corruptCount: 0,
+        parts: [
+          { messageId: 50, size: 10 },
+          { messageId: 51, size: 20 },
+        ],
+      },
+    });
+    await act(async () => {
+      await result.current.handlePlayTrack(incomplete);
+    });
+    expect(showErrorToast).toHaveBeenCalledWith({
+      missing: 1,
+      corrupt: 0,
+    });
+    expect(usePlayerStore.getState().currentTrack).toBeNull();
+    expect(audioMock.playTrack).not.toHaveBeenCalled();
   });
 
   it("does not report terminal near-EOF buffer or buffer while playback is stopped", async () => {

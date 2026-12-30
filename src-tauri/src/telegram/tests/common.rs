@@ -6,6 +6,9 @@ use uuid::Uuid;
 use super::super::client::{AuthOutcome, BoxFut, ClientFactory, LoginClient, PasswordOutcome};
 use super::super::config::TelegramConfig;
 use super::super::error::TelegramError;
+use super::super::library::{
+    ManifestOperationError, ManifestPartMessageInfo, ResolvedManifestDocument, TelegramManifestPage,
+};
 use super::super::service::TelegramService;
 use super::super::storage::FileSession;
 use super::super::types::{
@@ -54,6 +57,16 @@ pub(super) struct FakeServerState {
     pub(super) forum_topics_error: Option<TelegramError>,
     pub(super) forum_topics_calls: u32,
     pub(super) last_forum_topics_peer: Option<String>,
+    pub(super) manifest_page: TelegramManifestPage,
+    pub(super) manifest_error: Option<TelegramError>,
+    pub(super) manifest_calls: u32,
+    pub(super) last_manifest_call: Option<LastAudioCall>,
+    pub(super) manifest_document:
+        Option<Result<ResolvedManifestDocument, ManifestOperationError>>,
+    pub(super) manifest_infos: std::collections::HashMap<i32, ManifestPartMessageInfo>,
+    pub(super) manifest_infos_error: Option<ManifestOperationError>,
+    pub(super) delete_error: Option<ManifestOperationError>,
+    pub(super) deleted_batches: Vec<Vec<i32>>,
 }
 
 #[derive(Clone)]
@@ -109,6 +122,15 @@ impl FakeServer {
                 forum_topics_error: None,
                 forum_topics_calls: 0,
                 last_forum_topics_peer: None,
+                manifest_page: TelegramManifestPage::default(),
+                manifest_error: None,
+                manifest_calls: 0,
+                last_manifest_call: None,
+                manifest_document: None,
+                manifest_infos: std::collections::HashMap::new(),
+                manifest_infos_error: None,
+                delete_error: None,
+                deleted_batches: Vec::new(),
             })),
         }
     }
@@ -387,6 +409,89 @@ impl LoginClient for FakeClient {
                 return Ok(page.clone());
             }
             Ok(state.audio_page.clone())
+        })
+    }
+
+    fn fetch_manifest_page<'a>(
+        &'a self,
+        peer_id: &'a str,
+        offset_id: Option<i32>,
+        min_id: Option<i32>,
+        topic_id: Option<i32>,
+    ) -> BoxFut<'a, Result<TelegramManifestPage, TelegramError>> {
+        let server = self.server.clone();
+        let peer_id = peer_id.to_string();
+        Box::pin(async move {
+            let mut state = server.lock();
+            state.manifest_calls += 1;
+            state.last_manifest_call = Some((peer_id, offset_id, min_id, topic_id));
+            if let Some(err) = state.manifest_error.take() {
+                return Err(err);
+            }
+            Ok(state.manifest_page.clone())
+        })
+    }
+
+    fn read_manifest_document<'a>(
+        &'a self,
+        _peer_id: &'a str,
+        _message_id: i32,
+    ) -> BoxFut<'a, Result<ResolvedManifestDocument, ManifestOperationError>> {
+        let server = self.server.clone();
+        Box::pin(async move {
+            let state = server.lock();
+            match state.manifest_document.clone() {
+                Some(result) => result,
+                None => Err(ManifestOperationError::manifest(
+                    "manifest_not_found",
+                    "no scripted manifest document",
+                )),
+            }
+        })
+    }
+
+    fn fetch_message_infos<'a>(
+        &'a self,
+        _peer_id: &'a str,
+        message_ids: &'a [i32],
+    ) -> BoxFut<
+        'a,
+        Result<std::collections::HashMap<i32, ManifestPartMessageInfo>, ManifestOperationError>,
+    > {
+        let server = self.server.clone();
+        let ids = message_ids.to_vec();
+        Box::pin(async move {
+            let state = server.lock();
+            if let Some(error) = state.manifest_infos_error.clone() {
+                return Err(error);
+            }
+            let mut out = std::collections::HashMap::new();
+            for id in ids {
+                if let Some(info) = state.manifest_infos.get(&id) {
+                    out.insert(id, info.clone());
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    fn delete_messages_batch<'a>(
+        &'a self,
+        _peer_id: &'a str,
+        message_ids: &'a [i32],
+    ) -> BoxFut<'a, Result<(), ManifestOperationError>> {
+        let server = self.server.clone();
+        let ids = message_ids.to_vec();
+        Box::pin(async move {
+            let mut state = server.lock();
+            if let Some(error) = state.delete_error.clone() {
+                return Err(error);
+            }
+            state.deleted_batches.push(ids.clone());
+            for id in ids {
+                state.manifest_infos.remove(&id);
+            }
+            Ok(())
         })
     }
 }

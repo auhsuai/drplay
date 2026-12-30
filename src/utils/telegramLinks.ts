@@ -5,6 +5,7 @@ import {
   parseTelegramTrackId,
 } from "./telegram";
 import { useDriveStore } from "../store/driveStore";
+import { parseTelegramManifestTrackId } from "./telegramManifest";
 
 const AUDIO_EXTENSIONS = new Set([
   "mp3",
@@ -24,13 +25,30 @@ export interface TelegramCopyTrackInput {
   fileName: string;
   mimeType: string;
   totalSize: number;
+  /** True for a split-copy manifest track (copy its parts as one file). */
+  manifest?: boolean | undefined;
 }
 
 /** Maps a Telegram track to the queue input, or null when it is not a
  * parseable Telegram track. */
 export function telegramCopyInputForTrack(
-  track: Pick<Track, "id" | "source" | "title" | "originalName" | "size">,
+  track: Pick<
+    Track,
+    "id" | "source" | "title" | "originalName" | "size" | "telegramManifest"
+  >,
 ): TelegramCopyTrackInput | null {
+  const manifestTarget = parseTelegramManifestTrackId(track.id);
+  if (manifestTarget !== null) {
+    const fileName = track.originalName?.trim() || track.title.trim() || track.id;
+    return {
+      peerId: manifestTarget.peerId,
+      messageId: manifestTarget.messageId,
+      fileName,
+      mimeType: "",
+      totalSize: track.size ?? 0,
+      manifest: true,
+    };
+  }
   if (!isTelegramTrack(track)) return null;
   const target = parseTelegramTrackId(track.id);
   if (target === null) return null;

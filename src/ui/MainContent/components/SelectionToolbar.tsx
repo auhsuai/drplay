@@ -7,6 +7,7 @@ import {
   Trash2,
   LoaderCircle,
   Download,
+  Send,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -31,6 +32,8 @@ interface SelectionToolbarProps {
   onBulkAddToQueueClick?: (() => void) | undefined;
   showCopyToGoogle?: boolean;
   onBulkCopyClick?: (() => void) | undefined;
+  showCopyToTelegram?: boolean;
+  onBulkCopyToTelegramClick?: (() => void) | undefined;
 }
 
 export function SelectionToolbar({
@@ -51,6 +54,8 @@ export function SelectionToolbar({
   onBulkAddToQueueClick,
   showCopyToGoogle = false,
   onBulkCopyClick,
+  showCopyToTelegram = false,
+  onBulkCopyToTelegramClick,
 }: SelectionToolbarProps) {
   const { t } = useTranslation();
 
@@ -110,6 +115,18 @@ export function SelectionToolbar({
         >
           <Copy className="w-4 h-4" />
           <span className="hidden sm:inline">{t("menu.copy_to")}</span>
+        </button>
+      )}
+
+      {showCopyToTelegram && (
+        <button
+          onClick={onBulkCopyToTelegramClick}
+          aria-label={t("menu.copy_to_telegram")}
+          disabled={selectedCount === 0 || isBulkOperating}
+          className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-[#1a1b1e] hover:bg-gray-50 dark:hover:bg-[#25262a] rounded-lg transition-colors shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          <Send className="w-4 h-4" />
+          <span className="hidden sm:inline">{t("menu.copy_to_telegram")}</span>
         </button>
       )}
 

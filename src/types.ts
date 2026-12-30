@@ -1,4 +1,5 @@
 import type { RootCapabilities, RootSource } from "./utils/rootFolders";
+import type { SportsFixtureRow } from "./db/types";
 
 /**
  * A playable media item — an audio track OR a video file (Phase A), or the
@@ -12,11 +13,63 @@ import type { RootCapabilities, RootSource } from "./utils/rootFolders";
  * db.recentTracks/db.playCounts — so a derived value needs no optional field,
  * no Dexie change and no migration of persisted sessions.
  */
+/** One split-copy part as needed to build the virtual stream URL. */
+export type TrackTelegramManifestPart = {
+  messageId: number;
+  size: number;
+};
+
+/** Telegram split-copy manifest summary carried on a virtual movie item. */
+export type TrackTelegramManifest = {
+  peerId: string;
+  messageId: number;
+  status: "ok" | "incomplete" | "invalid";
+  partCount: number;
+  okCount: number;
+  missingCount: number;
+  corruptCount: number;
+  errorCode?: string | undefined;
+  /** Ordered part message ids and byte sizes; absent on older persisted rows. */
+  parts?: TrackTelegramManifestPart[] | undefined;
+};
+
+/** One episode audio/server choice (sv1 Vietsub, sv2 Thuyết Minh). */
+export type TrackHhpandaSource = {
+  sv: 1 | 2;
+  postId: string;
+  href: string;
+};
+
+/** HHPanda episode metadata carried onto the synthetic Track (Slices 4/5). */
+export type TrackHhpandaMeta = {
+  slug: string;
+  ep: string;
+  label?: string | undefined;
+  sources: TrackHhpandaSource[];
+  /** True while the episode was added by an incremental update and not seen. */
+  isNew?: boolean | undefined;
+};
+
+/** SieuTamPhim episode metadata carried onto the synthetic Track (Slice S3+). */
+export type TrackStpMeta = {
+  slug: string;
+  ep: string;
+  label?: string | undefined;
+  poster?: string | undefined;
+  servers: string[];
+  hasHx: boolean;
+  hasKp: boolean;
+  /** True while the episode was added by an incremental update and not seen. */
+  isNew?: boolean | undefined;
+};
+
 export type Track = {
   id: string;
   title: string;
   artist: string;
   streamUrl: string;
+  /** MIME type for synthetic/non-Drive media (absent on older rows). */
+  mimeType?: string | undefined;
   size?: number | undefined;
   /**
    * The Drive row's `modifiedTime` (ISO-8601), carried ONLY so caches keyed on
@@ -63,6 +116,12 @@ export type Track = {
   telegramUsername?: string | undefined;
   /** Telegram forum topic id; absent for non-forum channels. */
   topicId?: number | null | undefined;
+  /** Present on virtual Telegram split-copy manifest items (phase 3). */
+  telegramManifest?: TrackTelegramManifest | undefined;
+  /** Present on virtual HHPanda episode items (Slice 3+). */
+  hhpanda?: TrackHhpandaMeta | undefined;
+  /** Present on virtual SieuTamPhim episode items (Slice S3+). */
+  stp?: TrackStpMeta | undefined;
   restoreTime?: number;
   restoreDuration?: number;
   parentId?: string;
@@ -94,6 +153,8 @@ export type DriveItem = {
   id: string;
   title: string;
   isFolder: boolean;
+  /** MIME type for synthetic listing rows (Drive rows leave it undefined). */
+  mimeType?: string | undefined;
   trackInfo?: Track | undefined;
   size?: number | undefined;
   createdTime?: string | undefined;
@@ -110,6 +171,14 @@ export type DriveItem = {
   needsLogin?: boolean | undefined;
   capabilities?: RootCapabilities | undefined;
   resourceKey?: string | undefined;
+  /** Count of unseen new HHPanda episodes on a show folder row (badge only). */
+  hhpandaNewCount?: number | undefined;
+  /** Count of unseen new SieuTamPhim episodes on a show folder row (badge only). */
+  stpNewCount?: number | undefined;
+  /** Local cover URL for show folders (drplay protocol `/hhpanda-cover` or `/stp-cover`). */
+  coverUrl?: string | undefined;
+  /** Sports root flat match row (display-only; rendered by SportsMatchCard). */
+  sportsMatch?: SportsFixtureRow | undefined;
 };
 
 // moved from App.tsx

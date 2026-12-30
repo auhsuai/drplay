@@ -62,6 +62,8 @@ interface MoreMenuVariantActions {
   onBulkDeleteClick?: (() => void) | undefined;
   onBulkDownloadClick?: (() => void) | undefined;
   onCopyToGoogleClick?: (() => void) | undefined;
+  onCopyToTelegramClick?: (() => void) | undefined;
+  onDeleteManifestClick?: (() => void) | undefined;
   setShowMoveScreen: (value: boolean) => void;
 }
 
@@ -126,6 +128,8 @@ export function MoreMenuContent({
     onBulkDeleteClick,
     onBulkDownloadClick,
     onCopyToGoogleClick,
+    onCopyToTelegramClick,
+    onDeleteManifestClick,
     setShowMoveScreen,
   } = variantActions;
   const {
@@ -218,6 +222,9 @@ export function MoreMenuContent({
           onBulkDeleteClick={onBulkDeleteClick}
           onBulkDownloadClick={onBulkDownloadClick}
           onCopyToGoogleClick={onCopyToGoogleClick}
+          onCopyToTelegramClick={onCopyToTelegramClick}
+          onDeleteManifestClick={onDeleteManifestClick}
+          handleNavigateClick={handleNavigateClick}
           setShowMoveScreen={setShowMoveScreen}
           t={t}
         />

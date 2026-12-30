@@ -8,5 +8,6 @@ mod common;
 mod controls;
 mod duplicates;
 mod happy_path;
+mod manifest;
 mod ram_path;
 mod store_and_rules;

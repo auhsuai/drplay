@@ -45,7 +45,12 @@ function isHhpandaFolderId(folderId: string): boolean {
   const root = useDriveStore
     .getState()
     .rootFolders.find((entry) => entry.id === folderId);
-  return root !== undefined && rootSource(root) === "hhpanda";
+  return (
+    root !== undefined &&
+    (rootSource(root) === "hhpanda" ||
+      rootSource(root) === "sieutamphim" ||
+      rootSource(root) === "sports")
+  );
 }
 
 function isSyntheticNonDriveFolderId(folderId: string): boolean {
@@ -75,7 +80,12 @@ function isAllowedFolderId(folderId: string, ownDriveOnly: boolean): boolean {
 
 function selectableRootFolders(ownDriveOnly: boolean): RootFolder[] {
   return useDriveStore.getState().rootFolders.filter((root) => {
-    if (rootSource(root) === "telegram" || rootSource(root) === "hhpanda") {
+    if (
+      rootSource(root) === "telegram" ||
+      rootSource(root) === "hhpanda" ||
+      rootSource(root) === "sieutamphim" ||
+      rootSource(root) === "sports"
+    ) {
       return false;
     }
     if (parseTelegramTopicFolderId(root.id) !== null) return false;

@@ -140,6 +140,16 @@ function mockTelegramInvoke(
     if (cmd === "register_download_path") return Promise.resolve(undefined);
     if (cmd === "file_download_free_space")
       return Promise.resolve(1_000_000_000);
+    if (cmd === "telegram_prepare_manifest") {
+      return Promise.resolve({
+        peerId: "-1001",
+        messageId: 77,
+        originalName: "movie.mkv",
+        totalSize: 12345,
+        mimeType: "video/x-matroska",
+        partCount: 2,
+      });
+    }
     if (cmd === "telegram_transfer_prepare") {
       return Promise.resolve({
         peerId: "-1001",
@@ -460,5 +470,101 @@ describe("useMenuDownload Telegram flow", () => {
     const result = await runDownload(telegramTrack());
 
     expect(result.current.downloadMessage).toBeNull();
+  });
+
+  it("downloads a split-copy manifest as one original-named file through telegram_prepare_manifest", async () => {
+    mockTelegramInvoke({
+      telegram_prepare_manifest: () =>
+        Promise.resolve({
+          peerId: "-1001",
+          messageId: 77,
+          originalName: "movie.mkv",
+          totalSize: 12345,
+          mimeType: "video/x-matroska",
+          partCount: 2,
+        }),
+      telegram_start_download: () =>
+        Promise.resolve({
+          path: "C:\\Music\\movie.mkv",
+          size: 12345,
+          resumed: false,
+        }),
+    });
+    const manifestTrack = makeTrack({
+      id: "tgmanifest:-1001:77",
+      source: "telegram",
+      title: "movie.mkv",
+      artist: "",
+      originalName: "movie.mkv",
+      streamUrl: "tg-stream://-1001/77",
+      size: 12345,
+      telegramManifest: {
+        peerId: "-1001",
+        messageId: 77,
+        status: "ok",
+        partCount: 2,
+        okCount: 2,
+        missingCount: 0,
+        corruptCount: 0,
+        parts: [
+          { messageId: 50, size: 100 },
+          { messageId: 51, size: 200 },
+        ],
+      },
+    });
+
+    const result = await runDownload(manifestTrack);
+
+    expect(mockedInvoke.mock.calls).toContainEqual([
+      "telegram_prepare_manifest",
+      { peerId: "-1001", manifestMessageId: 77 },
+    ]);
+    expect(mockedOpen).toHaveBeenCalledTimes(1);
+    expect(mockedJoin).toHaveBeenCalledWith("C:\\Music", "movie.mkv");
+    const { request } = telegramStartCall();
+    expect(request).toMatchObject({
+      peerId: "-1001",
+      messageId: 77,
+      manifestMessageId: 77,
+      destPath: "C:\\Music\\movie.mkv",
+      expectedSize: 12345,
+    });
+    expect(result.current.downloadMessage).toBe(
+      "Saved to: C:\\Music\\movie.mkv",
+    );
+    expect(result.current.downloadMessageKind).toBe("success");
+  });
+
+  it("reports manifest validation failures before opening the folder dialog", async () => {
+    mockTelegramInvoke({
+      telegram_prepare_manifest: () =>
+        Promise.reject(telegramPayloadError("manifest_incomplete")),
+    });
+    const manifestTrack = makeTrack({
+      id: "tgmanifest:-1001:77",
+      source: "telegram",
+      title: "movie.mkv",
+      originalName: "movie.mkv",
+      telegramManifest: {
+        peerId: "-1001",
+        messageId: 77,
+        status: "incomplete",
+        partCount: 2,
+        okCount: 1,
+        missingCount: 1,
+        corruptCount: 0,
+      },
+    });
+
+    const result = await runDownload(manifestTrack);
+
+    expect(mockedOpen).not.toHaveBeenCalled();
+    expect(
+      mockedInvoke.mock.calls.some((c) => c[0] === "telegram_start_download"),
+    ).toBe(false);
+    expect(result.current.downloadMessage).toBe(
+      "one or more manifest parts are missing or corrupted",
+    );
+    expect(result.current.downloadMessageKind).toBe("error");
   });
 });

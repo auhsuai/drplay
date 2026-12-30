@@ -11,9 +11,22 @@ import { useAuthStore } from "../../store/authStore";
 import { isTelegramTrack } from "../../utils/telegram";
 import { enqueueTelegramCopyTracks } from "../../utils/telegramCopyEnqueue";
 import { telegramCopyInputForTrack } from "../../utils/telegramLinks";
+import { enqueueDriveToTelegramCopies } from "../../utils/uploadQueue";
+import {
+  driveToTelegramFileInputForItem,
+  isDriveToTelegramFolderItem,
+  type DriveToTelegramFileInput,
+} from "../../utils/driveToTelegram";
+import { copyDriveToTelegramFolder } from "../../utils/driveToTelegramFolder";
+import { showDriveToTelegramFolderCopySummary } from "../../utils/driveToTelegramFolderFeedback";
+import type { DriveToTelegramTarget } from "../../utils/uploadJobTypes";
+import { DriveToTelegramDialog } from "./DriveToTelegramDialog";
 import { requestUploadPanel } from "../../utils/uploadPanelRequest";
 import { captureError } from "../../utils/errorLog";
 import { showErrorToast } from "../../utils/simpleToast";
+import { parseTelegramManifestTrackId } from "../../utils/telegramManifest";
+import { useMenuManifestDelete } from "../../hooks/useMenuManifestDelete";
+import { TelegramManifestDeleteDialog } from "./MoreMenu/TelegramManifestDeleteDialog";
 
 // Custom Hooks and Components
 import { useMenuDownload } from "../../hooks/useMenuDownload";
@@ -66,6 +79,7 @@ export interface MoreMenuProps {
   onBulkAddToQueueClick?: (() => void) | undefined;
   onBulkAddToPlaylist?: ((playlistId: string) => Promise<void>) | undefined;
   onBulkCopyClick?: (() => void) | undefined;
+  onBulkCopyToTelegramClick?: (() => void) | undefined;
   onRemoveFromQueue?: (() => void) | undefined;
   disableRemoveFromQueue?: boolean | undefined;
   onRemoveFolderFromQueue?: (() => void) | undefined;
@@ -108,6 +122,7 @@ export function MoreMenu({
   onBulkAddToQueueClick,
   onBulkAddToPlaylist,
   onBulkCopyClick,
+  onBulkCopyToTelegramClick,
   onRemoveFromQueue,
   disableRemoveFromQueue,
   onRemoveFolderFromQueue,
@@ -123,6 +138,7 @@ export function MoreMenu({
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
   const [showCopyScreen, setShowCopyScreen] = useState(false);
+  const [showTelegramCopyDialog, setShowTelegramCopyDialog] = useState(false);
   const googleConnected = useAuthStore((state) => state.googleConnected);
   const authToken = useAuthStore((state) => state.accessToken);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -166,6 +182,7 @@ export function MoreMenu({
   } = useMenuDelete(t);
 
   const { isAddingToQueue, handleAddToQueueClick } = useMenuAddToQueue(t);
+  const manifestDelete = useMenuManifestDelete(t);
 
   const menuPlaylists = useMenuPlaylists(!!isMenuOpen, t);
   const { showPlaylistsSubmenu, setShowPlaylistsSubmenu } = menuPlaylists;
@@ -215,6 +232,12 @@ export function MoreMenu({
   }, [setDownloadMessage]);
 
   const subjectTrack = track ?? driveItem?.trackInfo;
+  const manifestSubjectTrack =
+    subjectTrack !== undefined &&
+    subjectTrack.telegramManifest !== undefined &&
+    parseTelegramManifestTrackId(subjectTrack.id) !== null
+      ? subjectTrack
+      : undefined;
   const isTelegramSubject =
     subjectTrack !== undefined && isTelegramTrack(subjectTrack);
   const googleToken = googleConnected ? (token ?? authToken ?? null) : null;
@@ -291,6 +314,73 @@ export function MoreMenu({
     setShowCopyScreen(true);
   };
 
+  const driveTelegramFile: DriveToTelegramFileInput | null =
+    driveItem !== undefined ? driveToTelegramFileInputForItem(driveItem) : null;
+  const driveTelegramFolder =
+    driveItem !== undefined && isDriveToTelegramFolderItem(driveItem)
+      ? driveItem
+      : null;
+  const canCopyToTelegram =
+    driveTelegramFile !== null || driveTelegramFolder !== null;
+  const handleCopyToTelegramClick = () => {
+    if (!canCopyToTelegram) return;
+    if (isBulkSelected && onBulkCopyToTelegramClick) {
+      onBulkCopyToTelegramClick();
+      return;
+    }
+    setShowTelegramCopyDialog(true);
+  };
+  const handleCopyToTelegramTarget = (target: DriveToTelegramTarget) => {
+    setShowTelegramCopyDialog(false);
+    if (driveItem === undefined) return;
+    if (driveTelegramFile !== null) {
+      try {
+        enqueueDriveToTelegramCopies(
+          [{ ...driveTelegramFile, target }],
+          driveItem.parentId ?? "",
+        );
+        requestUploadPanel();
+      } catch (err: unknown) {
+        void captureError({
+          level: "error",
+          source: "MoreMenu",
+          message: `copy-to-telegram-enqueue-failed:${
+            err instanceof Error ? err.name : typeof err
+          }`,
+        });
+        showErrorToast(t("menu.copy_failed"));
+      }
+      return;
+    }
+    if (driveTelegramFolder === null) return;
+    if (googleToken === null) {
+      showErrorToast(t("drive_to_telegram.sign_in_required"));
+      return;
+    }
+    const folder = driveTelegramFolder;
+    void (async () => {
+      try {
+        const summary = await copyDriveToTelegramFolder(
+          googleToken,
+          folder,
+          target,
+          folder.parentId ?? "",
+        );
+        showDriveToTelegramFolderCopySummary(t, summary);
+        if (summary.queued > 0) requestUploadPanel();
+      } catch (err: unknown) {
+        void captureError({
+          level: "warn",
+          source: "MoreMenu",
+          message: `copy-to-telegram-folder-failed:${
+            err instanceof Error ? err.name : typeof err
+          }`,
+        });
+        showErrorToast(t("drive_to_telegram.folder_scan_failed"));
+      }
+    })();
+  };
+
   const handleCopySelectFolder = (folderId: string) => {
     setShowCopyScreen(false);
     setIsOpen(false);
@@ -336,6 +426,12 @@ export function MoreMenu({
           detail: { fileId: queueFolder.id },
         }),
       );
+    } else if (driveItem !== undefined) {
+      window.dispatchEvent(
+        new CustomEvent(EVENT_LOCATE_FILE, {
+          detail: { fileId: driveItem.id },
+        }),
+      );
     } else {
       return;
     }
@@ -369,6 +465,15 @@ export function MoreMenu({
         onCopyToGoogleClick: canCopyToGoogle
           ? handleCopyToGoogleClick
           : undefined,
+        onCopyToTelegramClick: canCopyToTelegram
+          ? handleCopyToTelegramClick
+          : undefined,
+        onDeleteManifestClick:
+          manifestSubjectTrack !== undefined
+            ? () => {
+                manifestDelete.openDeleteConfirm(manifestSubjectTrack);
+              }
+            : undefined,
         setShowMoveScreen,
       }}
       flags={{
@@ -523,6 +628,33 @@ export function MoreMenu({
           />,
           document.body,
         )}
+
+      {showTelegramCopyDialog &&
+        createPortal(
+          <DriveToTelegramDialog
+            onSelect={handleCopyToTelegramTarget}
+            onCancel={() => {
+              setShowTelegramCopyDialog(false);
+            }}
+          />,
+          document.body,
+        )}
+
+      {createPortal(
+        <TelegramManifestDeleteDialog
+          show={manifestDelete.showDeleteConfirm}
+          isDeleting={manifestDelete.isDeleting}
+          target={manifestDelete.target}
+          onClose={() => {
+            manifestDelete.setShowDeleteConfirm(false);
+          }}
+          onConfirm={() => {
+            void manifestDelete.handleDelete();
+          }}
+          t={t}
+        />,
+        document.body,
+      )}
 
       {/* Copy to Google Drive picker: Telegram tracks only, Google folders only. */}
       {showCopyScreen &&

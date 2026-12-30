@@ -456,6 +456,7 @@ async fn copy_ram_conflict_ask_and_inspect_keep_behavior_without_disk_files() {
     let inspect_request = TelegramCopyInspectRequest {
         peer_id: PEER.to_string(),
         message_id: MSG,
+        manifest_message_id: None,
         parent_id: "folder-1".to_string(),
         token: "tok".to_string(),
     };
@@ -486,6 +487,7 @@ async fn inspect_dropped_mid_hash_releases_ram_and_cancels_pending_requests() {
     let request = TelegramCopyInspectRequest {
         peer_id: PEER.to_string(),
         message_id: MSG,
+        manifest_message_id: None,
         parent_id: "folder-1".to_string(),
         token: "tok".to_string(),
     };

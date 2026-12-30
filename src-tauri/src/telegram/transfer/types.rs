@@ -66,6 +66,10 @@ pub struct TelegramDownloadRequest {
     pub download_id: String,
     pub peer_id: String,
     pub message_id: i32,
+    /// When set, `peer_id` + this id point at a split-copy manifest document
+    /// and all parts are assembled into one file at `dest_path`.
+    #[serde(default)]
+    pub manifest_message_id: Option<i32>,
     pub dest_path: String,
     pub expected_size: Option<u64>,
 }

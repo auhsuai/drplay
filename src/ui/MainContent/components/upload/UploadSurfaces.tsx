@@ -82,9 +82,11 @@ export function UploadSurfaces({ t, canUpload = true }: UploadSurfacesProps) {
   const failedOnly = activeCount === 0 && failedCount > 0;
   // Any row — including finished history — keeps the way back to the panel.
   const hasJobs = jobs.length > 0;
-  // Copy jobs (Telegram -> Drive) still need the transfer panel inside
-  // read-only Telegram roots where ordinary uploads are disabled.
-  const hasCopyJobs = jobs.some((job) => job.kind === "telegramCopy");
+  // Copy jobs (Telegram -> Drive and Drive -> Telegram) still need the
+  // transfer panel inside read-only roots where ordinary uploads are disabled.
+  const hasCopyJobs = jobs.some(
+    (job) => job.kind === "telegramCopy" || job.kind === "driveToTelegram",
+  );
 
   // A newly queued upload always brings the floating control back, even if
   // the user hid it earlier via the footer (persisted across restarts).

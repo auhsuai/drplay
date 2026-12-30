@@ -4,6 +4,7 @@ import { captureError } from "./errorLog";
 import { pruneExpiredFolderMaps } from "./uploadFolderMapStore";
 import { registerUploadPath } from "./uploadPathGate";
 import {
+  enqueueDriveToTelegramCopies,
   enqueueTelegramCopies,
   enqueueUploads,
   getUploadJob,
@@ -14,7 +15,10 @@ import {
   pruneExpiredUploadSessions,
 } from "./uploadSessionStore";
 import type { UploadJobError } from "./uploadJobTypes";
-import { UPLOAD_ERROR_CODES } from "./uploadJobConstants";
+import {
+  DRIVE_TO_TELEGRAM_ERROR_CODES,
+  UPLOAD_ERROR_CODES,
+} from "./uploadJobConstants";
 
 // Restore the uploads a previous run left unfinished (P5b) — the read side of
 // the session table.
@@ -142,9 +146,24 @@ export async function restorePendingUploads(): Promise<number> {
           peerId: row.telegramPeerId,
           messageId: row.telegramMessageId,
           accountId: row.telegramAccountId,
+          manifest: row.telegramManifest === true,
         },
         initialError,
       );
+      restored += 1;
+      continue;
+    }
+
+    if (row.kind === "driveToTelegram") {
+      if (
+        row.driveFileId === undefined ||
+        row.telegramPeerId === undefined ||
+        row.telegramAccountId === undefined
+      ) {
+        await deleteUploadSession(row.uploadId);
+        continue;
+      }
+      enqueueRestoredDriveCopy(row, initialError);
       restored += 1;
       continue;
     }
@@ -194,9 +213,10 @@ export async function restorePendingUploads(): Promise<number> {
  *  job vocabulary stays closed. */
 function restoredError(row: UploadSessionRow): UploadJobError {
   const raw = row.errorCode ?? "";
-  const code = (UPLOAD_ERROR_CODES as readonly string[]).includes(raw)
-    ? (raw as UploadJobError["code"])
-    : "server";
+  const known =
+    (UPLOAD_ERROR_CODES as readonly string[]).includes(raw) ||
+    (DRIVE_TO_TELEGRAM_ERROR_CODES as readonly string[]).includes(raw);
+  const code = known ? (raw as UploadJobError["code"]) : "server";
   return {
     code,
     message: row.errorMessage ?? `${code}: restored failed upload`,
@@ -246,10 +266,53 @@ function enqueueRestored(
   );
 }
 
+/** Re-queues one persisted Drive -> Telegram copy row under its original id. */
+function enqueueRestoredDriveCopy(
+  row: UploadSessionRow,
+  initialError?: UploadJobError,
+): void {
+  if (
+    row.driveFileId === undefined ||
+    row.telegramPeerId === undefined ||
+    row.telegramAccountId === undefined
+  ) {
+    return;
+  }
+  enqueueDriveToTelegramCopies(
+    [
+      {
+        uploadId: row.uploadId,
+        driveFileId: row.driveFileId,
+        resourceKey: row.driveResourceKey,
+        fileName: row.fileName,
+        mimeType: row.mimeType,
+        totalSize: row.totalSize,
+        parentId: row.parentId,
+        target: {
+          peerId: row.telegramPeerId,
+          topicId: row.telegramTopicId,
+          targetName: row.telegramTargetName ?? row.telegramPeerId,
+        },
+        accountId: row.telegramAccountId,
+        uploaded: row.uploadedBytes,
+        startPaused: row.status === "paused",
+        batchId: row.batchId,
+        initialError,
+      },
+    ],
+    row.parentId,
+  );
+}
+
 /** Re-queues one persisted Telegram copy row under its original copy id. */
 function enqueueRestoredCopy(
   row: UploadSessionRow,
-  copy: { peerId: string; messageId: number; accountId: string },
+  copy: {
+    peerId: string;
+    messageId: number;
+    accountId: string;
+    manifest: boolean;
+  },
   initialError?: UploadJobError,
 ): void {
   enqueueTelegramCopies(
@@ -259,6 +322,7 @@ function enqueueRestoredCopy(
         peerId: copy.peerId,
         messageId: copy.messageId,
         accountId: copy.accountId,
+        manifest: copy.manifest,
         fileName: row.fileName,
         mimeType: row.mimeType,
         totalSize: row.totalSize,

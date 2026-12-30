@@ -1,0 +1,354 @@
+// @vitest-environment jsdom
+import "fake-indexeddb/auto";
+import Dexie from "dexie";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { invoke } from "@tauri-apps/api/core";
+import { db } from "../../../db/db";
+import type { SportsFixtureRow } from "../../../db/types";
+import en from "../../../locales/en/translation.json";
+import { useAuthStore } from "../../../store/authStore";
+import { setHhpandaGateEnabled } from "../../../utils/hhpandaGate";
+import { __resetSportsMatchSourcesForTests } from "../../../hooks/useSportsMatchSources";
+import { SportsMatchDetail } from "./SportsMatchDetail";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("../../../utils/errorLog", () => ({ captureError: vi.fn() }));
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string): string => {
+      let acc: unknown = en;
+      for (const part of key.split(".")) {
+        acc =
+          typeof acc === "object" && acc !== null
+            ? (acc as Record<string, unknown>)[part]
+            : undefined;
+      }
+      return typeof acc === "string" ? acc : key;
+    },
+  }),
+}));
+
+const mockedInvoke = vi.mocked(invoke);
+const DB_NAME = "DrPlayDriveDB";
+const ACCOUNT = "me@example.com";
+const NOW = new Date("2027-01-15T12:00:00Z").getTime();
+const MIN = 60_000;
+
+function fixture(overrides: Partial<SportsFixtureRow> = {}): SportsFixtureRow {
+  return {
+    accountId: ACCOUNT,
+    id: "live1",
+    kickoff: NOW - 30 * MIN,
+    leagueKey: "epl",
+    leagueName: "Premier League",
+    countryCode: "gb-eng",
+    homeTeam: "Real Madrid",
+    awayTeam: "Arsenal",
+    title: "Real Madrid vs Arsenal",
+    kickoffUtc: new Date(NOW - 30 * MIN).toISOString(),
+    status: "live",
+    scoreHome: 1,
+    scoreAway: 0,
+    clock: "34'",
+    sources: ["espn"],
+    updatedAt: 1,
+    ...overrides,
+  };
+}
+
+function source(
+  id: string,
+  name: string,
+  health: string | null,
+  extra: Record<string, unknown> = {},
+) {
+  return { id, name, provider: "footybite", health, ...extra };
+}
+
+function sourcesPayload(
+  sources: unknown[],
+  state = "available",
+  matchId = "live1",
+) {
+  return {
+    matchId,
+    state,
+    checkedAt: "2026-12-30T00:00:00Z",
+    sources,
+  };
+}
+
+async function putFixture(row: SportsFixtureRow): Promise<void> {
+  await db.sportsFixtures.put(row);
+}
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  vi.useRealTimers();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+  await Dexie.delete(DB_NAME);
+  localStorage.clear();
+  __resetSportsMatchSourcesForTests();
+  setHhpandaGateEnabled(true);
+  await putFixture(fixture());
+  act(() => {
+    useAuthStore.setState({ activeAccountId: ACCOUNT });
+  });
+});
+
+afterEach(async () => {
+  cleanup();
+  vi.useRealTimers();
+  await Dexie.delete(DB_NAME);
+  localStorage.clear();
+  __resetSportsMatchSourcesForTests();
+  setHhpandaGateEnabled(false);
+  useAuthStore.setState({ activeAccountId: null });
+});
+
+describe("SportsMatchDetail multi-source list", () => {
+  it("loads and renders every source sorted green -> orange -> red -> unknown with LED + quality", async () => {
+    mockedInvoke.mockResolvedValue(
+      sourcesPayload([
+        source("u1", "Unknown", null),
+        source("r1", "Red One", "red", { healthReason: "unresolved_provider" }),
+        source("o1", "Orange One", "orange", {
+          qualityHint: "FHD",
+          healthReason: "slow_segment",
+        }),
+        source("g2", "zeta", "green", { qualityHint: "4K", healthReason: "ok" }),
+        source("g1", "Alpha", "green", { qualityHint: "HD" }),
+      ]),
+    );
+    render(<SportsMatchDetail matchId="live1" fallbackName="Fallback" />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-source-list")).toBeInTheDocument();
+    });
+    expect(mockedInvoke).toHaveBeenCalledWith("sports_match_sources", {
+      matchId: "live1",
+      footybiteUrl: null,
+    });
+    expect(screen.getByTestId("sports-detail-title").textContent).toBe(
+      "Real Madrid vs Arsenal",
+    );
+    const items = screen.getAllByTestId("sports-source-item");
+    expect(items.map((item) => item.getAttribute("data-source-name"))).toEqual([
+      "Alpha",
+      "zeta",
+      "Orange One",
+      "Red One",
+      "Unknown",
+    ]);
+    expect(
+      items.map((item) =>
+        within(item).getByTestId("sports-source-led").getAttribute("data-led"),
+      ),
+    ).toEqual(["green", "green", "orange", "red", "red"]);
+
+    const orange = items[2] as HTMLElement;
+    expect(within(orange).getByTestId("sports-source-quality").textContent).toBe(
+      "FHD",
+    );
+    const orangeLed = within(orange).getByTestId("sports-source-led");
+    expect(orangeLed.getAttribute("aria-label")).toBe(
+      en.sports.led.orange,
+    );
+    expect(orangeLed.getAttribute("title")).toBe(
+      `${en.sports.led.orange} — slow_segment`,
+    );
+    const unknownLed = within(items[4] as HTMLElement).getByTestId(
+      "sports-source-led",
+    );
+    expect(unknownLed.getAttribute("aria-label")).toBe(en.sports.led.red);
+    expect(mockedInvoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("selects a source safely with highlight + next-step notice and no playback/Drive call", async () => {
+    mockedInvoke.mockResolvedValue(
+      sourcesPayload([source("g1", "Alpha", "green", { qualityHint: "HD" })]),
+    );
+    render(<SportsMatchDetail matchId="live1" fallbackName="Fallback" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-source-item")).toBeInTheDocument();
+    });
+    const item = screen.getByTestId("sports-source-item");
+    expect(item.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(item);
+    expect(item.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("sports-source-notice").textContent).toBe(
+      en.sports.sources.play_next_step,
+    );
+    expect(item.className).toContain("ring-brand-primary");
+    expect(mockedInvoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders pre_live and unavailable/empty states without fabricating sources", async () => {
+    mockedInvoke.mockResolvedValueOnce(sourcesPayload([], "pre_live"));
+    const view = render(
+      <SportsMatchDetail matchId="live1" fallbackName="Fallback" />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-sources-message").textContent).toBe(
+        en.sports.sources.pre_live,
+      );
+    });
+    expect(screen.queryByTestId("sports-source-list")).toBeNull();
+    view.unmount();
+
+    __resetSportsMatchSourcesForTests();
+    mockedInvoke.mockResolvedValueOnce(sourcesPayload([], "unavailable"));
+    render(<SportsMatchDetail matchId="live1" fallbackName="Fallback" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-sources-message").textContent).toBe(
+        en.sports.sources.unavailable,
+      );
+    });
+    expect(screen.queryByTestId("sports-source-item")).toBeNull();
+  });
+
+  it("shows a loading state while probing and a light error with retry keeping cached sources", async () => {
+    let resolveFirst: ((value: unknown) => void) | undefined;
+    mockedInvoke.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        }),
+    );
+    render(<SportsMatchDetail matchId="live1" fallbackName="Fallback" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-detail-title")).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("sports-sources-loading").textContent).toBe(
+      en.sports.sources.loading,
+    );
+    await act(async () => {
+      resolveFirst?.(sourcesPayload([source("g1", "Alpha", "green")]));
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-source-item")).toBeInTheDocument();
+    });
+
+    mockedInvoke.mockRejectedValueOnce("sports_match_sources failed");
+    fireEvent.click(screen.getByTestId("sports-sources-refresh"));
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-sources-error")).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("sports-sources-error").textContent).toContain(
+      en.sports.sources.load_failed,
+    );
+    expect(screen.getByTestId("sports-source-item")).toBeInTheDocument();
+
+    mockedInvoke.mockResolvedValueOnce(
+      sourcesPayload([source("g2", "Beta", "green")]),
+    );
+    fireEvent.click(screen.getByTestId("sports-sources-retry"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("sports-sources-error")).toBeNull();
+    });
+    expect(screen.getByTestId("sports-source-name").textContent).toBe("Beta");
+  });
+
+  it("does not invoke the command for finished or far-upcoming matches and shows clear notices", async () => {
+    await db.sportsFixtures.clear();
+    await putFixture(
+      fixture({
+        id: "far1",
+        status: "upcoming",
+        kickoff: NOW + 24 * 60 * MIN,
+        scoreHome: undefined,
+        scoreAway: undefined,
+        clock: undefined,
+      }),
+    );
+    const view = render(
+      <SportsMatchDetail matchId="far1" fallbackName="Far match" />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-sources-message").textContent).toBe(
+        en.sports.sources.not_open_yet,
+      );
+    });
+    expect(screen.queryByTestId("sports-sources-refresh")).toBeNull();
+    expect(mockedInvoke).not.toHaveBeenCalled();
+    view.unmount();
+
+    await db.sportsFixtures.clear();
+    await putFixture(
+      fixture({
+        id: "fin1",
+        status: "finished",
+        kickoff: NOW - 120 * MIN,
+        scoreHome: 2,
+        scoreAway: 1,
+      }),
+    );
+    render(<SportsMatchDetail matchId="fin1" fallbackName="Finished" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-sources-message").textContent).toBe(
+        en.sports.sources.finished,
+      );
+    });
+    expect(mockedInvoke).not.toHaveBeenCalled();
+  });
+
+  it("auto-refreshes the source list every 60s and stops after unmount", async () => {
+    const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+    const clearIntervalSpy = vi.spyOn(globalThis, "clearInterval");
+    mockedInvoke.mockResolvedValue(
+      sourcesPayload([source("g1", "Alpha", "green")]),
+    );
+    const view = render(
+      <SportsMatchDetail matchId="live1" fallbackName="Fallback" />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-source-item")).toBeInTheDocument();
+    });
+    expect(mockedInvoke).toHaveBeenCalledTimes(1);
+    // Both the match clock (useSportsNow) and the sources hook tick at 60s.
+    const refreshTicks = setIntervalSpy.mock.calls
+      .filter((call) => call[1] === 60_000)
+      .map((call) => call[0] as () => void);
+    expect(refreshTicks.length).toBeGreaterThanOrEqual(2);
+    await act(async () => {
+      for (const tick of refreshTicks) tick();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mockedInvoke).toHaveBeenCalledTimes(2);
+    view.unmount();
+    const clearedIds = clearIntervalSpy.mock.calls.map((call) => call[0]);
+    expect(clearedIds.length).toBeGreaterThanOrEqual(2);
+    expect(setIntervalSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(mockedInvoke).toHaveBeenCalledTimes(2);
+    setIntervalSpy.mockRestore();
+    clearIntervalSpy.mockRestore();
+  });
+
+  it("stops probing and renders no source invoke when the gate turns off", async () => {
+    mockedInvoke.mockResolvedValue(
+      sourcesPayload([source("g1", "Alpha", "green")]),
+    );
+    render(<SportsMatchDetail matchId="live1" fallbackName="Fallback" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-source-item")).toBeInTheDocument();
+    });
+    expect(mockedInvoke).toHaveBeenCalledTimes(1);
+    act(() => {
+      setHhpandaGateEnabled(false);
+    });
+    expect(screen.queryByTestId("sports-source-item")).toBeNull();
+    expect(screen.queryByTestId("sports-sources-message")).toBeNull();
+  });
+});

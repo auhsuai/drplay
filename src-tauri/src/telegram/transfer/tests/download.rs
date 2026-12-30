@@ -15,6 +15,7 @@ async fn transfer_download_writes_verified_file_and_emits_progress() {
         download_id: "dl-1".to_string(),
         peer_id: PEER.to_string(),
         message_id: MSG,
+        manifest_message_id: None,
         dest_path: dest.to_string_lossy().into_owned(),
         expected_size: Some(300_000),
     };
@@ -54,6 +55,7 @@ async fn transfer_download_writes_verified_file_and_emits_progress() {
         download_id: "dl-bad".to_string(),
         peer_id: PEER.to_string(),
         message_id: MSG,
+        manifest_message_id: None,
         dest_path: root.join("..").join("escape.mp3").to_string_lossy().into_owned(),
         expected_size: None,
     };
@@ -64,6 +66,7 @@ async fn transfer_download_writes_verified_file_and_emits_progress() {
         download_id: "dl-size".to_string(),
         peer_id: PEER.to_string(),
         message_id: MSG,
+        manifest_message_id: None,
         dest_path: root.join("mismatch.mp3").to_string_lossy().into_owned(),
         expected_size: Some(123),
     };
@@ -75,6 +78,7 @@ async fn transfer_download_writes_verified_file_and_emits_progress() {
         download_id: "dl-exists".to_string(),
         peer_id: PEER.to_string(),
         message_id: MSG,
+        manifest_message_id: None,
         dest_path: dest.to_string_lossy().into_owned(),
         expected_size: None,
     };
@@ -101,6 +105,7 @@ async fn transfer_download_resumes_from_persisted_cache_after_restart() {
         download_id: "dl-resume".to_string(),
         peer_id: PEER.to_string(),
         message_id: MSG,
+        manifest_message_id: None,
         dest_path: dest.to_string_lossy().into_owned(),
         expected_size: Some(size),
     };
@@ -145,6 +150,7 @@ async fn transfer_download_pause_resume_and_cancel_are_controlled_by_id() {
         download_id: "dl-pause".to_string(),
         peer_id: PEER.to_string(),
         message_id: MSG,
+        manifest_message_id: None,
         dest_path: dest.to_string_lossy().into_owned(),
         expected_size: None,
     };
@@ -186,6 +192,7 @@ async fn transfer_download_pause_resume_and_cancel_are_controlled_by_id() {
         download_id: "dl-cancel".to_string(),
         peer_id: PEER.to_string(),
         message_id: MSG,
+        manifest_message_id: None,
         dest_path: cancel_dest.to_string_lossy().into_owned(),
         expected_size: None,
     };
@@ -222,6 +229,7 @@ async fn transfer_bulk_download_requests_512k_parts_aligned_and_assembles_bytes(
         download_id: "dl-bulk".to_string(),
         peer_id: PEER.to_string(),
         message_id: MSG,
+        manifest_message_id: None,
         dest_path: dest.to_string_lossy().into_owned(),
         expected_size: Some(size),
     };
@@ -270,6 +278,7 @@ async fn transfer_download_reuses_streamed_cached_chunks_without_refetch() {
         download_id: "dl-reuse".to_string(),
         peer_id: PEER.to_string(),
         message_id: MSG,
+        manifest_message_id: None,
         dest_path: dest.to_string_lossy().into_owned(),
         expected_size: Some(size),
     };
@@ -327,6 +336,7 @@ async fn transfer_worker_pause_and_cancel_stop_bulk_fetches_and_resume_continues
         download_id: "dl-worker-pause".to_string(),
         peer_id: PEER.to_string(),
         message_id: MSG,
+        manifest_message_id: None,
         dest_path: dest.to_string_lossy().into_owned(),
         expected_size: Some(size),
     };
@@ -382,6 +392,7 @@ async fn transfer_worker_pause_and_cancel_stop_bulk_fetches_and_resume_continues
         download_id: "dl-worker-cancel".to_string(),
         peer_id: PEER.to_string(),
         message_id: MSG,
+        manifest_message_id: None,
         dest_path: cancel_dest.to_string_lossy().into_owned(),
         expected_size: Some(size),
     };

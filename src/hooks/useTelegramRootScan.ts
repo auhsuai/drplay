@@ -4,6 +4,7 @@ import { useActiveAccountId } from "../utils/activeAccount";
 import { rootSource } from "../utils/rootFolders";
 import { captureError } from "../utils/errorLog";
 import {
+  fetchTelegramManifestPage,
   isTauriRuntime,
   listTelegramChats,
   listTelegramForumTopics,
@@ -88,6 +89,7 @@ async function startRun(run: ScanRun): Promise<void> {
       accountId: run.accountId,
       peerId: run.peerId,
       signal: run.controller.signal,
+      fetchManifestPage: fetchTelegramManifestPage,
       onProgress: (progress) => {
         if (run.finished) return;
         const failed = progress.phase === "error";

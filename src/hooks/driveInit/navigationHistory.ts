@@ -6,6 +6,8 @@ import {
 } from "../../utils/driveConstants";
 import type { RootFolder } from "../../utils/rootFolders";
 import { HHPANDA_ROOT_ID, HHPANDA_ROOT_NAME } from "../../utils/hhpandaRoot";
+import { STP_ROOT_ID, STP_ROOT_NAME } from "../../utils/sieutamphimRoot";
+import { SPORTS_ROOT_ID, SPORTS_ROOT_NAME } from "../../utils/sportsRoot";
 
 export type NavHistoryEntry = { id: string; name: string };
 
@@ -31,7 +33,11 @@ export function buildFallbackNavTarget(
       ? VIRTUAL_ROOT_NAME
       : primaryId === HHPANDA_ROOT_ID
         ? HHPANDA_ROOT_NAME
-        : MY_DRIVE_TAB,
+        : primaryId === STP_ROOT_ID
+          ? STP_ROOT_NAME
+          : primaryId === SPORTS_ROOT_ID
+            ? SPORTS_ROOT_NAME
+            : MY_DRIVE_TAB,
   };
 }
 
@@ -159,7 +165,11 @@ export function computeNavResume(input: NavResumeInput): NavTarget {
       savedId === primaryId || savedId === ROOT_FOLDER_ID
         ? primaryId === HHPANDA_ROOT_ID
           ? HHPANDA_ROOT_NAME
-          : MY_DRIVE_TAB
+          : primaryId === STP_ROOT_ID
+            ? STP_ROOT_NAME
+            : primaryId === SPORTS_ROOT_ID
+              ? SPORTS_ROOT_NAME
+              : MY_DRIVE_TAB
         : savedName,
     history: savedHistory.filter((entry) => entry.id !== VIRTUAL_ROOT_ID),
   };

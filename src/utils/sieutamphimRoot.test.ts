@@ -132,6 +132,7 @@ describe("shared hidden gate for HHPanda + SieuTamPhim", () => {
       "root-A",
       "hhpanda",
       "sieutamphim",
+      "sports",
     ]);
     expect(once[2]).toMatchObject({
       name: STP_ROOT_NAME,
@@ -141,6 +142,7 @@ describe("shared hidden gate for HHPanda + SieuTamPhim", () => {
     expect(withHhpandaRoot([], true).map((root) => root.id)).toEqual([
       "hhpanda",
       "sieutamphim",
+      "sports",
     ]);
   });
 

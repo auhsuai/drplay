@@ -162,6 +162,57 @@ describe("telegramCopy API wrappers", () => {
     );
   });
 
+  it("forwards manifestMessageId only when copying a split manifest", async () => {
+    invokeMock.mockResolvedValueOnce({
+      status: "uploaded",
+      fileId: "drive-2",
+      name: "movie.mkv",
+      size: 3000,
+      md5: "def",
+    });
+    const channel = { onmessage: vi.fn() };
+    await startTelegramCopy(
+      {
+        copyId: "copy-m",
+        accountId: "g@example.com",
+        peerId: "-1001",
+        messageId: 77,
+        manifestMessageId: 77,
+        parentId: "folder-1",
+        token: "tok",
+      },
+      channel as never,
+    );
+    const startCall = (
+      invokeMock.mock.calls as unknown as Array<
+        [string, { request: Record<string, unknown>; onProgress: unknown }]
+      >
+    ).find((call) => call[0] === "telegram_copy_start");
+    expect(startCall?.[1].request).toMatchObject({
+      messageId: 77,
+      manifestMessageId: 77,
+    });
+    expect(startCall?.[1].onProgress).toBe(channel);
+
+    invokeMock.mockResolvedValueOnce(INFO);
+    await inspectTelegramCopy({
+      peerId: "-1001",
+      messageId: 77,
+      manifestMessageId: 77,
+      parentId: "folder-1",
+      token: "tok",
+    });
+    expect(invokeMock).toHaveBeenLastCalledWith("telegram_copy_inspect", {
+      request: {
+        peerId: "-1001",
+        messageId: 77,
+        manifestMessageId: 77,
+        parentId: "folder-1",
+        token: "tok",
+      },
+    });
+  });
+
   it("is a typed Error subclass with code and retryAfterSecs", () => {
     const err = new TelegramCopyCommandError("rate_limited", "busy", 12);
     expect(err).toBeInstanceOf(Error);

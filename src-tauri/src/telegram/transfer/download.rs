@@ -6,11 +6,15 @@ use std::time::Duration;
 
 use tokio::sync::Notify;
 
+use sha2::{Digest, Sha256};
+
 use crate::file_download::{
     download_root, part_path_for, validate_download_destination, FileDownloadError,
     FileDownloadProgress, FileDownloadResult,
 };
+use super::super::manifest_transfer::{prepare_manifest_parts, PreparedManifestPart};
 use super::super::scheduler::{CachedFile, Priority, RequestId, RequestKind};
+use super::super::send::{hex_encode, DriveTelegramCopyManifest};
 use super::super::transport::TransferTransport;
 use super::transfer_file_key;
 use super::types::{
@@ -19,6 +23,12 @@ use super::types::{
     MS_PER_SECOND, PERCENT_MAX,
 };
 use super::parse_transfer_peer_id;
+
+/// Bounded read-ahead per slice when assembling a manifest-backed download.
+const MANIFEST_DOWNLOAD_CHUNK_BYTES: u64 = 1024 * 1024;
+const MANIFEST_SLICE_WAIT_POLL: Duration = Duration::from_millis(250);
+const MANIFEST_PUBLISH_ATTEMPTS: u32 = 3;
+const MANIFEST_PUBLISH_RETRY_MS: u64 = 150;
 
 impl<T: TransferTransport> TransferService<T> {
     pub async fn run_download<F>(
@@ -52,6 +62,297 @@ impl<T: TransferTransport> TransferService<T> {
         self.cancel_owned_bulk_requests(&request.download_id);
         lock(&self.inner.state).downloads.remove(&request.download_id);
         result
+    }
+
+    /// Downloads a manifest-backed file by streaming each part in order into a
+    /// `.part` file, then verifying size + SHA-256 and renaming into place.
+    pub async fn run_manifest_download<F>(
+        &self,
+        request: TelegramDownloadRequest,
+        manifest: &DriveTelegramCopyManifest,
+        mut on_progress: F,
+    ) -> Result<FileDownloadResult, TransferError>
+    where
+        F: FnMut(FileDownloadProgress) + Send,
+    {
+        if request.download_id.trim().is_empty() {
+            return Err(TransferError::InvalidRequest("empty download id"));
+        }
+        let peer_id = parse_transfer_peer_id(&request.peer_id).ok_or(TransferError::InvalidPeer)?;
+        let control = {
+            let mut st = lock(&self.inner.state);
+            if st.downloads.contains_key(&request.download_id) {
+                return Err(TransferError::AlreadyInProgress);
+            }
+            let control = Arc::new(DownloadControl {
+                state: Mutex::new(DownloadState::Running),
+                notify: Notify::new(),
+            });
+            st.downloads
+                .insert(request.download_id.clone(), Arc::clone(&control));
+            control
+        };
+        let result = self
+            .run_manifest_download_inner(
+                &request,
+                peer_id,
+                manifest,
+                &control,
+                &mut on_progress,
+            )
+            .await;
+        self.cancel_owned_bulk_requests(&request.download_id);
+        lock(&self.inner.state).downloads.remove(&request.download_id);
+        result
+    }
+
+    #[allow(clippy::too_many_lines)]
+    async fn run_manifest_download_inner<F>(
+        &self,
+        request: &TelegramDownloadRequest,
+        peer_id: i64,
+        manifest: &DriveTelegramCopyManifest,
+        control: &Arc<DownloadControl>,
+        on_progress: &mut F,
+    ) -> Result<FileDownloadResult, TransferError>
+    where
+        F: FnMut(FileDownloadProgress) + Send,
+    {
+        let dest = validate_download_destination(&request.dest_path, download_root().as_deref())
+            .map_err(TransferError::Download)?;
+        if dest.exists() {
+            return Err(TransferError::Download(FileDownloadError::AlreadyExists {
+                detail: dest.display().to_string(),
+            }));
+        }
+        let total_size = manifest.total_size;
+        if let Some(expected) = request.expected_size {
+            if expected != total_size {
+                return Err(TransferError::Download(FileDownloadError::SizeMismatch {
+                    expected,
+                    actual: total_size,
+                }));
+            }
+        }
+        let parts =
+            prepare_manifest_parts(self, peer_id, manifest, &request.download_id).await?;
+        let part_path = part_path_for(&dest);
+        let written = self
+            .write_manifest_part_file(
+                request,
+                control,
+                manifest,
+                &parts,
+                &part_path,
+                on_progress,
+            )
+            .await;
+        if let Err(error) = written {
+            let _ = std::fs::remove_file(&part_path);
+            return Err(error);
+        }
+        if dest.exists() {
+            let _ = std::fs::remove_file(&part_path);
+            return Err(TransferError::Download(FileDownloadError::AlreadyExists {
+                detail: dest.display().to_string(),
+            }));
+        }
+        let mut last_publish_error = String::new();
+        for attempt in 0..MANIFEST_PUBLISH_ATTEMPTS {
+            match std::fs::rename(&part_path, &dest) {
+                Ok(()) => {
+                    return Ok(FileDownloadResult {
+                        path: dest.to_string_lossy().into_owned(),
+                        size: total_size,
+                        resumed: false,
+                    });
+                }
+                Err(err) => {
+                    last_publish_error = err.to_string();
+                    if attempt + 1 < MANIFEST_PUBLISH_ATTEMPTS {
+                        tokio::time::sleep(Duration::from_millis(
+                            MANIFEST_PUBLISH_RETRY_MS * u64::from(attempt + 1),
+                        ))
+                        .await;
+                    }
+                }
+            }
+        }
+        Err(TransferError::Download(FileDownloadError::PublishFailed {
+            detail: last_publish_error,
+        }))
+    }
+
+    async fn wait_manifest_download_control<F>(
+        &self,
+        control: &Arc<DownloadControl>,
+        download_id: &str,
+        downloaded: u64,
+        total: u64,
+        on_progress: &mut F,
+    ) -> Result<(), TransferError>
+    where
+        F: FnMut(FileDownloadProgress) + Send,
+    {
+        match self.download_state(control) {
+            DownloadState::Running => Ok(()),
+            DownloadState::Cancelled => Err(TransferError::Cancelled),
+            DownloadState::Paused => {
+                on_progress(FileDownloadProgress::Downloading {
+                    download_id: download_id.to_string(),
+                    downloaded,
+                    total: Some(total),
+                    percent: Some(percent_of(downloaded, total)),
+                    speed_bytes_per_sec: None,
+                    paused: true,
+                });
+                loop {
+                    let notified = control.notify.notified();
+                    tokio::pin!(notified);
+                    notified.as_mut().enable();
+                    match self.download_state(control) {
+                        DownloadState::Paused => notified.await,
+                        DownloadState::Running => return Ok(()),
+                        DownloadState::Cancelled => return Err(TransferError::Cancelled),
+                    }
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    async fn write_manifest_part_file<F>(
+        &self,
+        request: &TelegramDownloadRequest,
+        control: &Arc<DownloadControl>,
+        manifest: &DriveTelegramCopyManifest,
+        parts: &[PreparedManifestPart],
+        part_path: &std::path::Path,
+        on_progress: &mut F,
+    ) -> Result<(), TransferError>
+    where
+        F: FnMut(FileDownloadProgress) + Send,
+    {
+        let mut part_file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(part_path)
+            .map_err(|err| TransferError::Io {
+                op: "open_part",
+                message: err.to_string(),
+            })?;
+        let mut hasher = Sha256::new();
+        let total = manifest.total_size;
+        let started_at_ms = self.now();
+        let mut downloaded = 0u64;
+        for part in parts {
+            let mut offset = 0u64;
+            while offset < part.size {
+                self.wait_manifest_download_control(
+                    control,
+                    &request.download_id,
+                    downloaded,
+                    total,
+                    on_progress,
+                )
+                .await?;
+                let end = offset
+                    .saturating_add(MANIFEST_DOWNLOAD_CHUNK_BYTES)
+                    .min(part.size);
+                let bytes = loop {
+                    match self
+                        .next_bulk_slice_wait_for(
+                            &part.file_key,
+                            offset,
+                            end,
+                            MANIFEST_SLICE_WAIT_POLL,
+                            Some(&request.download_id),
+                        )
+                        .await
+                    {
+                        Ok(bytes) => break bytes,
+                        Err(TransferError::Waiting { .. }) => {
+                            self.wait_manifest_download_control(
+                                control,
+                                &request.download_id,
+                                downloaded,
+                                total,
+                                on_progress,
+                            )
+                            .await?;
+                            self.pump_once().await?;
+                        }
+                        Err(err) => return Err(err),
+                    }
+                };
+                let expected_len = (end - offset) as usize;
+                if bytes.len() != expected_len {
+                    return Err(TransferError::Protocol(format!(
+                        "manifest part {} returned {} bytes for offset {offset}..{end}",
+                        part.message_id,
+                        bytes.len()
+                    )));
+                }
+                part_file
+                    .write_all(&bytes)
+                    .map_err(|err| TransferError::Io {
+                        op: "write_part",
+                        message: err.to_string(),
+                    })?;
+                hasher.update(&bytes);
+                downloaded += bytes.len() as u64;
+                let elapsed = self.now().saturating_sub(started_at_ms);
+                let speed = downloaded
+                    .saturating_mul(MS_PER_SECOND)
+                    .checked_div(elapsed);
+                on_progress(FileDownloadProgress::Downloading {
+                    download_id: request.download_id.clone(),
+                    downloaded,
+                    total: Some(total),
+                    percent: Some(percent_of(downloaded, total)),
+                    speed_bytes_per_sec: speed,
+                    paused: false,
+                });
+                offset = end;
+            }
+        }
+        on_progress(FileDownloadProgress::Verifying {
+            download_id: request.download_id.clone(),
+            downloaded,
+            total: Some(total),
+        });
+        part_file
+            .flush()
+            .map_err(|err| TransferError::Io {
+                op: "flush_part",
+                message: err.to_string(),
+            })?;
+        part_file
+            .sync_all()
+            .map_err(|err| TransferError::Io {
+                op: "sync_part",
+                message: err.to_string(),
+            })?;
+        let actual_len = part_file
+            .metadata()
+            .map_err(|err| TransferError::Io {
+                op: "stat_part",
+                message: err.to_string(),
+            })?
+            .len();
+        drop(part_file);
+        if actual_len != total {
+            return Err(TransferError::Download(FileDownloadError::SizeMismatch {
+                expected: total,
+                actual: actual_len,
+            }));
+        }
+        let digest = hex_encode(hasher.finalize());
+        if !digest.eq_ignore_ascii_case(&manifest.sha256) {
+            return Err(TransferError::Download(FileDownloadError::ChecksumMismatch));
+        }
+        Ok(())
     }
 
     async fn run_download_inner<F>(

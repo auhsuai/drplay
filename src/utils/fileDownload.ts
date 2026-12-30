@@ -3,6 +3,7 @@ import { fetchWithAuth } from "./apiClient";
 import { DRIVE_FILES_URL } from "./driveFiles";
 import { normalizeDriveResourceKey, withDriveResourceKeys } from "./driveTypes";
 import { captureError } from "./errorLog";
+import { isTelegramManifestErrorCode, manifestErrorKey } from "./telegramManifest";
 
 // Frontend edge of the Rust streaming download (`src-tauri/src/file_download.rs`).
 // The Rust command owns the network, the `.part` file, resume and verification;
@@ -27,6 +28,12 @@ export type FileDownloadProgressEvent =
       downloadId: string;
       downloaded: number;
       total?: number | undefined;
+    }
+  | {
+      /** HHPanda/STP downloader resting between two episodes (IP-ban guard). */
+      stage: "cooldown";
+      downloadId: string;
+      remainingSecs: number;
     };
 
 /// The progress state the download dialog renders.
@@ -35,13 +42,22 @@ export type DownloadProgressState = {
   total?: number | undefined;
   percent?: number | undefined;
   speedBytesPerSec?: number | undefined;
-  stage: "downloading" | "verifying";
+  stage: "downloading" | "verifying" | "cooldown";
   paused: boolean;
+  cooldownRemainingSecs?: number | undefined;
 };
 
 export function toDownloadProgressState(
   event: FileDownloadProgressEvent,
 ): DownloadProgressState {
+  if (event.stage === "cooldown") {
+    return {
+      downloaded: 0,
+      stage: "cooldown",
+      paused: false,
+      cooldownRemainingSecs: event.remainingSecs,
+    };
+  }
   if (event.stage === "verifying") {
     return {
       downloaded: event.downloaded,
@@ -174,6 +190,9 @@ export type DownloadErrorKind =
   | "telegram_not_found"
   | "telegram_unavailable"
   | "telegram_failed"
+  | "telegram_manifest"
+  | "media_unavailable"
+  | "unsupported"
   | "unknown";
 
 /** Stable error code from either a Rust `<code>: detail` string or a
@@ -190,6 +209,7 @@ export function extractDownloadErrorCode(err: unknown): string {
 
 export function classifyDownloadError(err: unknown): DownloadErrorKind {
   const code = extractDownloadErrorCode(err);
+  if (isTelegramManifestErrorCode(code)) return "telegram_manifest";
   switch (code) {
     case "network":
     case "http_status":
@@ -250,6 +270,11 @@ export function classifyDownloadError(err: unknown): DownloadErrorKind {
       return "already_in_progress";
     case "already_exists":
       return "already_exists";
+    case "media_unavailable":
+      return "media_unavailable";
+    case "unsupported_format":
+    case "decrypt_failed":
+      return "unsupported";
     default:
       return "unknown";
   }
@@ -260,6 +285,7 @@ export function classifyDownloadError(err: unknown): DownloadErrorKind {
 export function downloadErrorMessage(
   kind: DownloadErrorKind,
   t: TFunction,
+  code?: string,
 ): string | null {
   switch (kind) {
     case "network":
@@ -296,6 +322,12 @@ export function downloadErrorMessage(
       return t("menu.download_failed_telegram_unavailable");
     case "telegram_failed":
       return t("menu.download_failed_telegram_failed");
+    case "telegram_manifest":
+      return t(manifestErrorKey(code));
+    case "media_unavailable":
+      return t("menu.download_failed_media");
+    case "unsupported":
+      return t("menu.download_failed_unsupported");
     case "cancelled":
       return null;
     case "unknown":

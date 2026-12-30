@@ -7,6 +7,8 @@ import { useDriveNavigation } from "./useDriveNavigation";
 import { useDriveRootSelector } from "./useDriveRootSelector";
 import { useHhpandaRootSync } from "./useHhpandaRootSync";
 import { useHhpandaUpdates } from "./useHhpandaUpdates";
+import { useSieutamphimUpdates } from "./useSieutamphimUpdates";
+import { useSportsScheduler } from "./useSportsScheduler";
 
 export const useDrive = (
   isLoggedIn: boolean,
@@ -59,6 +61,8 @@ export const useDrive = (
   useDriveInit({ accessToken, isLoggedIn, hydratedRef, reloadNonce });
   useHhpandaRootSync(isLoggedIn);
   useHhpandaUpdates();
+  useSieutamphimUpdates();
+  useSportsScheduler();
   useNavStatePersistence({ hydratedRef, isLoggedIn });
   const { handleOpenFolder, handleBack, handleBreadcrumbClick } =
     useDriveNavigation();

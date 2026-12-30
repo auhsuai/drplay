@@ -150,6 +150,209 @@ export interface TelegramTopicScanRow {
   datesBackfilled?: boolean | undefined;
 }
 
+/** Cached HHPanda show summary (schema v20). Keyed by [accountId+slug]. */
+export interface HhpandaShowRow {
+  accountId: string;
+  slug: string;
+  title: string;
+  url: string;
+  postId?: number | undefined;
+  thumbnail?: string | undefined;
+  enName?: string | undefined;
+  modified?: string | undefined;
+  /**
+   * Absolute path of the permanent cover file written by hhpanda_cache_cover.
+   * Plain optional property with NO index (no schema bump; same precedent as
+   * HhpandaEpisodeRow.isNew).
+   */
+  coverPath?: string | undefined;
+  updatedAt: number;
+}
+
+/**
+ * One cached HHPanda episode/server row (schema v20). The synthetic UI item is
+ * grouped from these rows by `ep` (sv1 Vietsub + sv2 Thuyết Minh may carry
+ * different postIds/embeds).
+ */
+export interface HhpandaEpisodeRow {
+  accountId: string;
+  showSlug: string;
+  ep: string;
+  sv: 1 | 2;
+  postId: string;
+  href: string;
+  label?: string | undefined;
+  /**
+   * True while this (ep, sv) is a newly detected episode the user has not
+   * opened/seen in the show folder yet. Plain optional property with NO index
+   * (no schema version bump; same precedent as TelegramScanRow.datesBackfilled).
+   */
+  isNew?: boolean | undefined;
+  updatedAt: number;
+}
+
+/** Account-scoped HHPanda refresh state (schema v20). */
+export interface HhpandaSyncStateRow {
+  accountId: string;
+  /**
+   * `shows` for the root listing, `show:<slug>` for one show's episodes,
+   * `updates` for the incremental-updates cursor.
+   */
+  scope: string;
+  lastSyncedAt: number;
+  cursor?: string | null | undefined;
+  updatedAt: number;
+}
+
+/** Cached SieuTamPhim show summary (schema v21). Keyed by [accountId+slug]. */
+export interface StpShowRow {
+  accountId: string;
+  slug: string;
+  title: string;
+  /** Relative show path (dynamic domain; never store the host). */
+  url?: string | undefined;
+  /** Relative poster path (dynamic domain; never store the host). */
+  poster?: string | undefined;
+  lastmod?: string | undefined;
+  /**
+   * Local cover file path for the S5 poster disk cache. Plain optional
+   * property with NO index (no schema bump; same precedent as coverPath on
+   * HhpandaShowRow).
+   */
+  coverPath?: string | undefined;
+  updatedAt: number;
+}
+
+/** One cached SieuTamPhim episode row, one row per episode (schema v21). */
+export interface StpEpisodeRow {
+  accountId: string;
+  showSlug: string;
+  ep: string;
+  label?: string | undefined;
+  servers: string[];
+  hasHx: boolean;
+  hasKp: boolean;
+  /**
+   * True while this episode was added by an incremental update and the user
+   * has not opened the show folder yet. Plain optional property with NO index
+   * (no schema version bump; same precedent as HhpandaEpisodeRow.isNew).
+   */
+  isNew?: boolean | undefined;
+  updatedAt: number;
+}
+
+/** Account-scoped SieuTamPhim refresh state (schema v21). */
+export interface StpSyncStateRow {
+  accountId: string;
+  /**
+   * `shows` for the root listing, `show:<slug>` for one show's episodes,
+   * `updates` for the incremental-updates cursor.
+   */
+  scope: string;
+  lastSyncedAt: number;
+  cursor?: string | null | undefined;
+  updatedAt: number;
+}
+
+/**
+ * One cached sports match fixture + per-match live health (schema v22).
+ * Keyed by [accountId+id]; `kickoff` is epoch ms (indexed for the active-window
+ * scheduler checks). Health fields are preserved across list refreshes.
+ */
+export interface SportsFixtureRow {
+  accountId: string;
+  id: string;
+  /** Kickoff epoch ms (derived from kickoffUtc). */
+  kickoff: number;
+  leagueKey: string;
+  leagueName: string;
+  countryCode?: string | undefined;
+  competitionKey?: string | undefined;
+  competitionType?: string | undefined;
+  homeTeam: string;
+  awayTeam: string;
+  homeTeamId?: string | undefined;
+  homeTeamAbbr?: string | undefined;
+  homeTeamLogo?: string | undefined;
+  homeTeamKind?: "club" | "national" | undefined;
+  awayTeamId?: string | undefined;
+  awayTeamAbbr?: string | undefined;
+  awayTeamLogo?: string | undefined;
+  awayTeamKind?: "club" | "national" | undefined;
+  title: string;
+  kickoffUtc: string;
+  status: string;
+  clock?: string | undefined;
+  period?: number | undefined;
+  scoreHome?: number | undefined;
+  scoreAway?: number | undefined;
+  penaltyHome?: number | undefined;
+  penaltyAway?: number | undefined;
+  phase?: string | undefined;
+  aggregateHome?: number | undefined;
+  aggregateAway?: number | undefined;
+  legLabel?: string | undefined;
+  footybiteUrl?: string | undefined;
+  headline?: string | undefined;
+  sources: string[];
+  endedAtUtc?: string | undefined;
+  estimatedEndedAtUtc?: string | undefined;
+  /** Epoch ms when the match was observed finished (or its fallback estimate). */
+  finishedAt?: number | undefined;
+  health?: "green" | "orange" | "red" | undefined;
+  healthReason?: string | undefined;
+  healthCheckedAt?: number | undefined;
+  updatedAt: number;
+}
+
+/** Account-scoped sports refresh state (schema v22). */
+export interface SportsSyncStateRow {
+  accountId: string;
+  scope: string;
+  lastSyncedAt: number;
+  cursor?: string | null | undefined;
+  updatedAt: number;
+}
+
+/** One split-copy part as persisted with its manifest (schema v19). */
+export interface TelegramManifestPartRow {
+  index: number;
+  fileName: string;
+  size: number;
+  sha256: string;
+  messageId: number;
+  status: "ok" | "missing" | "corrupt";
+  reason?: string | undefined;
+}
+
+/**
+ * Cached Telegram split-copy manifest (schema v19). Keyed by
+ * [accountId+peerId+messageId] where messageId is the manifest document
+ * message. Broken manifests are kept with status "invalid" (never deleted by
+ * a scan); rows absent from a rescan are also never deleted.
+ */
+export interface TelegramManifestRow {
+  accountId: string;
+  peerId: string;
+  messageId: number;
+  topicId: number | null;
+  fileName: string;
+  modifiedTime?: string | undefined;
+  status: "ok" | "incomplete" | "invalid";
+  errorCode?: string | undefined;
+  errorDetail?: string | undefined;
+  originalName?: string | undefined;
+  totalSize: number;
+  mimeType?: string | undefined;
+  sha256?: string | undefined;
+  manifestPeerId?: string | undefined;
+  manifestTopicId?: number | null | undefined;
+  createdAt?: string | undefined;
+  parts: TelegramManifestPartRow[];
+  partMessageIds: number[];
+  indexedAt: number;
+}
+
 export interface PlaylistRow {
   id: string;
   name: string;
@@ -264,10 +467,20 @@ export interface UploadSessionRow {
   /** Resolved duplicate-name conflict action (Slice 2 plumbing). */
   conflictAction?: "skip" | "replace" | "keepBoth" | undefined;
   /** Telegram copy jobs reuse this row to restore/resume; absent = upload. */
-  kind?: "telegramCopy" | undefined;
+  kind?: "telegramCopy" | "driveToTelegram" | undefined;
+  /** `telegramCopy`: source peer; `driveToTelegram`: target peer (`self` =
+   *  Saved Messages). */
   telegramPeerId?: string | undefined;
   telegramMessageId?: number | undefined;
+  /** Google account scope for both Telegram copy directions. */
   telegramAccountId?: string | undefined;
+  /** `telegramCopy`: true when the source message is a split-copy manifest. */
+  telegramManifest?: boolean | undefined;
+  /** `driveToTelegram` fields (plain optional, no schema bump needed). */
+  driveFileId?: string | undefined;
+  driveResourceKey?: string | undefined;
+  telegramTopicId?: number | undefined;
+  telegramTargetName?: string | undefined;
   uploadedBytes: number;
   /** `queued` is a waiting entry that has not been handed a stream yet. */
   status: "queued" | "uploading" | "paused" | "failed";

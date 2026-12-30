@@ -71,7 +71,9 @@ export { classifyEndFileError } from "./endFileError";
 export {
   buildProxyStreamUrl,
   buildTelegramProxyStreamUrl,
+  buildTelegramVirtualProxyStreamUrl,
   buildTrackProxyStreamUrl,
+  serializeTelegramVirtualParts,
 } from "./streamUrl";
 export { freshThrottleClocks, withStallQueryTimeout } from "./ipcTiming";
 export { dispatchMpvEvent, dispatchPropertyEvent } from "./eventDispatch";

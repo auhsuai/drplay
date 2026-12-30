@@ -4,6 +4,9 @@ import { usePlayerStore } from "../store/playerStore";
 import { useHhpandaGateEnabled } from "./useHhpandaGateEnabled";
 import { PLAYER_STOP_EVENT } from "./player/usePlayerLifecycle";
 import { releaseHhpandaPlayback } from "../utils/hhpandaPlayback";
+import { releaseStpPlayback } from "../utils/sieutamphimPlayback";
+import { isStpTrack, STP_ROOT_ID } from "../utils/sieutamphimRoot";
+import { SPORTS_ROOT_ID } from "../utils/sportsRoot";
 import {
   hhpandaGateFallbackTarget,
   HHPANDA_ROOT_ID,
@@ -50,27 +53,35 @@ export function useHhpandaRootSync(isLoggedIn: boolean): void {
 
     if (gateEnabled) return;
 
-    // Gate turned off: stop any live HHPanda playback and free its relay
-    // session, otherwise drop HHPanda entries from the queues.
+    // Gate turned off: stop any live hidden-source playback and free its relay
+    // session, then drop hidden entries from both queues.
     const player = usePlayerStore.getState();
     if (player.currentTrack !== null && isHhpandaTrack(player.currentTrack)) {
-      releaseHhpandaPlayback();
+      if (
+        player.currentTrack.hhpanda !== undefined ||
+        player.currentTrack.source === "hhpanda"
+      ) {
+        releaseHhpandaPlayback();
+      }
+      if (isStpTrack(player.currentTrack)) {
+        releaseStpPlayback();
+      }
       window.dispatchEvent(new Event(PLAYER_STOP_EVENT));
-    } else {
-      const originalQueue = player.originalQueue;
-      const playbackQueue = player.playbackQueue;
-      const nextOriginal = originalQueue.filter(
-        (track) => !isHhpandaTrack(track),
-      );
-      const nextPlayback = playbackQueue.filter(
-        (track) => !isHhpandaTrack(track),
-      );
-      if (nextOriginal.length !== originalQueue.length) {
-        player.setOriginalQueue(nextOriginal);
-      }
-      if (nextPlayback.length !== playbackQueue.length) {
-        player.setPlaybackQueue(nextPlayback);
-      }
+    }
+    const afterStop = usePlayerStore.getState();
+    const originalQueue = afterStop.originalQueue;
+    const playbackQueue = afterStop.playbackQueue;
+    const nextOriginal = originalQueue.filter(
+      (track) => !isHhpandaTrack(track),
+    );
+    const nextPlayback = playbackQueue.filter(
+      (track) => !isHhpandaTrack(track),
+    );
+    if (nextOriginal.length !== originalQueue.length) {
+      afterStop.setOriginalQueue(nextOriginal);
+    }
+    if (nextPlayback.length !== playbackQueue.length) {
+      afterStop.setPlaybackQueue(nextPlayback);
     }
 
     const cleanHistory = sanitizeHhpandaHistory(state.folderHistory);
@@ -79,7 +90,9 @@ export function useHhpandaRootSync(isLoggedIn: boolean): void {
     }
     const insideHhpanda =
       isHhpandaSyntheticId(state.currentFolderId) ||
-      state.appRootFolder === HHPANDA_ROOT_ID;
+      state.appRootFolder === HHPANDA_ROOT_ID ||
+      state.appRootFolder === STP_ROOT_ID ||
+      state.appRootFolder === SPORTS_ROOT_ID;
     if (!insideHhpanda) return;
 
     const target = hhpandaGateFallbackTarget(nextRoots);

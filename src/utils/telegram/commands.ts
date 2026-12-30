@@ -9,6 +9,8 @@ import {
   normalizeCodeResult,
   normalizeDownloadResult,
   normalizeForumTopics,
+  normalizeManifestPage,
+  normalizeManifestPrepareResult,
   normalizeSignInResult,
   normalizeStatus,
   normalizeTransferMetadata,
@@ -21,6 +23,8 @@ import type {
   TelegramDownloadRequest,
   TelegramDownloadResult,
   TelegramForumTopic,
+  TelegramManifestPage,
+  TelegramManifestPrepareResult,
   TelegramSignInResult,
   TelegramStatus,
   TelegramTransferMetadata,
@@ -38,6 +42,7 @@ export const TELEGRAM_COMMANDS = {
   listChats: "telegram_list_joined_chats",
   listForumTopics: "telegram_list_forum_topics",
   fetchAudioPage: "telegram_fetch_audio_page",
+  fetchManifestPage: "telegram_fetch_manifest_page",
   transferPrepare: "telegram_transfer_prepare",
   setPremium: "telegram_set_premium",
   setPlayback: "telegram_set_playback",
@@ -48,6 +53,8 @@ export const TELEGRAM_COMMANDS = {
   pauseDownload: "telegram_pause_download",
   resumeDownload: "telegram_resume_download",
   cancelDownload: "telegram_cancel_download",
+  prepareManifest: "telegram_prepare_manifest",
+  deleteManifest: "telegram_delete_manifest",
 } as const;
 
 export function isTauriRuntime(): boolean {
@@ -179,6 +186,24 @@ export async function fetchTelegramAudioPage(
   );
 }
 
+/** Explicit user action: errors surface as normalized TelegramCommandError. */
+export async function fetchTelegramManifestPage(
+  peerId: string,
+  options: TelegramAudioPageOptions = {},
+): Promise<TelegramManifestPage> {
+  if (!isTauriRuntime()) return { manifests: [], nextOffsetId: null };
+  return invokeCommand(
+    TELEGRAM_COMMANDS.fetchManifestPage,
+    {
+      peerId,
+      offsetId: options.offsetId ?? null,
+      minId: options.minId ?? null,
+      topicId: options.topicId ?? null,
+    },
+    normalizeManifestPage,
+  );
+}
+
 /** Transfer metadata prepare for playback and downloads. */
 export async function prepareTelegramTransfer(
   peerId: string,
@@ -250,12 +275,27 @@ export async function startTelegramDownload(
         downloadId: request.downloadId,
         peerId: request.peerId,
         messageId: request.messageId,
+        ...(request.manifestMessageId !== undefined
+          ? { manifestMessageId: request.manifestMessageId }
+          : {}),
         destPath: request.destPath,
         expectedSize: request.expectedSize ?? null,
       },
       onProgress,
     },
     normalizeDownloadResult,
+  );
+}
+
+/** Validates a Telegram manifest (document + every part) before a download. */
+export async function prepareTelegramManifest(
+  peerId: string,
+  manifestMessageId: number,
+): Promise<TelegramManifestPrepareResult> {
+  return invokeCommand(
+    TELEGRAM_COMMANDS.prepareManifest,
+    { peerId, manifestMessageId },
+    normalizeManifestPrepareResult,
   );
 }
 

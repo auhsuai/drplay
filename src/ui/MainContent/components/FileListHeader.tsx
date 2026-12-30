@@ -6,7 +6,9 @@ import { useClickOutside } from "../../../hooks/useClickOutside";
 import { useListColumnsConfig } from "../../../hooks/useListColumnsConfig";
 import { ListColumnsSettingsPanel } from "./ListColumnsSettingsPanel";
 import { HhpandaHeaderRefresh } from "./HhpandaListingStatus";
+import { SieutamphimHeaderRefresh } from "./SieutamphimListingStatus";
 import type { HhpandaListingRefreshState } from "../../../hooks/useHhpandaListingRefresh";
+import type { StpListingRefreshState } from "../../../hooks/useSieutamphimListingRefresh";
 import {
   getListFieldDef,
   listFieldHeaderAlignClass,
@@ -36,6 +38,8 @@ export interface FileListHeaderProps {
    * the leading icon track (before the Name column). Omit to keep it a spacer.
    */
   hhpandaRefresh?: HhpandaListingRefreshState | undefined;
+  /** Shared SieuTamPhim refresh state; same leading-slot placement as HHPanda. */
+  stpRefresh?: StpListingRefreshState | undefined;
 }
 
 const SETTINGS_PANEL_WIDTH_PX = 288;
@@ -125,6 +129,7 @@ export function FileListHeader({
   onSortChange,
   dateLabel,
   hhpandaRefresh,
+  stpRefresh,
 }: FileListHeaderProps) {
   const { t } = useTranslation();
   const [config, setConfig] = useListColumnsConfig();
@@ -178,6 +183,8 @@ export function FileListHeader({
   const modifiedDef = getListFieldDef("modified");
   const sizeDef = getListFieldDef("size");
   const showHhpandaRefresh = hhpandaRefresh?.active === true;
+  const showStpRefresh = !showHhpandaRefresh && stpRefresh?.active === true;
+  const showRefresh = showHhpandaRefresh || showStpRefresh;
   const modifiedTrack = listFieldTrackClass(modifiedDef, "fixed");
   const sizeTrack = listFieldTrackClass(sizeDef, "fixed");
 
@@ -191,10 +198,12 @@ export function FileListHeader({
           values — change a track there and both sides move together. */}
       <span
         className={`${LIST_ICON_TRACK} shrink-0 flex items-center justify-center`}
-        aria-hidden={showHhpandaRefresh ? undefined : true}
+        aria-hidden={showRefresh ? undefined : true}
       >
         {showHhpandaRefresh ? (
           <HhpandaHeaderRefresh refresh={hhpandaRefresh} />
+        ) : showStpRefresh ? (
+          <SieutamphimHeaderRefresh refresh={stpRefresh} />
         ) : null}
       </span>
       <span

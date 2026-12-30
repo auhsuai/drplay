@@ -1,8 +1,10 @@
+import { useState } from "react";
 import type { JSX, RefObject } from "react";
 import { Folder, Music, Pause, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { DriveItem } from "../../../../types";
 import { isVideoFile } from "../../../../utils/audioQuery";
+import { coverRetrySrc, FOLDER_COVER_MAX_RETRIES } from "../../../../utils/coverRetry";
 import { PinBadge } from "../../../components/PinBadge";
 import { SourceIcon } from "../../../components/SourceIcon";
 import { LIST_ICON_TRACK } from "../listColumnLayout";
@@ -69,6 +71,26 @@ export function SongCardMedia({
   onRetry,
 }: SongCardMediaProps) {
   const { t } = useTranslation();
+  // Keyed by URL so a new coverUrl starts a fresh retry budget; a transient
+  // error retries bounded times before the folder icon fallback latches.
+  const [failedCover, setFailedCover] = useState<{
+    url: string;
+    attempts: number;
+  }>({ url: "", attempts: 0 });
+  const rawFolderCoverUrl =
+    item.isFolder &&
+    item.coverUrl !== undefined &&
+    item.coverUrl.trim() !== ""
+      ? item.coverUrl
+      : null;
+  const failedAttempts =
+    rawFolderCoverUrl !== null && failedCover.url === rawFolderCoverUrl
+      ? failedCover.attempts
+      : 0;
+  const folderCoverUrl =
+    rawFolderCoverUrl !== null && failedAttempts <= FOLDER_COVER_MAX_RETRIES
+      ? coverRetrySrc(rawFolderCoverUrl, failedAttempts)
+      : null;
   return (
     <div
       className={`relative ${LIST_ICON_TRACK} h-12 rounded-lg flex items-center justify-center shrink-0 overflow-hidden transition-colors ${item.isFolder ? `bg-amber-100 dark:bg-amber-900/30 ${needsLogin ? "text-gray-400 dark:text-gray-500" : "text-amber-500"}` : `bg-gray-200 dark:bg-[#121212] group-hover:bg-brand-primary/10 group-hover:text-brand-text ${isFlashOn || isCurrent ? "bg-brand-primary/10! text-brand-text!" : "text-gray-400"}`}`}
@@ -88,13 +110,33 @@ export function SongCardMedia({
           onError={onClearCover}
           className="w-full h-full object-cover"
         />
+      ) : folderCoverUrl !== null ? (
+        <img
+          key={folderCoverUrl}
+          src={folderCoverUrl}
+          alt={displayName}
+          loading="lazy"
+          decoding="async"
+          width={48}
+          height={48}
+          onError={() => {
+            if (rawFolderCoverUrl !== null) {
+              setFailedCover({
+                url: rawFolderCoverUrl,
+                attempts: failedAttempts + 1,
+              });
+            }
+          }}
+          className="w-full h-full object-cover"
+        />
       ) : item.isFolder ? (
         item.sourceKind !== undefined ? (
           <SourceIcon source={item.sourceKind} className="w-6 h-6" />
         ) : (
           <Folder className="w-6 h-6" fill="currentColor" />
         )
-      ) : isVideoFile(undefined, item.trackInfo?.originalName ?? "") ? (
+      ) : isVideoFile(undefined, item.trackInfo?.originalName ?? "") ||
+        item.trackInfo?.telegramManifest !== undefined ? (
         <FilmIcon />
       ) : (
         <Music className="w-6 h-6 opacity-80" />

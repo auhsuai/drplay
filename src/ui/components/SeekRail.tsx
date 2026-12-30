@@ -722,126 +722,139 @@ export function SeekRail({
                 className={containerClasses}
                 style={chapterSegmentInlineStyle(segment)}
               >
-                {colorClass === null ? (
-                  // Uncoloured main content: layer 1 (original base on the
-                  // container → original buffer → original played fill). All
-                  // children are inside the thickened container so hover/drag
-                  // 10px shows the true base/buffer/played state.
-                  <>
-                    <div
-                      data-testid="chapter-segment-seam"
-                      data-chapter-seam="true"
-                      aria-hidden="true"
-                      className="absolute top-0 bottom-0 bg-gray-400 dark:bg-gray-500 pointer-events-none"
-                      style={{
-                        left: `calc(0% - ${String(CHAPTER_PLAYED_CAP_SEAM_PX)}px)`,
-                        width: `${String(CHAPTER_PLAYED_CAP_SEAM_PX)}px`,
-                        display: "none",
-                      }}
-                    />
-                    <div
-                      data-testid="chapter-segment-buffer"
-                      data-chapter-buffer-layer="true"
-                      className="absolute inset-0 pointer-events-none"
-                    />
-                    <div
-                      data-testid="chapter-segment-played"
-                      data-chapter-played-layer="true"
-                      className={`absolute left-0 top-0 h-full w-0 pointer-events-none ${CHAPTER_SEGMENT_PLAYED_CLASSES}`}
-                      style={{ width: "0%" }}
-                    />
-                  </>
-                ) : (
-                  // Classified chapter: original category `.bar` token +
-                  // opacity 100/60/30 direct layers over the track base
-                  // (unchanged colour mechanism). Each state tail gets a
-                  // small opaque-base pill cap wrapper (width = height/2,
-                  // overflow-hidden rounded-r-full) painted over the last
-                  // radius of its body, with a plain next-state backing
-                  // rectangle behind it: the cap hides the backing inside the
-                  // semicircle and the two corner pockets show the next state
-                  // (played → buffered/unloaded, buffered → unloaded). No masks.
-                  <>
-                    <div
-                      data-testid="chapter-segment-color-unloaded"
-                      data-chapter-color-layer="true"
-                      data-chapter-color-state="unloaded"
-                      className={`absolute top-0 h-full pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.unloaded} ${colorClass}`}
-                      style={{ left: "0%", width: "100%" }}
-                    />
-                    <div
-                      data-testid="chapter-segment-color-buffered"
-                      data-chapter-color-layer="true"
-                      data-chapter-color-state="buffered"
-                      className={`absolute top-0 h-full pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.buffered} ${colorClass}`}
-                      style={{ left: "0%", width: "0%" }}
-                    />
-                    <div
-                      data-testid="chapter-segment-color-backing-buffered-unloaded"
-                      data-chapter-color-backing="buffered-unloaded"
-                      aria-hidden="true"
-                      className={`absolute top-0 h-full pointer-events-none ${CHAPTER_COLOR_TAIL_WIDTH_CLASSES} ${CHAPTER_SEGMENT_BASE_CLASSES}`}
-                      style={CHAPTER_COLOR_TAIL_STYLE}
-                    >
+                {/* Content coordinate span: expand by the segment's trimmed
+                    edges so children percentages resolve over the chapter's
+                    full [start, end] time span (linear rail axis) while the
+                    overflow-hidden container clips only the 2px visual gap. */}
+                <div
+                  data-chapter-span="true"
+                  className="absolute top-0 bottom-0 pointer-events-none"
+                  style={{
+                    left: `${String(-segment.trimLeftPx)}px`,
+                    right: `${String(-segment.trimRightPx)}px`,
+                  }}
+                >
+                  {colorClass === null ? (
+                    // Uncoloured main content: layer 1 (original base on the
+                    // container → original buffer → original played fill). All
+                    // children are inside the thickened container so hover/drag
+                    // 10px shows the true base/buffer/played state.
+                    <>
                       <div
-                        className={`absolute inset-0 pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.unloaded} ${colorClass}`}
+                        data-testid="chapter-segment-seam"
+                        data-chapter-seam="true"
+                        aria-hidden="true"
+                        className="absolute top-0 bottom-0 bg-gray-400 dark:bg-gray-500 pointer-events-none"
+                        style={{
+                          left: `calc(0% - ${String(CHAPTER_PLAYED_CAP_SEAM_PX)}px)`,
+                          width: `${String(CHAPTER_PLAYED_CAP_SEAM_PX)}px`,
+                          display: "none",
+                        }}
                       />
-                    </div>
-                    <div
-                      data-testid="chapter-segment-color-cap-buffered"
-                      data-chapter-color-cap="buffered"
-                      aria-hidden="true"
-                      className={`absolute top-0 h-full overflow-hidden rounded-r-full pointer-events-none ${CHAPTER_COLOR_TAIL_WIDTH_CLASSES} ${CHAPTER_SEGMENT_BASE_CLASSES}`}
-                      style={CHAPTER_COLOR_TAIL_STYLE}
-                    >
                       <div
-                        data-testid="chapter-segment-color-cap-buffered-fill"
-                        className={`absolute inset-0 pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.buffered} ${colorClass}`}
+                        data-testid="chapter-segment-buffer"
+                        data-chapter-buffer-layer="true"
+                        className="absolute inset-0 pointer-events-none"
                       />
-                    </div>
-                    <div
-                      data-testid="chapter-segment-color-played"
-                      data-chapter-color-layer="true"
-                      data-chapter-color-state="played"
-                      className={`absolute top-0 h-full pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.played} ${colorClass}`}
-                      style={{ left: "0%", width: "0%" }}
-                    />
-                    <div
-                      data-testid="chapter-segment-color-backing-played-buffered"
-                      data-chapter-color-backing="played-buffered"
-                      aria-hidden="true"
-                      className={`absolute top-0 h-full pointer-events-none ${CHAPTER_COLOR_TAIL_WIDTH_CLASSES} ${CHAPTER_SEGMENT_BASE_CLASSES}`}
-                      style={CHAPTER_COLOR_TAIL_STYLE}
-                    >
                       <div
-                        className={`absolute inset-0 pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.buffered} ${colorClass}`}
+                        data-testid="chapter-segment-played"
+                        data-chapter-played-layer="true"
+                        className={`absolute left-0 top-0 h-full w-0 pointer-events-none ${CHAPTER_SEGMENT_PLAYED_CLASSES}`}
+                        style={{ width: "0%" }}
                       />
-                    </div>
-                    <div
-                      data-testid="chapter-segment-color-backing-played-unloaded"
-                      data-chapter-color-backing="played-unloaded"
-                      aria-hidden="true"
-                      className={`absolute top-0 h-full pointer-events-none ${CHAPTER_COLOR_TAIL_WIDTH_CLASSES} ${CHAPTER_SEGMENT_BASE_CLASSES}`}
-                      style={CHAPTER_COLOR_TAIL_STYLE}
-                    >
+                    </>
+                  ) : (
+                    // Classified chapter: original category `.bar` token +
+                    // opacity 100/60/30 direct layers over the track base
+                    // (unchanged colour mechanism). Each state tail gets a
+                    // small opaque-base pill cap wrapper (width = height/2,
+                    // overflow-hidden rounded-r-full) painted over the last
+                    // radius of its body, with a plain next-state backing
+                    // rectangle behind it: the cap hides the backing inside the
+                    // semicircle and the two corner pockets show the next state
+                    // (played → buffered/unloaded, buffered → unloaded). No masks.
+                    <>
                       <div
-                        className={`absolute inset-0 pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.unloaded} ${colorClass}`}
+                        data-testid="chapter-segment-color-unloaded"
+                        data-chapter-color-layer="true"
+                        data-chapter-color-state="unloaded"
+                        className={`absolute top-0 h-full pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.unloaded} ${colorClass}`}
+                        style={{ left: "0%", width: "100%" }}
                       />
-                    </div>
-                    <div
-                      data-testid="chapter-segment-color-cap-played"
-                      data-chapter-color-cap="played"
-                      aria-hidden="true"
-                      className={`absolute top-0 h-full overflow-hidden rounded-r-full pointer-events-none ${CHAPTER_COLOR_TAIL_WIDTH_CLASSES} ${CHAPTER_SEGMENT_BASE_CLASSES}`}
-                      style={CHAPTER_COLOR_TAIL_STYLE}
-                    >
                       <div
-                        data-testid="chapter-segment-color-cap-played-fill"
-                        className={`absolute inset-0 pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.played} ${colorClass}`}
+                        data-testid="chapter-segment-color-buffered"
+                        data-chapter-color-layer="true"
+                        data-chapter-color-state="buffered"
+                        className={`absolute top-0 h-full pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.buffered} ${colorClass}`}
+                        style={{ left: "0%", width: "0%" }}
                       />
-                    </div>
-                  </>
-                )}
+                      <div
+                        data-testid="chapter-segment-color-backing-buffered-unloaded"
+                        data-chapter-color-backing="buffered-unloaded"
+                        aria-hidden="true"
+                        className={`absolute top-0 h-full pointer-events-none ${CHAPTER_COLOR_TAIL_WIDTH_CLASSES} ${CHAPTER_SEGMENT_BASE_CLASSES}`}
+                        style={CHAPTER_COLOR_TAIL_STYLE}
+                      >
+                        <div
+                          className={`absolute inset-0 pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.unloaded} ${colorClass}`}
+                        />
+                      </div>
+                      <div
+                        data-testid="chapter-segment-color-cap-buffered"
+                        data-chapter-color-cap="buffered"
+                        aria-hidden="true"
+                        className={`absolute top-0 h-full overflow-hidden rounded-r-full pointer-events-none ${CHAPTER_COLOR_TAIL_WIDTH_CLASSES} ${CHAPTER_SEGMENT_BASE_CLASSES}`}
+                        style={CHAPTER_COLOR_TAIL_STYLE}
+                      >
+                        <div
+                          data-testid="chapter-segment-color-cap-buffered-fill"
+                          className={`absolute inset-0 pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.buffered} ${colorClass}`}
+                        />
+                      </div>
+                      <div
+                        data-testid="chapter-segment-color-played"
+                        data-chapter-color-layer="true"
+                        data-chapter-color-state="played"
+                        className={`absolute top-0 h-full pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.played} ${colorClass}`}
+                        style={{ left: "0%", width: "0%" }}
+                      />
+                      <div
+                        data-testid="chapter-segment-color-backing-played-buffered"
+                        data-chapter-color-backing="played-buffered"
+                        aria-hidden="true"
+                        className={`absolute top-0 h-full pointer-events-none ${CHAPTER_COLOR_TAIL_WIDTH_CLASSES} ${CHAPTER_SEGMENT_BASE_CLASSES}`}
+                        style={CHAPTER_COLOR_TAIL_STYLE}
+                      >
+                        <div
+                          className={`absolute inset-0 pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.buffered} ${colorClass}`}
+                        />
+                      </div>
+                      <div
+                        data-testid="chapter-segment-color-backing-played-unloaded"
+                        data-chapter-color-backing="played-unloaded"
+                        aria-hidden="true"
+                        className={`absolute top-0 h-full pointer-events-none ${CHAPTER_COLOR_TAIL_WIDTH_CLASSES} ${CHAPTER_SEGMENT_BASE_CLASSES}`}
+                        style={CHAPTER_COLOR_TAIL_STYLE}
+                      >
+                        <div
+                          className={`absolute inset-0 pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.unloaded} ${colorClass}`}
+                        />
+                      </div>
+                      <div
+                        data-testid="chapter-segment-color-cap-played"
+                        data-chapter-color-cap="played"
+                        aria-hidden="true"
+                        className={`absolute top-0 h-full overflow-hidden rounded-r-full pointer-events-none ${CHAPTER_COLOR_TAIL_WIDTH_CLASSES} ${CHAPTER_SEGMENT_BASE_CLASSES}`}
+                        style={CHAPTER_COLOR_TAIL_STYLE}
+                      >
+                        <div
+                          data-testid="chapter-segment-color-cap-played-fill"
+                          className={`absolute inset-0 pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.played} ${colorClass}`}
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
               </div>
             );
           })}

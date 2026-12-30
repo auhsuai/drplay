@@ -1,0 +1,32 @@
+//! Sports fixtures data layer (Slice Sports-A).
+//!
+//! Lists football fixtures for the tracked competitions from multiple
+//! independent HTTP providers (ESPN scoreboard API, footybite.gd and the
+//! Livescore public API), merges them into one flat, stable-id match list, and
+//! exposes a basic HLS health probe for the per-match LED.
+
+mod client;
+mod commands;
+mod error;
+mod health;
+mod league;
+mod merge;
+mod providers;
+mod sources;
+mod time;
+mod types;
+
+#[cfg(test)]
+mod tests;
+
+#[allow(unused_imports)]
+pub(crate) use commands::{
+    __cmd__sports_list_matches, __cmd__sports_match_sources, __cmd__sports_probe_health,
+    __tauri_command_name_sports_list_matches, __tauri_command_name_sports_match_sources,
+    __tauri_command_name_sports_probe_health,
+};
+pub use commands::{sports_list_matches, sports_match_sources, sports_probe_health};
+pub use types::{
+    SourceFailure, SportsHealth, SportsListResult, SportsMatch, SportsMatchSources,
+    SportsStreamSource,
+};

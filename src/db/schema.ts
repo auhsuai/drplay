@@ -6,6 +6,9 @@ import type {
   ErrorLogEntry,
   FavoriteTableRow,
   FolderVisitRow,
+  HhpandaEpisodeRow,
+  HhpandaShowRow,
+  HhpandaSyncStateRow,
   KvRow,
   MetadataCacheRow,
   PinTableRow,
@@ -13,7 +16,13 @@ import type {
   PlaylistRow,
   RecentTrackRow,
   SkipSegmentRow,
+  StpEpisodeRow,
+  StpShowRow,
+  StpSyncStateRow,
+  SportsFixtureRow,
+  SportsSyncStateRow,
   SyncState,
+  TelegramManifestRow,
   TelegramScanRow,
   TelegramTopicRow,
   TelegramTopicScanRow,
@@ -45,6 +54,15 @@ export class DriveDatabase extends Dexie {
   telegramScans!: Table<TelegramScanRow, [string, string]>; // (schema v17)
   telegramTopics!: Table<TelegramTopicRow, [string, string, number]>; // (schema v18)
   telegramTopicScans!: Table<TelegramTopicScanRow, [string, string, number]>; // (schema v18)
+  telegramManifests!: Table<TelegramManifestRow, [string, string, number]>; // (schema v19)
+  hhpandaShows!: Table<HhpandaShowRow, [string, string]>; // (schema v20)
+  hhpandaEpisodes!: Table<HhpandaEpisodeRow, [string, string, string, number]>; // (schema v20)
+  hhpandaSync!: Table<HhpandaSyncStateRow, [string, string]>; // (schema v20)
+  stpShows!: Table<StpShowRow, [string, string]>; // (schema v21)
+  stpEpisodes!: Table<StpEpisodeRow, [string, string, string]>; // (schema v21)
+  stpSync!: Table<StpSyncStateRow, [string, string]>; // (schema v21)
+  sportsFixtures!: Table<SportsFixtureRow, [string, string]>; // (schema v22)
+  sportsSync!: Table<SportsSyncStateRow, [string, string]>; // (schema v22)
   errorLogs!: Table<ErrorLogEntry, string>; // Primary key is 'id', index on 'ts'
   kv!: Table<KvRow, string>;
   playlists!: Table<PlaylistRow, string>;
@@ -355,6 +373,40 @@ export class DriveDatabase extends Dexie {
       telegramTopics:
         "[accountId+peerId+topicId], [accountId+peerId], accountId",
       telegramTopicScans: "[accountId+peerId+topicId], accountId",
+    });
+
+    // Version 19 adds the Telegram split-copy manifest cache (phase 3).
+    // Plain add: existing Telegram track/scan/topic rows are untouched.
+    this.version(19).stores({
+      telegramManifests:
+        "[accountId+peerId+messageId], [accountId+peerId], accountId",
+    });
+
+    // Version 20 adds the HHPanda virtual-root cache (shows, grouped episode
+    // sources, refresh state). Plain add: no existing table is touched and
+    // there is nothing to copy, so no `.upgrade()` (same as v13-v19).
+    this.version(20).stores({
+      hhpandaShows: "[accountId+slug], accountId",
+      hhpandaEpisodes:
+        "[accountId+showSlug+ep+sv], [accountId+showSlug], accountId",
+      hhpandaSync: "[accountId+scope], accountId",
+    });
+
+    // Version 21 adds the SieuTamPhim virtual-root cache (shows, one row per
+    // episode, refresh state). Plain add: no existing table is touched and
+    // there is nothing to copy (same as v13-v20).
+    this.version(21).stores({
+      stpShows: "[accountId+slug], accountId",
+      stpEpisodes: "[accountId+showSlug+ep], [accountId+showSlug], accountId",
+      stpSync: "[accountId+scope], accountId",
+    });
+
+    // Version 22 adds the Sports fixtures cache + per-match health. Plain add:
+    // no existing table is touched and there is nothing to copy (same as
+    // v13-v21).
+    this.version(22).stores({
+      sportsFixtures: "[accountId+id], accountId, kickoff",
+      sportsSync: "[accountId+scope], accountId",
     });
 
     // Bind the public table names to the new compound-key tables so app code

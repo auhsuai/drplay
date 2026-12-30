@@ -97,6 +97,14 @@ function segmentByStart(start: number): HTMLElement {
   return segment;
 }
 
+function chapterSpan(segment: HTMLElement): HTMLElement {
+  const span = segment.querySelector<HTMLElement>('[data-chapter-span="true"]');
+  if (span === null) {
+    throw new Error("chapter span wrapper missing");
+  }
+  return span;
+}
+
 function colorRegion(
   start: number,
   state: "played" | "buffered" | "unloaded",
@@ -185,7 +193,7 @@ beforeEach(() => {
   fakeController.getCurrentTime.mockClear();
   fakeController.getCurrentTrackId.mockClear();
   fakeController.getBuffered.mockClear();
-  fakeController.seek.mockClear();
+  fakeController.seek.mockReset();
   captureErrorMock.mockClear();
   installFakeOn(fakeController);
   fakeController.getDuration.mockReturnValue(0);
@@ -255,7 +263,7 @@ describe("SeekBar chapter segments — 2 layers, 3-state colours, no active over
     for (const layer of layers) {
       expect(layer.className).toContain(SKIP_CATEGORY_STYLE.intro.bar);
       expect(layer.className).toContain("pointer-events-none");
-      expect(layer.parentElement).toBe(intro);
+      expect(layer.parentElement).toBe(chapterSpan(intro));
       expect(layer.className).not.toContain("opacity-40");
     }
     const played = colorState(0, "played") as HTMLElement;
@@ -376,7 +384,7 @@ describe("SeekBar chapter segments — 2 layers, 3-state colours, no active over
       expect(colorState(start, "unloaded")?.className).toContain("opacity-30");
       expect(
         colorLayers(start).every(
-          (l) => l.parentElement === segmentByStart(start),
+          (l) => l.parentElement === chapterSpan(segmentByStart(start)),
         ),
       ).toBe(true);
     }
@@ -512,8 +520,8 @@ describe("SeekBar chapter segments — 2 layers, 3-state colours, no active over
     expect(seg0.style.width).toBe("calc(40% - 1px)");
     expect(seg1.style.left).toBe("calc(40% + 1px)");
     expect(seg1.style.width).toBe("calc(30% - 2px)");
-    expect(seg1Buffer[0]?.parentElement?.parentElement).toBe(seg1);
-    expect(playedLayer(40).parentElement).toBe(seg1);
+    expect(seg1Buffer[0]?.closest('[data-chapter-segment="true"]')).toBe(seg1);
+    expect(playedLayer(40).parentElement).toBe(chapterSpan(seg1));
     expect(screen.getByTestId("buffer-fill").className.split(" ")).toContain(
       "hidden",
     );
@@ -993,9 +1001,9 @@ describe("SeekBar chapter segments — hover expansion paints full 10px with the
     const played = colorState(0, "played") as HTMLElement;
     const buffered = colorState(0, "buffered") as HTMLElement;
     const unloaded = colorState(0, "unloaded") as HTMLElement;
-    expect(played.parentElement).toBe(intro);
-    expect(buffered.parentElement).toBe(intro);
-    expect(unloaded.parentElement).toBe(intro);
+    expect(played.parentElement).toBe(chapterSpan(intro));
+    expect(buffered.parentElement).toBe(chapterSpan(intro));
+    expect(unloaded.parentElement).toBe(chapterSpan(intro));
     expect(played.className).toContain(SKIP_CATEGORY_STYLE.intro.bar);
     expect(played.className).toContain("opacity-100");
     expect(buffered.className).toContain(SKIP_CATEGORY_STYLE.intro.bar);
@@ -1067,8 +1075,8 @@ describe("SeekBar chapter segments — hover expansion paints full 10px with the
       const buffer = seg.querySelector<HTMLElement>(
         '[data-chapter-buffer-layer="true"]',
       );
-      expect(played?.parentElement).toBe(seg);
-      expect(buffer?.parentElement).toBe(seg);
+      expect(played?.parentElement).toBe(chapterSpan(seg));
+      expect(buffer?.parentElement).toBe(chapterSpan(seg));
     }
     expect(playedLayer(0).style.width).toBe("100%");
     // Fully played local segment drops its buffer children.
@@ -1092,7 +1100,7 @@ describe("SeekBar chapter segments — hover expansion paints full 10px with the
     );
     expect(seg1Buffer[0]?.className).toContain("bg-gray-400");
     expect(seg1Buffer[0]?.className).toContain("dark:bg-gray-500");
-    expect(seg1Buffer[0]?.parentElement?.parentElement).toBe(seg1);
+    expect(seg1Buffer[0]?.closest('[data-chapter-segment="true"]')).toBe(seg1);
 
     expect(playedLayer(70).style.width).toBe("0%");
     expect(bufferChildren(70)).toHaveLength(0);
@@ -1326,8 +1334,10 @@ describe("SeekBar chapter segments — pill rounding at ends, boundaries, seams 
       Number.parseFloat(played.style.width),
       5,
     );
-    expect(played.parentElement).toBe(segmentByStart(40));
-    expect(buffer.parentElement?.parentElement).toBe(segmentByStart(40));
+    expect(played.parentElement).toBe(chapterSpan(segmentByStart(40)));
+    expect(buffer.closest('[data-chapter-segment="true"]')).toBe(
+      segmentByStart(40),
+    );
     const seam = segmentByStart(40).querySelector<HTMLElement>(
       '[data-chapter-seam="true"]',
     );
@@ -1469,7 +1479,7 @@ describe("SeekBar chapter segments — pill rounding at ends, boundaries, seams 
       const layers = colorLayers(start);
       expect(layers).toHaveLength(3);
       for (const layer of layers) {
-        expect(layer.parentElement).toBe(segment);
+        expect(layer.parentElement).toBe(chapterSpan(segment));
         // Direct body colour layers keep their old geometry/classes; the
         // rounded tail is supplied by the separate cap wrapper, never by a
         // rounded override on the body layer.
@@ -2732,7 +2742,7 @@ describe("SeekBar chapter segments — colored tails use a pill cap wrapper + ne
 
     // Direct body layers keep old geometry/color only—no rounding/base added.
     for (const el of [played, buffered, unloaded]) {
-      expect(el.parentElement).toBe(segment);
+      expect(el.parentElement).toBe(chapterSpan(segment));
       expect(el.className).not.toContain("overflow-hidden");
       expect(el.className).not.toContain("rounded");
       expect(el.className).not.toContain("bg-gray-300");
@@ -2878,7 +2888,7 @@ describe("SeekBar chapter segments — colored tails use a pill cap wrapper + ne
     expect(unloaded.style.left).toBe("20%");
     expect(unloaded.style.width).toBe("80%");
     for (const el of [played, buffered, unloaded]) {
-      expect(el.parentElement).toBe(segmentByStart(0));
+      expect(el.parentElement).toBe(chapterSpan(segmentByStart(0)));
     }
     const segment = segmentByStart(0);
     expect(
@@ -2955,5 +2965,360 @@ describe("SeekBar chapter segments — colored tails use a pill cap wrapper + ne
         '[data-chapter-color-backing="buffered-unloaded"]',
       )?.style.right,
     ).toBe("40%");
+  });
+});
+
+describe("SeekBar chapter segments — linear time axis across the 2px visual gap", () => {
+  const RAIL_WIDTH = 1000;
+  const TOTAL_SECONDS = 100;
+
+  function resolvePx(value: string, railWidth: number): number {
+    const trimmed = value.trim();
+    const calc = /^calc\((-?[\d.]+)%\s*([+-])\s*([\d.]+)px\)$/.exec(trimmed);
+    if (calc !== null) {
+      const pct = Number(calc[1]);
+      const sign = calc[2] === "-" ? -1 : 1;
+      const px = Number(calc[3]) * sign;
+      return (pct / 100) * railWidth + px;
+    }
+    if (trimmed.endsWith("%")) {
+      return (Number.parseFloat(trimmed) / 100) * railWidth;
+    }
+    return Number.parseFloat(trimmed);
+  }
+
+  function pxValue(value: string): number {
+    return Number.parseFloat(value === "" ? "0" : value);
+  }
+
+  function segmentContainerBox(
+    segment: HTMLElement,
+    railWidth: number,
+  ): { left: number; right: number; width: number } {
+    const left = resolvePx(segment.style.left, railWidth);
+    const width = resolvePx(segment.style.width, railWidth);
+    return { left, right: left + width, width };
+  }
+
+  function segmentSpanBox(
+    segment: HTMLElement,
+    railWidth: number,
+  ): { left: number; right: number; width: number } {
+    const container = segmentContainerBox(segment, railWidth);
+    const span = segment.querySelector<HTMLElement>(
+      '[data-chapter-span="true"]',
+    );
+    if (span === null) {
+      // Pre-fix layout: content percentages resolve against the 2px-trimmed
+      // container, which is the bug this suite measures.
+      return container;
+    }
+    const left = container.left + pxValue(span.style.left);
+    const right = container.right - pxValue(span.style.right);
+    return { left, right, width: right - left };
+  }
+
+  function childBoxInSegment(
+    segment: HTMLElement,
+    child: HTMLElement,
+    railWidth: number,
+  ): { left: number; right: number; width: number } {
+    const span = segmentSpanBox(segment, railWidth);
+    const leftPct = Number.parseFloat(child.style.left || "0");
+    const widthPct = Number.parseFloat(child.style.width || "0");
+    const left = span.left + (leftPct / 100) * span.width;
+    const right = left + (widthPct / 100) * span.width;
+    return { left, right, width: right - left };
+  }
+
+  function bufferGeometryBox(start: number, railWidth = RAIL_WIDTH) {
+    const segment = segmentByStart(start);
+    const layerChild = bufferChildren(start)[0];
+    if (layerChild !== undefined) {
+      return childBoxInSegment(segment, layerChild, railWidth);
+    }
+    const colored = colorState(start, "buffered");
+    if (colored === null) {
+      throw new Error(`no buffer state on chapter ${String(start)}`);
+    }
+    return childBoxInSegment(segment, colored, railWidth);
+  }
+
+  function toSeconds(px: number, railWidth = RAIL_WIDTH): number {
+    return (px / railWidth) * TOTAL_SECONDS;
+  }
+
+  function mockRailWidth(width: number): HTMLElement {
+    const rail = screen.getByRole("slider");
+    vi.spyOn(rail, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      right: width,
+      width,
+      top: 600,
+      bottom: 604,
+      height: 4,
+      x: 0,
+      y: 600,
+      toJSON: () => undefined,
+    });
+    return rail;
+  }
+
+  it("maps a buffer ending at the 30s chapter boundary to exactly 30s (0 lost seconds) and leaves the next chapter bufferless", () => {
+    setChapters(CHAPTERS);
+    renderSeekBar(fakeController);
+    emitDuration(TOTAL_SECONDS);
+    mockBuffered([[0, 30]], TOTAL_SECONDS, 0);
+    emitTime(0, TOTAL_SECONDS);
+    act(() => {
+      fakeController._emit("progress");
+    });
+
+    const segA = segmentByStart(0);
+    const segB = segmentByStart(30);
+    const bufferABox = bufferGeometryBox(0);
+    // MEASURED: buffer geometry ends at 300px == 30.00s (old trimmed layout: 299px == 29.90s).
+    expect(bufferABox.right).toBeCloseTo(300, 6);
+    expect(toSeconds(bufferABox.right)).toBeCloseTo(30, 4);
+    expect(bufferABox.width).toBeCloseTo(300, 6);
+    expect(toSeconds(segmentSpanBox(segA, RAIL_WIDTH).width)).toBeCloseTo(
+      30,
+      4,
+    );
+    expect(bufferChildren(30)).toHaveLength(0);
+
+    // Visual gap stays exactly 2px centered on the 30% boundary (299px..301px).
+    const containerA = segmentContainerBox(segA, RAIL_WIDTH);
+    const containerB = segmentContainerBox(segB, RAIL_WIDTH);
+    expect(containerA.right).toBeCloseTo(299, 6);
+    expect(containerB.left).toBeCloseTo(301, 6);
+    expect(containerB.left - containerA.right).toBeCloseTo(2, 6);
+  });
+
+  it("keeps a buffer crossing the boundary continuous in geometry/time and clipped only by the 2px gap (buffer [0,35] → 35s total, 34.8s visible)", () => {
+    setChapters(CHAPTERS);
+    renderSeekBar(fakeController);
+    emitDuration(TOTAL_SECONDS);
+    mockBuffered([[0, 35]], TOTAL_SECONDS, 0);
+    emitTime(0, TOTAL_SECONDS);
+    act(() => {
+      fakeController._emit("progress");
+    });
+
+    const segA = segmentByStart(0);
+    const segB = segmentByStart(30);
+    expect(bufferChildren(30)).toHaveLength(1);
+
+    const boxA = bufferGeometryBox(0);
+    const boxB = bufferGeometryBox(30);
+    // Geometry is continuous: chapter A ends at 300px (30s), chapter B starts
+    // at the same 300px and ends at 350px (35s) — no dead time at the boundary.
+    expect(boxA.left).toBeCloseTo(0, 6);
+    expect(boxA.right).toBeCloseTo(300, 6);
+    expect(boxB.left).toBeCloseTo(300, 6);
+    expect(boxB.left).toBeCloseTo(boxA.right, 6);
+    expect(boxB.right).toBeCloseTo(350, 6);
+    expect(toSeconds(boxA.right)).toBeCloseTo(30, 4);
+    expect(toSeconds(boxB.right)).toBeCloseTo(35, 4);
+
+    // Only the existing 2px visual gap clips the painted buffer: 2px of the
+    // 350px geometric span = 0.2s; displayed buffer time = 35s - 0.2s = 34.8s.
+    const visualA = segmentContainerBox(segA, RAIL_WIDTH);
+    const visualB = segmentContainerBox(segB, RAIL_WIDTH);
+    const visibleA = Math.max(
+      0,
+      Math.min(boxA.right, visualA.right) - Math.max(boxA.left, visualA.left),
+    );
+    const visibleB = Math.max(
+      0,
+      Math.min(boxB.right, visualB.right) - Math.max(boxB.left, visualB.left),
+    );
+    const visibleSeconds = toSeconds(visibleA + visibleB);
+    expect(visibleA).toBeCloseTo(299, 6);
+    expect(visibleB).toBeCloseTo(49, 6);
+    expect(visibleSeconds).toBeCloseTo(35 - (2 / RAIL_WIDTH) * 100, 4);
+    expect(visibleSeconds).toBeCloseTo(34.8, 4);
+  });
+
+  it("keeps buffer and played exact across multiple consecutive boundaries with no cumulative drift", () => {
+    setChapters([
+      { ...PART_A, title: "Main 1", start: 0, end: 25, kind: null },
+      { ...OPENING, title: "Intro", start: 25, end: 50, kind: "intro" },
+      { ...PART_A, title: "Main 2", start: 50, end: 75, kind: null },
+      { ...ENDING, title: "Outro", start: 75, end: 100, kind: "outro" },
+    ]);
+    renderSeekBar(fakeController);
+    emitDuration(TOTAL_SECONDS);
+    mockBuffered([[0, 63]], TOTAL_SECONDS, 0);
+    emitTime(0, TOTAL_SECONDS);
+    act(() => {
+      fakeController._emit("progress");
+    });
+
+    // Buffer geometry per chapter: [0,25], [25,50], [50,63], none in [75,100].
+    const bufferA = childBoxInSegment(
+      segmentByStart(0),
+      bufferChildren(0)[0] as HTMLElement,
+      RAIL_WIDTH,
+    );
+    expect(bufferA.left).toBeCloseTo(0, 6);
+    expect(bufferA.right).toBeCloseTo(250, 6);
+    expect(toSeconds(bufferA.right)).toBeCloseTo(25, 4);
+
+    const introBuffered = colorRegion(25, "buffered");
+    const introSpan = segmentSpanBox(segmentByStart(25), RAIL_WIDTH);
+    const introBufferEnd =
+      introSpan.left +
+      ((Number.parseFloat(introBuffered.style.left || "0") +
+        Number.parseFloat(introBuffered.style.width || "0")) /
+        100) *
+        introSpan.width;
+    expect(introBufferEnd).toBeCloseTo(500, 6);
+    expect(toSeconds(introBufferEnd)).toBeCloseTo(50, 4);
+
+    const bufferC = childBoxInSegment(
+      segmentByStart(50),
+      bufferChildren(50)[0] as HTMLElement,
+      RAIL_WIDTH,
+    );
+    expect(bufferC.left).toBeCloseTo(500, 6);
+    expect(bufferC.right).toBeCloseTo(630, 6);
+    expect(toSeconds(bufferC.right)).toBeCloseTo(63, 4);
+    expect(bufferChildren(75)).toHaveLength(0);
+
+    // Played at 51s: chapter fills stay exact (0..25, 25..50) and Main 2 played
+    // ends at 510px == 51.00s (old compressed layout: 510.92px == 51.09s).
+    emitTime(51, TOTAL_SECONDS);
+    const playedA = childBoxInSegment(
+      segmentByStart(0),
+      playedLayer(0),
+      RAIL_WIDTH,
+    );
+    expect(playedA.right).toBeCloseTo(250, 6);
+    const introPlayed = colorRegion(25, "played");
+    const introPlayedSpan = segmentSpanBox(segmentByStart(25), RAIL_WIDTH);
+    const introPlayedEnd =
+      introPlayedSpan.left +
+      (Number.parseFloat(introPlayed.style.width || "0") / 100) *
+        introPlayedSpan.width;
+    expect(introPlayedEnd).toBeCloseTo(500, 6);
+    const playedC = childBoxInSegment(
+      segmentByStart(50),
+      playedLayer(50),
+      RAIL_WIDTH,
+    );
+    expect(playedC.right).toBeCloseTo(510, 6);
+    expect(toSeconds(playedC.right)).toBeCloseTo(51, 4);
+  });
+
+  it("maps hover preview and seek linearly at the gap center to the exact 30s boundary, and the gap edges stay continuous", () => {
+    setChapters(CHAPTERS);
+    renderSeekBar(fakeController);
+    emitDuration(TOTAL_SECONDS);
+    mockBuffered([[0, 10]], TOTAL_SECONDS, 0);
+    emitTime(0, TOTAL_SECONDS);
+    act(() => {
+      fakeController._emit("progress");
+    });
+    const rail = mockRailWidth(RAIL_WIDTH);
+
+    // Hover at 300px = exact 30s boundary (center of the 2px gap).
+    act(() => {
+      fireEvent.pointerEnter(rail, { clientX: 300, pointerId: 1 });
+    });
+    act(() => {
+      fireEvent.pointerMove(rail, { clientX: 300, pointerId: 1 });
+    });
+    expect(screen.getByTestId("seek-tooltip").textContent).toBe(
+      "0:30 - Part A",
+    );
+    const previewA = bufferGeometryBox(0);
+    expect(previewA.right).toBeCloseTo(300, 6);
+    expect(toSeconds(previewA.right)).toBeCloseTo(30, 4);
+    expect(bufferChildren(30)).toHaveLength(0);
+
+    // Click/drag at the same boundary seeks to exactly 30s.
+    act(() => {
+      fireEvent.pointerDown(rail, { clientX: 300, pointerId: 1 });
+    });
+    act(() => {
+      fireEvent.pointerUp(window, { clientX: 300, pointerId: 1 });
+    });
+    expect(fakeController.seek).toHaveBeenCalledTimes(1);
+    expect(fakeController.seek.mock.calls[0]?.[0] as number).toBeCloseTo(30, 6);
+
+    // Right edge of the gap (301px = 30.1s): hover preview starts in chapter B
+    // and ends at 301px == 30.1s linearly (old layout: 301.99px == 30.20s).
+    act(() => {
+      fireEvent.pointerMove(rail, { clientX: 301, pointerId: 1 });
+    });
+    const previewB = childBoxInSegment(
+      segmentByStart(30),
+      bufferChildren(30)[0] as HTMLElement,
+      RAIL_WIDTH,
+    );
+    expect(previewB.left).toBeCloseTo(300, 6);
+    expect(previewB.right).toBeCloseTo(301, 6);
+    expect(toSeconds(previewB.right)).toBeCloseTo(30.1, 4);
+  });
+
+  it("keeps the existing visual design frozen: 2px gap, pill rounding, colors, hover height (only the coordinate span is expanded)", () => {
+    setChapters(CHAPTERS);
+    renderSeekBar(fakeController);
+    emitDuration(TOTAL_SECONDS);
+
+    const segments = chapterSegments();
+    expect(segments).toHaveLength(3);
+    expect(segments[0]?.style.left).toBe("calc(0% + 0px)");
+    expect(segments[0]?.style.width).toBe("calc(30% - 1px)");
+    expect(segments[1]?.style.left).toBe("calc(30% + 1px)");
+    expect(segments[1]?.style.width).toBe("calc(30% - 2px)");
+    expect(segments[2]?.style.left).toBe("calc(60% + 1px)");
+    expect(segments[2]?.style.width).toBe("calc(40% - 1px)");
+    for (const segment of segments) {
+      const classes = segment.className.split(" ");
+      expect(classes).toContain("overflow-hidden");
+      expect(classes).toContain("rounded-full");
+      expect(classes).toContain("h-1.5");
+      expect(classes).toContain("data-[hovered=true]:h-2.5");
+      expect(classes).toContain("bg-gray-300");
+      expect(classes).toContain("dark:bg-[#2A2A2A]");
+      expect(segment.style.minWidth).toBe("2px");
+      const span = segment.querySelector<HTMLElement>(
+        '[data-chapter-span="true"]',
+      );
+      expect(span).not.toBeNull();
+      const spanClasses = span?.className.split(" ") ?? [];
+      // Purely a coordinate wrapper — no color, radius, opacity or layout look.
+      expect(spanClasses).not.toContain("bg-gray-300");
+      expect(spanClasses).not.toContain("rounded-full");
+      expect(spanClasses).not.toContain("opacity-60");
+      expect(spanClasses).not.toContain("overflow-hidden");
+      expect(spanClasses).toContain("pointer-events-none");
+    }
+    expect(
+      segments[1]?.querySelector<HTMLElement>('[data-chapter-span="true"]')
+        ?.style.left,
+    ).toBe("-1px");
+    expect(
+      segments[1]?.querySelector<HTMLElement>('[data-chapter-span="true"]')
+        ?.style.right,
+    ).toBe("-1px");
+
+    const gaps = screen.queryAllByTestId("chapter-gap-highlight");
+    expect(gaps).toHaveLength(2);
+    expect(gaps.map((gap) => gap.style.left)).toEqual([
+      "calc(30% - 1px)",
+      "calc(60% - 1px)",
+    ]);
+    expect(gaps.every((gap) => gap.style.width === "2px")).toBe(true);
+    for (const gap of gaps) {
+      expect(gap.className).toContain("bg-white/15");
+      expect(gap.className).toContain("rounded-full");
+    }
+    // Colour tokens/opacities untouched.
+    expect(colorState(0, "played")?.className).toContain("opacity-100");
+    expect(colorState(0, "buffered")?.className).toContain("opacity-60");
+    expect(colorState(0, "unloaded")?.className).toContain("opacity-30");
   });
 });

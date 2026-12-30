@@ -11,6 +11,9 @@ use crate::file_download::{FileDownloadProgress, FileDownloadResult};
 use crate::telegram::client::GrammersFactory;
 use crate::telegram::config::TelegramConfig;
 use crate::telegram::error::{TelegramError, TelegramErrorPayload};
+use crate::telegram::library::{
+    ManifestDeleteOutcome, ManifestOperationErrorDto, TelegramManifestPage,
+};
 use crate::telegram::scheduler::{
     FarSeekOutcome, PremiumLimitNotice, TransportError, UploadError,
 };
@@ -29,7 +32,11 @@ mod client;
 mod config;
 pub(crate) mod copy;
 mod error;
+pub(crate) mod library;
+pub(crate) mod manifest_range;
+pub(crate) mod manifest_transfer;
 pub(crate) mod scheduler;
+pub(crate) mod send;
 mod service;
 mod storage;
 pub(crate) mod transfer;
@@ -50,6 +57,7 @@ pub struct TelegramState {
     inner: Option<Arc<TelegramService<GrammersFactory>>>,
     transfer: Option<Arc<TelegramTransferService<GrammersTransferClient>>>,
     copy_store: Option<Arc<copy::CopySessionStore>>,
+    send_store: Option<Arc<send::DriveTelegramSessionStore>>,
 }
 
 impl TelegramState {
@@ -58,6 +66,9 @@ impl TelegramState {
         let cache_root = telegram_root.join(TELEGRAM_CACHE_DIR_NAME);
         let copy_store = Some(Arc::new(copy::CopySessionStore::new(
             telegram_root.join(copy::COPY_SESSION_DIR_NAME),
+        )));
+        let send_store = Some(Arc::new(send::DriveTelegramSessionStore::new(
+            telegram_root.join(send::DRIVE_TO_TELEGRAM_SESSION_DIR_NAME),
         )));
         let service = TelegramService::new(config, telegram_root, GrammersFactory);
         let notice_app = app.clone();
@@ -81,6 +92,7 @@ impl TelegramState {
             inner: Some(Arc::new(service)),
             transfer: Some(Arc::new(transfer)),
             copy_store,
+            send_store,
         }
     }
 
@@ -104,6 +116,7 @@ impl TelegramState {
             inner: None,
             transfer: None,
             copy_store: None,
+            send_store: None,
         }
     }
 
@@ -113,6 +126,24 @@ impl TelegramState {
         self.copy_store
             .clone()
             .ok_or_else(|| TelegramErrorPayload::from(error::TelegramError::NotConfigured))
+    }
+
+    fn drive_telegram_sessions(
+        &self,
+    ) -> Result<Arc<send::DriveTelegramSessionStore>, TelegramErrorPayload> {
+        self.send_store
+            .clone()
+            .ok_or_else(|| TelegramErrorPayload::from(error::TelegramError::NotConfigured))
+    }
+
+    async fn require_send_session(
+        &self,
+    ) -> Result<(TelegramConfig, Arc<storage::FileSession>), TelegramErrorPayload> {
+        let service = self.require_service()?;
+        service
+            .transfer_session()
+            .await
+            .map_err(TelegramErrorPayload::from)
     }
 
     async fn require_transfer_service(
@@ -252,6 +283,10 @@ impl crate::stream_proxy::TelegramStreamSource for TelegramStreamAdapter {
             transfer.far_seek(peer_id, message_id, new_offset).await
         })
     }
+
+    fn cache_root(&self) -> Option<PathBuf> {
+        Some(self.transfer.cache_root().to_path_buf())
+    }
 }
 
 #[tauri::command]
@@ -368,6 +403,21 @@ pub async fn telegram_fetch_audio_page(
 }
 
 #[tauri::command]
+pub async fn telegram_fetch_manifest_page(
+    state: tauri::State<'_, TelegramState>,
+    peer_id: String,
+    offset_id: Option<i32>,
+    min_id: Option<i32>,
+    topic_id: Option<i32>,
+) -> Result<TelegramManifestPage, TelegramErrorPayload> {
+    let service = state.require_service()?;
+    service
+        .fetch_manifest_page(&peer_id, offset_id, min_id, topic_id)
+        .await
+        .map_err(TelegramErrorPayload::from)
+}
+
+#[tauri::command]
 pub async fn telegram_transfer_prepare(
     state: tauri::State<'_, TelegramState>,
     peer_id: String,
@@ -444,21 +494,106 @@ pub async fn telegram_prefetch_track(
     Ok(())
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TelegramManifestPrepareResult {
+    pub peer_id: String,
+    pub message_id: i32,
+    pub original_name: String,
+    pub total_size: u64,
+    pub mime_type: String,
+    pub part_count: usize,
+}
+
+fn transfer_error_dto(err: TransferError) -> ManifestOperationErrorDto {
+    let code = err.code().to_string();
+    let retry_after_secs = err.to_payload().retry_after_secs;
+    ManifestOperationErrorDto {
+        message: format!("{code}: {err}"),
+        code,
+        retry_after_secs,
+    }
+}
+
+fn payload_dto(payload: TelegramErrorPayload) -> ManifestOperationErrorDto {
+    ManifestOperationErrorDto {
+        message: format!("{}: Telegram is not ready", payload.code),
+        code: payload.code,
+        retry_after_secs: payload.retry_after_secs,
+    }
+}
+
+#[tauri::command]
+pub async fn telegram_prepare_manifest(
+    state: tauri::State<'_, TelegramState>,
+    peer_id: String,
+    manifest_message_id: i32,
+) -> Result<TelegramManifestPrepareResult, ManifestOperationErrorDto> {
+    let service = state.require_service().map_err(payload_dto)?;
+    let resolved = service
+        .resolve_manifest(&peer_id, manifest_message_id)
+        .await
+        .map_err(|error| error.to_dto())?;
+    Ok(TelegramManifestPrepareResult {
+        peer_id,
+        message_id: manifest_message_id,
+        original_name: resolved.manifest.original_name,
+        total_size: resolved.manifest.total_size,
+        mime_type: resolved.manifest.mime_type,
+        part_count: resolved.manifest.parts.len(),
+    })
+}
+
+#[tauri::command]
+pub async fn telegram_delete_manifest(
+    state: tauri::State<'_, TelegramState>,
+    peer_id: String,
+    manifest_message_id: i32,
+) -> Result<ManifestDeleteOutcome, ManifestOperationErrorDto> {
+    let service = state.require_service().map_err(payload_dto)?;
+    service
+        .delete_manifest(&peer_id, manifest_message_id)
+        .await
+        .map_err(|error| error.to_dto())
+}
+
 #[tauri::command]
 pub async fn telegram_start_download(
     state: tauri::State<'_, TelegramState>,
     request: TelegramDownloadRequest,
     on_progress: Channel<FileDownloadProgress>,
-) -> Result<FileDownloadResult, TelegramErrorPayload> {
-    let transfer = state.require_transfer_service().await?;
-    transfer
-        .run_download(request, move |progress| {
-            if let Err(err) = on_progress.send(progress) {
-                log::warn!("[telegram][transfer] download progress send failed: {err}");
-            }
-        })
+) -> Result<FileDownloadResult, ManifestOperationErrorDto> {
+    let transfer = state
+        .require_transfer_service()
         .await
-        .map_err(|err| err.to_payload())
+        .map_err(payload_dto)?;
+    match request.manifest_message_id {
+        Some(manifest_message_id) => {
+            let service = state.require_service().map_err(payload_dto)?;
+            let resolved = service
+                .resolve_manifest(&request.peer_id, manifest_message_id)
+                .await
+                .map_err(|error| error.to_dto())?;
+            transfer
+                .run_manifest_download(request, &resolved.manifest, move |progress| {
+                    if let Err(err) = on_progress.send(progress) {
+                        log::warn!(
+                            "[telegram][transfer] manifest download progress send failed: {err}"
+                        );
+                    }
+                })
+                .await
+                .map_err(transfer_error_dto)
+        }
+        None => transfer
+            .run_download(request, move |progress| {
+                if let Err(err) = on_progress.send(progress) {
+                    log::warn!("[telegram][transfer] download progress send failed: {err}");
+                }
+            })
+            .await
+            .map_err(transfer_error_dto),
+    }
 }
 
 #[tauri::command]
@@ -518,6 +653,11 @@ pub async fn telegram_logout(app: tauri::AppHandle) -> TelegramStatus {
     if let Some(store) = state.copy_store.as_ref() {
         if let Err(err) = store.clear_all() {
             log::warn!("[telegram][copy] session store clear failed during logout: {err}");
+        }
+    }
+    if let Some(store) = state.send_store.as_ref() {
+        if let Err(err) = store.clear_all() {
+            log::warn!("[telegram][send] session store clear failed during logout: {err}");
         }
     }
     status

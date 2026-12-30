@@ -51,6 +51,45 @@
       "not_configured": "Telegram credentials are not configured in this build.",
       "io_error": "Couldn't save Telegram data on this device. Please try again.",
       "generic": "Something went wrong. Please try again."
+    },
+    "manifest": {
+      "status_ok": "Telegram split video ({{parts}} parts)",
+      "status_incomplete": "Incomplete: {{missing}} missing, {{corrupt}} corrupt part(s)",
+      "status_invalid": "Manifest error",
+      "play_unavailable_ok": "Can't play this video: the manifest has no valid part list.",
+      "play_unavailable_incomplete": "Can't play this video: {{missing}} part(s) missing, {{corrupt}} corrupt.",
+      "play_unavailable_invalid": "Can't play this video: the manifest is invalid.",
+      "delete_action": "Delete from Telegram",
+      "delete_title": "Delete split video from Telegram?",
+      "delete_confirm": "This permanently deletes {{parts}} part message(s) and the manifest message ({{total}} messages total) from Telegram.",
+      "delete_confirm_button": "Delete",
+      "deleting": "Deleting…",
+      "delete_success": "Deleted {{deleted}} message(s) from Telegram.",
+      "delete_partial": "Deleted {{deleted}} of {{total}} messages; {{failed}} could not be deleted.",
+      "delete_failed": "Couldn't delete the split video from Telegram. Please try again.",
+      "errors": {
+        "manifest_too_large": "manifest file is too large",
+        "manifest_unreadable": "manifest file could not be read",
+        "invalid_json": "manifest is not valid JSON",
+        "unsupported_schema": "manifest schema is not supported",
+        "unsupported_version": "manifest version is not supported",
+        "invalid_manifest": "manifest is missing required fields",
+        "empty_parts": "manifest lists no parts",
+        "too_many_parts": "manifest lists too many parts",
+        "invalid_part_index": "manifest part numbering is invalid",
+        "invalid_part_size": "a manifest part has an invalid size",
+        "invalid_part_sha256": "a manifest part has an invalid checksum",
+        "invalid_part_message_id": "a manifest part has an invalid message id",
+        "duplicate_part_message_id": "two manifest parts share a message id",
+        "part_name_mismatch": "a manifest part name does not match the original file",
+        "total_size_mismatch": "part sizes do not add up to the total size",
+        "invalid_sha256": "manifest checksum is invalid",
+        "invalid_total_size": "manifest total size is invalid",
+        "invalid_original_name": "manifest original name is invalid",
+        "manifest_not_found": "manifest message was not found in Telegram",
+        "manifest_incomplete": "one or more manifest parts are missing or corrupted",
+        "unknown": "unknown manifest error"
+      }
     }
   },
   "common": {
@@ -143,6 +182,24 @@
     "kind_group": "Group",
     "kind_unknown": "Chat"
   },
+  "drive_to_telegram": {
+    "title": "Copy to Telegram",
+    "subtitle": "Choose a group, topic, or Saved Messages.",
+    "saved_messages": "Saved Messages",
+    "loading_chats": "Loading Telegram chats…",
+    "empty": "No Telegram groups or channels found. Connect Telegram in Settings first.",
+    "no_results": "No matching groups or channels.",
+    "topics_label": "Topic",
+    "topics_loading": "Loading topics…",
+    "topics_empty": "This group has no topics.",
+    "topic_general": "General (no topic)",
+    "topics_error": "Couldn't load topics for this group.",
+    "folder_empty": "This folder has no playable files to copy.",
+    "folder_summary": "Queued {{queued}} to Telegram ({{skipped}} skipped, {{failed}} failed).",
+    "folder_truncated": "The folder is large, so only part of it was copied.",
+    "folder_scan_failed": "Couldn't scan this folder. Please try again.",
+    "sign_in_required": "Sign in to Google Drive to copy a folder."
+  },
   "telegram_root": {
     "scanning": "Indexing… {{indexed}} tracks",
     "waiting": "Telegram rate limit — waiting {{seconds}}s",
@@ -220,6 +277,9 @@
     "source_google": "Google",
     "source_telegram": "Telegram",
     "source_shared": "Shared with me",
+    "source_hhpanda": "HHPanda",
+    "source_sieutamphim": "Siêu Tầm Phim",
+    "source_sports": "Sports",
     "service_unavailable": "This service is unavailable",
     "needs_login": "Needs login"
   },
@@ -481,6 +541,7 @@
     "copy_link_error": "Couldn't copy the link.",
     "copy_to": "Copy to…",
     "copy_to_desc": "Choose a destination for",
+    "copy_to_telegram": "Copy to Telegram…",
     "copy_failed": "Couldn't copy the file. Please try again.",
     "download": "Download file",
     "downloading": "Downloading…",
@@ -508,6 +569,9 @@
     "download_failed_telegram_not_found": "This file is no longer available in Telegram.",
     "download_failed_telegram_unavailable": "Telegram isn't connected. Connect it in Settings and try again.",
     "download_failed_telegram_failed": "Couldn't transfer this file from Telegram. Please try again.",
+    "download_failed_media": "Couldn't prepare this video for download. Try again in a moment.",
+    "download_failed_unsupported": "This video's format isn't supported for download.",
+    "download_cooldown": "Next download starts in {{seconds}}s to avoid rate limits.",
     "download_paused": "Paused",
     "download_resume": "Resume",
     "download_pause": "Pause",
@@ -654,6 +718,20 @@
     "upload_fab_behavior_right": "Right",
     "upload_fab_behavior_free": "Drag",
     "upload_fab_behavior_hidden": "Hidden",
+    "media_download_cooldown_section": "Media download delay",
+    "media_download_cooldown_desc": "How long to wait between HHPanda and SieuTamPhim episodes. Random waits 20–40 seconds.",
+    "media_download_cooldown_label": "Cooldown between episodes",
+    "media_download_cooldown_random": "Random",
+    "media_download_cooldown_custom": "Custom",
+    "media_download_cooldown_off": "No delay",
+    "media_download_cooldown_input_label": "Delay in seconds",
+    "media_download_cooldown_placeholder": "e.g. 25 or 12.5-30.5",
+    "media_download_cooldown_helper": "Enter one number (e.g. 25) or a range (e.g. 12.5-30.5), up to 3600 seconds.",
+    "media_download_cooldown_invalid": "Enter a valid delay from 0 to 3600 seconds, or a range like 12.5-30.5 with the larger number second.",
+    "media_download_cooldown_warning_title": "Turn off the download delay?",
+    "media_download_cooldown_warning_body": "Disabling the delay means episodes will download back-to-back. Downloading too many episodes this way may trigger rate limits or an IP block from the source, temporarily preventing you from accessing it. Do you want to continue?",
+    "media_download_cooldown_warning_cancel": "Cancel",
+    "media_download_cooldown_warning_confirm": "Turn off delay",
     "copy": "Copy",
     "copied": "Copied",
     "open_link": "Open link",
@@ -995,6 +1073,7 @@
     "summary_partial_skipped_other": "Uploaded {{done}} of {{count}} files · {{failed}} failed · {{skipped}} skipped",
     "show_details": "Show details",
     "hide_details": "Hide details",
+    "part_progress": "Part {{index}}/{{total}}",
     "group_summary": "{{done}}/{{total}} files",
     "group_failed_one": "{{count}} failed",
     "group_failed_other": "{{count}} failed",
@@ -1074,6 +1153,18 @@
       "invalid_response": "Google Drive sent an unexpected answer. Try again.",
       "verification_failed": "The copied file failed verification. Try again.",
       "already_in_progress": "This file is already uploading.",
+      "not_downloadable": "This Drive file is protected or not downloadable, so it can't be copied.",
+      "copy_too_large": "This file is too large to copy to Telegram.",
+      "source_changed": "The source file changed while it was being copied. Try copying it again.",
+      "drive_not_found": "The Drive file wasn't found, or you don't have access to it.",
+      "telegram_forbidden": "You don't have permission to send files to this Telegram chat.",
+      "telegram_topic_invalid": "This Telegram topic is unavailable or can't receive files.",
+      "flood_wait": "Telegram asked us to wait before accepting more files. Try again shortly.",
+      "telegram_auth": "Telegram isn't connected. Connect it in Settings and try again.",
+      "telegram_target_unavailable": "This Telegram chat is unavailable. Pick another destination.",
+      "telegram_rejected": "Telegram rejected this file. Try again in a moment.",
+      "copy_invalid_response": "Telegram sent an unexpected answer. Try again.",
+      "copy_failed": "Couldn't copy the file to Telegram. Please try again.",
       "unknown": "The upload failed. Please try again."
     }
   },
@@ -1268,9 +1359,123 @@
       "list_label": "Filter suggestions"
     }
   },
+  "hhpanda": {
+    "loading": "Loading HHPanda…",
+    "load_failed": "Couldn't load HHPanda. Please try again.",
+    "refresh": "Refresh HHPanda",
+    "refreshing": "Refreshing HHPanda…",
+    "badge": {
+      "new_episode": "New",
+      "new_count": "{{count}} new",
+      "new_count_one": "{{count}} new",
+      "new_count_other": "{{count}} new"
+    },
+    "search": {
+      "heading": "HHPanda",
+      "loading": "Searching HHPanda…",
+      "empty": "No results on HHPanda.",
+      "error": "Couldn't search HHPanda. Please try again."
+    },
+    "menu": {
+      "source": "Playback source",
+      "audio": "Audio",
+      "quality": "Quality",
+      "source_vietsub": "Vietsub",
+      "source_thuyet_minh": "Thuyết Minh",
+      "quality_1080": "1080p",
+      "quality_4k": "4K"
+    },
+    "playback": {
+      "unavailable": "This HHPanda episode can't be played.",
+      "gate_disabled": "HHPanda is turned off.",
+      "quality_unavailable": "No playable HHPanda stream for this episode.",
+      "network_error": "HHPanda network error. Please try again.",
+      "proxy_failed": "Couldn't start the local stream proxy for HHPanda.",
+      "playback_failed": "Couldn't play this HHPanda episode. Please try again."
+    }
+  },
+  "stp": {
+    "loading": "Loading SieuTamPhim…",
+    "load_failed": "Couldn't load SieuTamPhim. Please try again.",
+    "refresh": "Refresh SieuTamPhim",
+    "refreshing": "Refreshing SieuTamPhim…",
+    "badge": {
+      "new_episode": "New",
+      "new_count": "{{count}} new",
+      "new_count_one": "{{count}} new",
+      "new_count_other": "{{count}} new"
+    },
+    "search": {
+      "heading": "Siêu Tầm Phim",
+      "loading": "Searching Siêu Tầm Phim…",
+      "empty": "No results on Siêu Tầm Phim.",
+      "error": "Couldn't search Siêu Tầm Phim. Please try again."
+    },
+    "menu": {
+      "source": "Playback source",
+      "quality": "Quality",
+      "quality_1080": "1080p",
+      "quality_720": "720p",
+      "quality_360": "360p"
+    },
+    "playback": {
+      "unavailable": "This SieuTamPhim episode can't be played.",
+      "gate_disabled": "SieuTamPhim is turned off.",
+      "quality_unavailable": "No playable SieuTamPhim stream at that quality for this episode.",
+      "server_unavailable": "SieuTamPhim servers are unavailable for this episode.",
+      "base_url_unavailable": "Couldn't reach the SieuTamPhim site.",
+      "resolve_failed": "Couldn't resolve this SieuTamPhim episode.",
+      "network_error": "SieuTamPhim network error. Please try again.",
+      "proxy_failed": "Couldn't start the local stream proxy for SieuTamPhim.",
+      "playback_failed": "Couldn't play this SieuTamPhim episode. Please try again."
+    }
+  },
+  "sports": {
+    "root_name": "Sports",
+    "empty": "No matches to show right now.",
+    "loading": "Loading sports fixtures…",
+    "load_failed": "Couldn't load sports fixtures. Please try again.",
+    "refresh": "Refresh sports",
+    "refreshing": "Refreshing sports…",
+    "countdown": "in {{time}}",
+    "sort": {
+      "name": "Name",
+      "league": "League",
+      "time": "Time"
+    },
+    "status": {
+      "halftime": "Half-time",
+      "penalties": "Penalty shootout",
+      "waiting": "Waiting to start"
+    },
+    "led": {
+      "green": "Stable",
+      "orange": "Slightly laggy or blurry",
+      "red": "Not watchable yet"
+    },
+    "halftime_transition": "Half-time: {{home}} vs {{away}}. The second half will start in a few minutes.",
+    "halftime_enter": "Half-time: {{home}} vs {{away}}. The second half will start in a few minutes.",
+    "detail": {
+      "loading": "Loading match…",
+      "not_found": "This match is no longer available."
+    },
+    "sources": {
+      "title": "Stream sources",
+      "refresh": "Refresh sources",
+      "loading": "Checking stream sources…",
+      "load_failed": "Couldn't load stream sources. Please try again.",
+      "pre_live": "Stream links aren't open yet — they usually open about 60 minutes before kickoff.",
+      "unavailable": "No stream sources are available for this match.",
+      "empty": "No stream sources found.",
+      "not_open_yet": "Stream links aren't open yet — they usually open about 60 minutes before kickoff.",
+      "finished": "This match has finished — there are no live stream sources.",
+      "play_next_step": "Live playback will be available in the next step."
+    }
+  },
   "hhpanda_gate": {
     "key_dialog_title": "Enter access key",
-    "key_dialog_body": "Enter the access key to enable HHPanda.",
+    "key_dialog_body_enable": "Enter the access key to enable this feature.",
+    "key_dialog_body_disable": "Enter the access key to disable this feature.",
     "key_label": "Access key",
     "confirm": "Confirm",
     "cancel": "Cancel",

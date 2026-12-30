@@ -5,6 +5,8 @@ import {
   safeLocalStorageGet,
   safeLocalStorageSet,
 } from "./storageKeys";
+import { STP_ROOT_SOURCE } from "./sieutamphimRoot";
+import { SPORTS_ROOT_SOURCE } from "./sportsRoot";
 
 // Mirrors `HHPANDA_GATE_SHORTCUT_EVENT` in src-tauri/src/hhpanda_gate.rs.
 export const HHPANDA_GATE_SHORTCUT_EVENT = "hhpanda-gate-shortcut";
@@ -106,8 +108,15 @@ export async function verifyHhpandaGateKey(input: string): Promise<boolean> {
   }
 }
 
-// Guard for the later HHPanda root slice: every other root source is always
-// allowed; the HHPanda root is visible only while the gate is enabled.
+// Guard for the hidden shared gate: every other root source is always allowed;
+// HHPanda, SieuTamPhim and Sports roots are visible only while the gate is on.
 export function isRootAllowedByHhpandaGate(root: { source?: string }): boolean {
-  return root.source !== HHPANDA_ROOT_SOURCE || isHhpandaGateEnabled();
+  if (
+    root.source === HHPANDA_ROOT_SOURCE ||
+    root.source === STP_ROOT_SOURCE ||
+    root.source === SPORTS_ROOT_SOURCE
+  ) {
+    return isHhpandaGateEnabled();
+  }
+  return true;
 }

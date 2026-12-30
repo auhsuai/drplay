@@ -32,6 +32,7 @@
 
 mod commands;
 mod conflict;
+mod manifest_source;
 mod run;
 mod session;
 mod source;
@@ -43,11 +44,14 @@ pub use commands::*;
 #[allow(unused_imports)]
 pub use conflict::{find_file_conflict, is_identical_file, next_keep_both_file_name};
 #[allow(unused_imports)]
-pub use run::{run_copy_with_tuning, run_copy_with_tunings};
+pub use run::{
+    run_copy_with_tuning, run_copy_with_tunings, run_manifest_copy_with_tuning,
+    run_manifest_copy_with_tunings,
+};
 #[allow(unused_imports)]
 pub use session::{CopySessionKey, CopySessionStore, PersistedCopySession};
 #[allow(unused_imports)]
-pub use source::inspect_copy_with;
+pub use source::{inspect_copy_with, inspect_manifest_copy_with};
 #[allow(unused_imports)]
 pub use types::{
     TelegramCopyConflictAction, TelegramCopyConflictCandidate, TelegramCopyConflictInfo,

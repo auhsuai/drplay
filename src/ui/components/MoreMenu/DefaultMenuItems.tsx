@@ -5,6 +5,8 @@ import {
   FolderOutput,
   ListPlus,
   LoaderCircle,
+  MapPin,
+  Send,
   SkipForward,
   Trash2,
 } from "lucide-react";
@@ -13,6 +15,15 @@ import type { DriveItem } from "../../../types";
 import { emitPlayerUi } from "../../../player/playerUiBus";
 import { canActOnSharedItem } from "../../../utils/rootPermissions";
 import { isTelegramDriveItem, isTelegramTrack } from "../../../utils/telegram";
+import { isTelegramManifestTrackId } from "../../../utils/telegramManifest";
+import {
+  isHhpandaItem,
+  isHhpandaTrack,
+  parseHhpandaEpisodeId,
+  parseHhpandaShowFolderId,
+} from "../../../utils/hhpandaRoot";
+import { isHhpandaGateEnabled } from "../../../utils/hhpandaGate";
+import { parseStpEpisodeId } from "../../../utils/sieutamphimRoot";
 import { MENU_ITEM_BASE_CLASS, MENU_ITEM_DELETE_CLASS } from "./constants";
 import { CopyLinkMenuItem } from "./CopyLinkMenuItem";
 import { MoreMenuItem } from "./MoreMenuItem";
@@ -51,6 +62,10 @@ interface DefaultMenuItemsProps {
    * Move/Delete already follow. */
   onBulkDownloadClick?: (() => void) | undefined;
   onCopyToGoogleClick?: (() => void) | undefined;
+  onCopyToTelegramClick?: (() => void) | undefined;
+  onDeleteManifestClick?: (() => void) | undefined;
+  /** Shared locate handler (MoreMenu); HHPanda rows expose it as Show file location. */
+  handleNavigateClick?: ((e: React.MouseEvent) => void) | undefined;
   setShowMoveScreen: (value: boolean) => void;
   t: import("i18next").TFunction;
 }
@@ -72,6 +87,9 @@ export function DefaultMenuItems({
   onBulkDeleteClick,
   onBulkDownloadClick,
   onCopyToGoogleClick,
+  onCopyToTelegramClick,
+  onDeleteManifestClick,
+  handleNavigateClick,
   setShowMoveScreen,
   t,
 }: DefaultMenuItemsProps) {
@@ -81,18 +99,42 @@ export function DefaultMenuItems({
   // are the same value, so this must stay ONE row, never two.
   const copyLinkId = driveItem?.id ?? track?.id;
   const copyLinkIsFolder = driveItem?.isFolder ?? false;
-  const canMove = canActOnSharedItem(driveItem, "canEdit", sharedContext);
-  const canDelete = canActOnSharedItem(driveItem, "canDelete", sharedContext);
-  const canDownload = canActOnSharedItem(
-    driveItem,
-    "canDownload",
-    sharedContext,
-  );
+  // HHPanda rows are synthetic: no Drive move/delete/download until later slices.
+  const isHhpanda =
+    driveItem !== undefined
+      ? isHhpandaItem(driveItem)
+      : track !== undefined && isHhpandaTrack(track);
+  const canMove =
+    !isHhpanda && canActOnSharedItem(driveItem, "canEdit", sharedContext);
+  const canDelete =
+    !isHhpanda && canActOnSharedItem(driveItem, "canDelete", sharedContext);
+  // HHPanda/SieuTamPhim episodes can be downloaded one episode at a time
+  // while the shared gate is on; show folders/roots never offer Download
+  // (whole-show download is not supported) and stay hidden silently.
+  const isMediaEpisodeTrack =
+    track !== undefined &&
+    (track.hhpanda !== undefined ||
+      track.stp !== undefined ||
+      parseHhpandaEpisodeId(track.id) !== null ||
+      parseStpEpisodeId(track.id) !== null);
+  const canDownload =
+    canActOnSharedItem(driveItem, "canDownload", sharedContext) &&
+    (!isHhpanda || (isMediaEpisodeTrack && isHhpandaGateEnabled()));
   const isTelegram =
     driveItem !== undefined
       ? isTelegramDriveItem(driveItem)
       : track !== undefined && isTelegramTrack(track);
+  const locateId = driveItem?.id ?? track?.id;
+  const isHhpandaLocatable =
+    isHhpanda &&
+    locateId !== undefined &&
+    (parseHhpandaShowFolderId(locateId) !== null ||
+      parseHhpandaEpisodeId(locateId) !== null);
   const showRowActions = driveItem !== undefined && (!!token || isTelegram);
+  const isManifest =
+    track !== undefined &&
+    track.telegramManifest !== undefined &&
+    isTelegramManifestTrackId(track.id);
   const addToQueueItem = (
     <MoreMenuItem
       icon={isAddingToQueue ? LoaderCircle : ListPlus}
@@ -144,6 +186,27 @@ export function DefaultMenuItems({
         className={MENU_ITEM_BASE_CLASS}
       />
     ) : null;
+  const canCopyToTelegram =
+    !isHhpanda &&
+    (driveItem !== undefined
+      ? driveItem.isFolder
+        ? !isTelegram && driveItem.id.trim() !== ""
+        : !isTelegram
+      : !isTelegram);
+  const copyToTelegramItem =
+    canCopyToTelegram && onCopyToTelegramClick ? (
+      <MoreMenuItem
+        icon={Send}
+        label={t("menu.copy_to_telegram")}
+        onClick={(e) => {
+          e.stopPropagation();
+          setIsOpen(false);
+          onClose?.();
+          onCopyToTelegramClick();
+        }}
+        className={MENU_ITEM_BASE_CLASS}
+      />
+    ) : null;
 
   return (
     <>
@@ -162,7 +225,7 @@ export function DefaultMenuItems({
             iconClassName="w-4 h-4 text-gray-400 group-hover:text-brand-text"
             truncateLabel={false}
           />
-          {addToQueueItem}
+          {!(isHhpanda && driveItem.isFolder) && addToQueueItem}
           {!isTelegram && canMove && (
             <MoreMenuItem
               icon={FolderOutput}
@@ -209,6 +272,29 @@ export function DefaultMenuItems({
         </>
       )}
 
+      {isHhpandaLocatable && handleNavigateClick !== undefined && (
+        <MoreMenuItem
+          icon={MapPin}
+          label={t("menu.navigate")}
+          onClick={handleNavigateClick}
+          className={MENU_ITEM_BASE_CLASS}
+        />
+      )}
+
+      {isManifest && onDeleteManifestClick !== undefined && (
+        <MoreMenuItem
+          icon={Trash2}
+          label={t("telegram.manifest.delete_action")}
+          onClick={(e) => {
+            e.stopPropagation();
+            setIsOpen(false);
+            onClose?.();
+            onDeleteManifestClick();
+          }}
+          className={MENU_ITEM_DELETE_CLASS}
+        />
+      )}
+
       {/* Track-only Telegram rows (e.g. Liked Songs / Recent) still get Add
           to queue without needing a Google token or a DriveItem. */}
       {driveItem === undefined && isTelegram && track && (
@@ -226,7 +312,7 @@ export function DefaultMenuItems({
             // A bulk-selected row downloads the whole selection (same
             // rule as Move/Delete); otherwise this is the single-file
             // download with its rename dialog.
-            if (isBulkSelected && onBulkDownloadClick) {
+            if (!isMediaEpisodeTrack && isBulkSelected && onBulkDownloadClick) {
               e.stopPropagation();
               setIsOpen(false);
               onClose?.();
@@ -254,6 +340,7 @@ export function DefaultMenuItems({
       )}
 
       {copyToGoogleItem}
+      {copyToTelegramItem}
 
       {/* Pin is local (plus sync), so it is gated on the row's own id, NOT the
           token — folder rows without trackInfo still pin/unpin their id. */}

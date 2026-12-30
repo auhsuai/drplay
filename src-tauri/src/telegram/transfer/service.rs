@@ -506,6 +506,10 @@ pub struct TelegramTransferService<T: TransferTransport> {
 }
 
 impl<T: TransferTransport> TelegramTransferService<T> {
+    pub(crate) fn cache_root(&self) -> &std::path::Path {
+        &self.cache_root
+    }
+
     #[cfg(test)]
     pub fn new<F>(cache_root: PathBuf, factory: F, clock: ClockFn) -> Self
     where

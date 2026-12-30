@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useCallback, useEffect, useRef } from "react";
 import type { Track } from "../../../../types";
 import { useTranslation } from "react-i18next";
 import type { TabKey } from "../../../../utils/driveConstants";
@@ -16,10 +16,23 @@ import { canApplySelectionAction } from "../../../../utils/rootPermissions";
 import type { RootFolder } from "../../../../utils/rootFolders";
 import { useAuthStore } from "../../../../store/authStore";
 import { isTelegramTrack } from "../../../../utils/telegram";
+import {
+  driveToTelegramFileInputForItem,
+  isDriveToTelegramFolderItem,
+} from "../../../../utils/driveToTelegram";
 import { DEBUG_EVENTS, onDebugEvent } from "../../../debug/debugEvents";
 import { useSourceFilter } from "./useSourceFilter";
 import { useOmniboxActions } from "./useOmniboxActions";
 import { useBulkActions } from "./useBulkActions";
+import { useHhpandaSearch } from "../../../../hooks/useHhpandaSearch";
+import { useSieutamphimSearch } from "../../../../hooks/useSieutamphimSearch";
+import { getActiveAccountId } from "../../../../utils/activeAccount";
+import { HHPANDA_ROOT_ID, hhpandaShowFolderId } from "../../../../utils/hhpandaRoot";
+import { upsertHhpandaShowSummary } from "../../../../utils/hhpandaIndex";
+import type { HhpandaShowSummary } from "../../../../utils/hhpandaApi";
+import { STP_ROOT_ID, stpShowFolderId } from "../../../../utils/sieutamphimRoot";
+import { upsertStpShowSummary } from "../../../../utils/sieutamphimIndex";
+import type { StpShowSummary } from "../../../../utils/sieutamphimApi";
 
 export interface MainContentProps {
   activeTab: TabKey;
@@ -163,6 +176,40 @@ export function useMainContentState({
     isNowPlayingOpen,
   });
 
+  const searchQuery =
+    typeof explorer.searchQuery === "string" ? explorer.searchQuery : "";
+  const hhpandaSearch = useHhpandaSearch(searchQuery, currentFolderId);
+  const stpSearch = useSieutamphimSearch(searchQuery, currentFolderId);
+  const explorerSetSearchQuery = explorer.setSearchQuery;
+  const handleHhpandaShowSelect = useCallback(
+    (show: HhpandaShowSummary): void => {
+      // Best-effort cache upsert so the show row exists before navigation; the
+      // show folder refresh still fetches hhpanda_fetch_show for its episodes.
+      void upsertHhpandaShowSummary(getActiveAccountId(), show).catch(() => {
+        // Already logged by hhpandaIndex; navigation still proceeds.
+      });
+      explorerSetSearchQuery("");
+      onOpenFolder(
+        hhpandaShowFolderId(show.slug),
+        show.title,
+        HHPANDA_ROOT_ID,
+      );
+    },
+    [explorerSetSearchQuery, onOpenFolder],
+  );
+  const handleStpShowSelect = useCallback(
+    (show: StpShowSummary): void => {
+      // Best-effort cache upsert so the show row exists before navigation; the
+      // show folder refresh still fetches sieutamphim_fetch_show for episodes.
+      void upsertStpShowSummary(getActiveAccountId(), show).catch(() => {
+        // Already logged by sieutamphimIndex; navigation still proceeds.
+      });
+      explorerSetSearchQuery("");
+      onOpenFolder(stpShowFolderId(show.slug), show.title, STP_ROOT_ID);
+    },
+    [explorerSetSearchQuery, onOpenFolder],
+  );
+
   useMainContentKeyboard({
     searchInputRef,
     setSearchQuery: explorer.setSearchQuery,
@@ -230,6 +277,10 @@ export function useMainContentState({
     handleBulkAddToPlaylist,
     handleBulkCopyClick,
     handleBulkCopyFolder,
+    showBulkTelegramCopyDialog,
+    handleBulkCopyToTelegramClick,
+    handleBulkCopyToTelegramTarget,
+    handleBulkCopyToTelegramCancel,
     handleBulkMoveCancel,
     handleBulkMoveSelectFolder,
     handleBulkCopyCancel,
@@ -244,6 +295,7 @@ export function useMainContentState({
   } = useBulkActions({
     t,
     explorer,
+    token,
     googleAvailable,
     canBulkMoveSelection,
     canBulkDeleteSelection,
@@ -303,6 +355,14 @@ export function useMainContentState({
   const showTelegramBulkCopy =
     googleAvailable &&
     (permissions.isTelegramContext === true || hasTelegramSelection);
+  const showDriveToTelegramBulkCopy =
+    explorer.selectedIds.size > 0 &&
+    explorer.filteredItems.some(
+      (item) =>
+        explorer.selectedIds.has(item.id) &&
+        (driveToTelegramFileInputForItem(item) !== null ||
+          isDriveToTelegramFolderItem(item)),
+    );
 
   const listingPendingField = explorer.isListingPending as boolean | undefined;
   const isListingPending =
@@ -354,6 +414,10 @@ export function useMainContentState({
     handleBulkAddToPlaylist,
     handleBulkCopyClick,
     handleBulkCopyFolder,
+    showBulkTelegramCopyDialog,
+    handleBulkCopyToTelegramClick,
+    handleBulkCopyToTelegramTarget,
+    handleBulkCopyToTelegramCancel,
     handleBulkMoveCancel,
     handleBulkMoveSelectFolder,
     handleBulkCopyCancel,
@@ -370,10 +434,15 @@ export function useMainContentState({
     handlePanelDownload,
     showTelegramBulkQueue,
     showTelegramBulkCopy,
+    showDriveToTelegramBulkCopy,
     isListingPending,
     omnibox,
     handleSearchEnter,
     handleOmniboxActivate,
     handleOmniboxAddToRoot,
+    hhpandaSearch,
+    handleHhpandaShowSelect,
+    stpSearch,
+    handleStpShowSelect,
   };
 }

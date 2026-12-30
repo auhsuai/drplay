@@ -994,6 +994,65 @@ describe("PipSeekBar chapter segments (shared SeekRail)", () => {
     expect(segments()).toHaveLength(0);
     expect(screen.queryByTestId("skip-marker-layer")).toBeNull();
   });
+
+  it("maps PiP buffer across a chapter boundary on the linear time axis [0,35] → 0..30s + 30..35s", () => {
+    const railWidth = 1000;
+    const resolvePx = (value: string): number => {
+      const m = /^calc\((-?[\d.]+)%\s*([+-])\s*([\d.]+)px\)$/.exec(
+        value.trim(),
+      );
+      if (m !== null) {
+        return (
+          (Number(m[1]) / 100) * railWidth +
+          Number(m[3]) * (m[2] === "-" ? -1 : 1)
+        );
+      }
+      return value.trim().endsWith("%")
+        ? (Number.parseFloat(value) / 100) * railWidth
+        : Number.parseFloat(value);
+    };
+    const boxOf = (segment: HTMLElement, child: HTMLElement) => {
+      const containerLeft = resolvePx(segment.style.left);
+      const containerWidth = resolvePx(segment.style.width);
+      const span = segment.querySelector<HTMLElement>(
+        '[data-chapter-span="true"]',
+      );
+      const spanLeft =
+        span === null
+          ? containerLeft
+          : containerLeft + Number.parseFloat(span.style.left || "0");
+      const spanWidth =
+        span === null
+          ? containerWidth
+          : containerWidth -
+            Number.parseFloat(span.style.left || "0") -
+            Number.parseFloat(span.style.right || "0");
+      const left =
+        spanLeft +
+        (Number.parseFloat(child.style.left || "0") / 100) * spanWidth;
+      const width =
+        (Number.parseFloat(child.style.width || "0") / 100) * spanWidth;
+      return { left, right: left + width };
+    };
+
+    renderPipSeekBar({
+      currentTime: 0,
+      duration: 100,
+      chapters,
+      buffered: [{ start: 0, end: 35 }],
+    });
+
+    // Intro [0,30] is classified: its ahead-buffer is the 60%-opacity colour
+    // region; Part A [30,70] is main: layer-1 gray buffer child.
+    const bufferA = boxOf(segmentAt(0), colorRegion(0, "buffered"));
+    const bufferB = boxOf(segmentAt(30), bufferOf(30)[0] as HTMLElement);
+    expect(bufferA.left).toBeCloseTo(0, 6);
+    expect(bufferA.right).toBeCloseTo(300, 6);
+    expect(bufferB.left).toBeCloseTo(300, 6);
+    expect(bufferB.right).toBeCloseTo(350, 6);
+    expect((bufferB.right / railWidth) * 100).toBeCloseTo(35, 4);
+    expect(colorRegion(70, "buffered").style.width).toBe("0%");
+  });
 });
 
 describe("PipSeekBar disabled state", () => {

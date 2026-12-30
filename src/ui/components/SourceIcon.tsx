@@ -1,5 +1,6 @@
 import { Link, Send, Users } from "lucide-react";
 import type { RootSource } from "../../utils/rootFolders";
+import { FootballIcon } from "./FootballIcon";
 
 interface SourceIconProps {
   source: RootSource;
@@ -57,6 +58,8 @@ export function SourceIcon({
         <Send className="w-full h-full" aria-hidden="true" />
       ) : source === "hhpanda" || source === "sieutamphim" ? (
         <Link className="w-full h-full" aria-hidden="true" />
+      ) : source === "sports" ? (
+        <FootballIcon className="w-full h-full" />
       ) : (
         <Users className="w-full h-full" aria-hidden="true" />
       )}

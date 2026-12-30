@@ -6,8 +6,14 @@ import {
   parseTelegramTopicFolderId,
   telegramRootId,
 } from "../utils/telegramTrackMapping";
+import { isTelegramPartFileName } from "../utils/telegramManifest";
 import { rootSource, type RootFolder } from "../utils/rootFolders";
 import { VIRTUAL_ROOT_ID } from "../utils/driveConstants";
+import {
+  isHhpandaGateEnabled,
+  isRootAllowedByHhpandaGate,
+} from "../utils/hhpandaGate";
+import { isHhpandaItem } from "../utils/hhpandaRoot";
 import {
   filterableItemFromDriveFile,
   filterableItemFromTelegramRow,
@@ -178,7 +184,7 @@ export function buildDisplayFilterEvaluation(
 ): DisplayFilterEvaluation {
   const nowMs = context.nowMs ?? Date.now();
   const currentFolderId = context.currentFolderId;
-  const roots = data.roots;
+  const roots = data.roots.filter(isRootAllowedByHhpandaGate);
   const rootById = new Map(roots.map((root) => [root.id, root]));
   const ownerFiles = data.files.filter(
     (file) => file.userEmail === data.accountId && !file.trashed,
@@ -245,6 +251,7 @@ export function buildDisplayFilterEvaluation(
   const loadedTelegramRootIds = new Set<string>();
   for (const row of data.telegramTracks) {
     if (row.accountId !== data.accountId) continue;
+    if (isTelegramPartFileName(row.fileName)) continue;
     const root = telegramRootFor(row, roots, rootById);
     const rootId = root?.id ?? telegramRootId(row.peerId);
     loadedTelegramRootIds.add(rootId);
@@ -512,8 +519,11 @@ export function filterDriveItemsByDisplayFilter(
   items: readonly DriveItem[],
   evaluation: DisplayFilterEvaluation,
 ): DriveItem[] {
-  if (!isActive(evaluation.compiled)) return [...items];
-  return items.filter((item) => shouldKeepItem(item, evaluation));
+  const gateVisible = isHhpandaGateEnabled()
+    ? items
+    : items.filter((item) => !isHhpandaItem(item));
+  if (!isActive(evaluation.compiled)) return [...gateVisible];
+  return gateVisible.filter((item) => shouldKeepItem(item, evaluation));
 }
 
 export function isDisplayFilterActive(compiled: CompiledFilter): boolean {

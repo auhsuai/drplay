@@ -17,6 +17,11 @@ import {
   pauseTelegramCopy,
   resumeTelegramCopy,
 } from "../telegramCopy";
+import {
+  cancelDriveToTelegramCopy,
+  pauseDriveToTelegramCopy,
+  resumeDriveToTelegramCopy,
+} from "../driveToTelegram";
 import { LOG_SOURCE } from "./constants";
 import { jobs, pendingPreflight, pump } from "./scheduler";
 
@@ -31,6 +36,11 @@ async function runControl(
       if (action === "pause") return await pauseTelegramCopy(job.id);
       if (action === "resume") return await resumeTelegramCopy(job.id);
       return await cancelTelegramCopy(job.id);
+    }
+    if (job.kind === "driveToTelegram") {
+      if (action === "pause") return await pauseDriveToTelegramCopy(job.id);
+      if (action === "resume") return await resumeDriveToTelegramCopy(job.id);
+      return await cancelDriveToTelegramCopy(job.id);
     }
     return await invoke<boolean>(`${action}_upload`, { uploadId: job.id });
   } catch (err: unknown) {

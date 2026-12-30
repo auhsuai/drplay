@@ -5,10 +5,15 @@ use std::sync::Arc;
 use bytes::Bytes;
 use md5::{Digest, Md5};
 
+use super::super::manifest_transfer::{prepare_manifest_parts, PreparedManifestPart};
+use super::super::send::DriveTelegramCopyManifest;
 use super::super::transfer::{
     parse_transfer_peer_id, TelegramTransferMetadata, TransferError, TransferService,
 };
 use super::super::transport::TransferTransport;
+use super::manifest_source::{
+    compute_manifest_md5, manifest_transfer_metadata,
+};
 use super::conflict::{
     find_file_conflict, is_folder_entry, is_identical_file, needs_identical_hash,
     next_keep_both_file_name,
@@ -76,7 +81,7 @@ pub(super) fn map_transfer_error_to_upload(error: TransferError) -> UploadError 
     }
 }
 
-async fn wait_bulk_slice<T: TransferTransport>(
+pub(super) async fn wait_bulk_slice<T: TransferTransport>(
     transfer: &TransferService<T>,
     file_key: &str,
     offset: u64,
@@ -201,10 +206,38 @@ pub(super) async fn compute_track_md5<T: TransferTransport>(
 // Conflict inspection
 // ---------------------------------------------------------------------------
 
+pub(super) enum CopyHashSource<'a, T: TransferTransport> {
+    Track {
+        transfer: &'a TransferService<T>,
+        file_key: &'a str,
+    },
+    Manifest {
+        transfer: &'a TransferService<T>,
+        parts: &'a [PreparedManifestPart],
+    },
+}
+
+impl<T: TransferTransport> CopyHashSource<'_, T> {
+    async fn compute_md5(
+        &self,
+        total_size: u64,
+        owner_id: Option<&str>,
+        control: Option<&Arc<UploadControl>>,
+    ) -> Result<String, TransferError> {
+        match self {
+            Self::Track { transfer, file_key } => {
+                compute_track_md5(transfer, file_key, total_size, owner_id, control).await
+            }
+            Self::Manifest { transfer, parts } => {
+                compute_manifest_md5(transfer, parts, total_size, owner_id, control).await
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn build_conflict_info<T: TransferTransport>(
-    transfer: &TransferService<T>,
-    file_key: &str,
+    hash_source: CopyHashSource<'_, T>,
     metadata: &TelegramTransferMetadata,
     entries: &[DriveChildEntry],
     owner_id: Option<&str>,
@@ -221,15 +254,7 @@ pub(super) async fn build_conflict_info<T: TransferTransport>(
     let mut identical = false;
     if let Some(candidate) = conflict.as_ref() {
         if needs_identical_hash(candidate, metadata.size) {
-            match compute_track_md5(
-                transfer,
-                file_key,
-                metadata.size,
-                owner_id,
-                control,
-            )
-            .await
-            {
+            match hash_source.compute_md5(metadata.size, owner_id, control).await {
                 Ok(md5) => {
                     identical = is_identical_file(candidate, metadata.size, Some(&md5));
                     local_md5 = Some(md5);
@@ -306,9 +331,64 @@ pub(crate) async fn inspect_copy_with_tuning<T: TransferTransport, U: UploadTran
         .await
         .map_err(TelegramCopyError::Upload)?;
     build_conflict_info(
-        transfer,
-        &prepared.file_key,
+        CopyHashSource::Track {
+            transfer,
+            file_key: &prepared.file_key,
+        },
         &prepared.metadata,
+        &entries,
+        None,
+        None,
+    )
+    .await
+}
+
+pub async fn inspect_manifest_copy_with<T: TransferTransport, U: UploadTransport>(
+    transfer: &TransferService<T>,
+    upload_transport: &U,
+    request: &TelegramCopyInspectRequest,
+    manifest: &DriveTelegramCopyManifest,
+) -> Result<TelegramCopyConflictInfo, TelegramCopyError> {
+    inspect_manifest_copy_with_tuning(
+        transfer,
+        upload_transport,
+        request,
+        manifest,
+        &CopyTuning::default(),
+    )
+    .await
+}
+
+pub(crate) async fn inspect_manifest_copy_with_tuning<T: TransferTransport, U: UploadTransport>(
+    transfer: &TransferService<T>,
+    upload_transport: &U,
+    request: &TelegramCopyInspectRequest,
+    manifest: &DriveTelegramCopyManifest,
+    _copy_tuning: &CopyTuning,
+) -> Result<TelegramCopyConflictInfo, TelegramCopyError> {
+    let peer_id = parse_transfer_peer_id(&request.peer_id)
+        .ok_or_else(|| TelegramCopyError::InvalidRequest("invalid peer id".to_string()))?;
+    let message_id = request
+        .manifest_message_id
+        .unwrap_or(request.message_id);
+    let metadata = manifest_transfer_metadata(peer_id, message_id, manifest);
+    if metadata.size == 0 {
+        return Err(TelegramCopyError::Upload(UploadError::EmptyFile));
+    }
+    let scope = next_inspect_scope();
+    let parts = prepare_manifest_parts(transfer, peer_id, manifest, &scope)
+        .await
+        .map_err(TelegramCopyError::Transfer)?;
+    let entries = upload_transport
+        .list_children(&request.parent_id, &request.token)
+        .await
+        .map_err(TelegramCopyError::Upload)?;
+    build_conflict_info(
+        CopyHashSource::Manifest {
+            transfer,
+            parts: &parts,
+        },
+        &metadata,
         &entries,
         None,
         None,
