@@ -92,7 +92,7 @@ vi.mock("./useMediaControls", () => ({
   useMediaControls: vi.fn(),
 }));
 
-const STREAM_URL = "http://127.0.0.1:45678/stream/cap-1/hh/sid-1/entry.m3u8";
+const STREAM_URL = "http://127.0.0.1:45678/stream/cap-1/v1/sid-1/entry.m3u8";
 
 function makeHhpandaTrack(): Track {
   return {
@@ -108,8 +108,7 @@ function makeHhpandaTrack(): Track {
       sources: [
         {
           sv: 1,
-          postId: "101",
-          href: "https://hhpanda.st/watch/a/tap-1-sv1.html",
+          id: "101",
         },
       ],
     },
@@ -124,7 +123,7 @@ beforeEach(() => {
   clearRestoreResume();
   setHhpandaGateEnabled(true);
   vi.mocked(invoke).mockImplementation((command: string) => {
-    if (command === "hhpanda_open_stream") {
+    if (command === "video_source_1_open_stream") {
       return Promise.resolve({
         url: STREAM_URL,
         engine: "pro",
@@ -162,11 +161,8 @@ describe("usePlayer — HHPanda resume without a Google token", () => {
     });
 
     expect(getValidToken).not.toHaveBeenCalled();
-    expect(invoke).toHaveBeenCalledWith("hhpanda_open_stream", {
-      postId: "101",
-      ep: "tap-1",
-      sv: 1,
-      quality: "4k",
+    expect(invoke).toHaveBeenCalledWith("video_source_1_open_stream", {
+      episodeId: "101", quality: "4k",
     });
     expect(usePlayerStore.getState().currentTrack?.streamUrl).toBe(STREAM_URL);
     expect(audioMock.playTrack).toHaveBeenCalledWith(

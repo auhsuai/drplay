@@ -22,23 +22,22 @@ function SieutamphimSearchRow({
     url: string;
     attempts: number;
   }>({ url: "", attempts: 0 });
-  const poster = show.poster?.trim() ?? "";
+  const hasCover = show.hasCover === true;
 
   useEffect(() => {
     if (initialCoverPath !== "") return;
-    if (poster === "") return;
+    if (!hasCover) return;
     let alive = true;
-    void ensureStpCoverCached(show.slug, poster).then((path) => {
+    void ensureStpCoverCached(show.slug).then((path) => {
       if (alive && path !== null && path.trim() !== "") setCoverPath(path);
     });
     return () => {
       alive = false;
     };
-  }, [initialCoverPath, show.slug, poster]);
+  }, [hasCover, initialCoverPath, show.slug]);
 
-  // CSP img-src has no remote sieutamphim host, so the row never points <img>
-  // at the remote poster: it shows the Link placeholder until the permanent
-  // local cover exists, then switches to the drplay protocol cover URL.
+  // The row shows the Link placeholder until the permanent local cover
+  // exists, then switches to the drplay protocol cover URL.
   const localUrl = coverPath !== "" ? stpCoverUrl(coverPath) : null;
   const failedAttempts =
     localUrl !== null && failedCover.url === localUrl

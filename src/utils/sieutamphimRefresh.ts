@@ -1,20 +1,24 @@
 import { captureError } from "./errorLog";
 import { isHhpandaGateEnabled } from "./hhpandaGate";
+import { isCanonicalStpShowId } from "./sourceIds";
 import { sieutamphimFetchShow, sieutamphimListShows } from "./sieutamphimApi";
 import {
   STP_SHOWS_SCOPE,
+  getStpShow,
   getStpSyncState,
+  markStpShowUnopenable,
   saveStpShow,
   saveStpShows,
   stpShowScope,
 } from "./sieutamphimIndex";
 
 export const STP_CACHE_TTL_MS = 30 * 60 * 1000;
-const LOG_SOURCE = "sieutamphimRefresh";
+const LOG_SOURCE = "video-source-2-refresh";
 
 export interface StpRefreshResult {
   ok: boolean;
   fetched: boolean;
+  reason?: "unopenable" | "open_failed" | undefined;
 }
 
 export interface StpRefreshOptions {
@@ -112,13 +116,27 @@ export function ensureStpShowFresh(
   if (!isHhpandaGateEnabled()) {
     return Promise.resolve({ ok: true, fetched: false });
   }
+  if (!isCanonicalStpShowId(slug)) {
+    return Promise.resolve({
+      ok: false,
+      fetched: false,
+      reason: "unopenable",
+    });
+  }
   const scope = stpShowScope(slug);
   const key = `${accountId}|${scope}`;
   return dedupe(key, async () => {
     const now = options.now ?? Date.now();
     let sync;
+    let row;
     try {
-      sync = await getStpSyncState(accountId, scope);
+      [row, sync] = await Promise.all([
+        getStpShow(accountId, slug),
+        getStpSyncState(accountId, scope),
+      ]);
+      if (row?.unopenable === true || row?.sourceUnavailable === true) {
+        return { ok: false, fetched: false, reason: "unopenable" };
+      }
     } catch {
       return { ok: false, fetched: false };
     }
@@ -129,7 +147,41 @@ export function ensureStpShowFresh(
       return { ok: true, fetched: false };
     }
     try {
-      const detail = await sieutamphimFetchShow(slug);
+      let detail;
+      try {
+        detail = await sieutamphimFetchShow(slug);
+      } catch (err: unknown) {
+        const kind = classifyError(err);
+        if (kind === "invalid_id_format") {
+          await markStpShowUnopenable(accountId, slug).catch(() => undefined);
+          logFailure("show-refresh-failed", err);
+          return { ok: false, fetched: false, reason: "unopenable" };
+        }
+        if (kind !== "unknown_show") throw err;
+        // Registry can be empty/unreadable after a restart while cached opaque
+        // IDs still exist. Re-run the catalog once to re-register/flush show
+        // IDs, then retry the same opaque ID at most once.
+        try {
+          await sieutamphimListShows();
+        } catch (refreshErr: unknown) {
+          logFailure("show-refresh-recover-failed", refreshErr);
+          return { ok: false, fetched: false, reason: "open_failed" };
+        }
+        try {
+          detail = await sieutamphimFetchShow(slug);
+        } catch (retryErr: unknown) {
+          const retryKind = classifyError(retryErr);
+          if (retryKind === "unknown_show" || retryKind === "invalid_id_format") {
+            await markStpShowUnopenable(accountId, slug).catch(() => undefined);
+          }
+          if (retryKind === "invalid_id_format") {
+            logFailure("show-refresh-failed", retryErr);
+            return { ok: false, fetched: false, reason: "unopenable" };
+          }
+          logFailure("show-refresh-failed", retryErr);
+          return { ok: false, fetched: false, reason: "open_failed" };
+        }
+      }
       if (!isHhpandaGateEnabled()) return { ok: true, fetched: false };
       await saveStpShow(accountId, detail);
       return { ok: true, fetched: true };

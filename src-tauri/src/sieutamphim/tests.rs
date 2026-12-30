@@ -50,6 +50,30 @@ fn decode_token(token: &str, size: u64) -> String {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn fetch_show_lookup_distinguishes_format_unknown_and_accepts_canonical() {
+    let id = crate::source_registry::register_stp_show("fetch-show-lookup-test", None, None);
+    assert!(super::lookup_stp_show(&id).is_ok());
+
+    let format = super::lookup_stp_show("vs2_0123456789abcdef")
+        .expect_err("legacy fallback id must be rejected");
+    assert_eq!(format.code, ErrorCode::InvalidIdFormat);
+    assert!(
+        format
+            .to_string()
+            .starts_with("invalid_id_format [show_id]"),
+        "format error={format}"
+    );
+
+    let unknown = super::lookup_stp_show("vs2_ffffffffffffffffffffffff")
+        .expect_err("canonical missing id must be unknown");
+    assert_eq!(unknown.code, ErrorCode::UnknownShowId);
+    assert!(
+        unknown.to_string().starts_with("unknown_show_id [show_id]"),
+        "unknown error={unknown}"
+    );
+}
+
+#[test]
 fn chunk_token_matches_poc_vector_for_1080p_episode() {
     let size = 1_198_831_499;
     let token = crypto::chunk_token(16_128_757, 5, size, 16_777_216, 0);
@@ -841,31 +865,61 @@ async fn base_resolution_uses_override_and_cache_before_network() {
 }
 
 #[tokio::test]
+async fn base_discovery_tries_live_seeds_before_portals() {
+    let transport = RoutingTransport::new(|req| match req.url.as_str() {
+        "https://www.sieutamphim.tech" => resp_html(SHOW_HTML),
+        other => transport_err(TransportErrorKind::Connect, &format!("unexpected {other}")),
+    });
+    let cache = BaseUrlCache::new();
+    let resolved = base_url::resolve_base_url_with(&transport, TEST_NO_DELAY, None, &cache)
+        .await
+        .expect("seed discovered");
+    assert_eq!(resolved, "https://www.sieutamphim.tech");
+    assert_eq!(transport.urls(), vec!["https://www.sieutamphim.tech"]);
+    assert_eq!(
+        cache.get(Instant::now()).as_deref(),
+        Some("https://www.sieutamphim.tech")
+    );
+}
+
+#[tokio::test]
 async fn base_discovery_parses_portal_verifies_signature_and_caches() {
     let transport = RoutingTransport::new(|req| match req.url.as_str() {
+        "https://www.sieutamphim.tech"
+        | "https://www.sieutamphim.cloud"
+        | "https://www.sieutamphim.art"
+        | "https://www.sieutamphim.site"
+        | "https://sieutamphim.site"
+        | "https://play.sieutamphim.top" => resp(403, "blocked"),
         "https://www.sieutamphim.pro/" => resp_html(PORTAL_HTML),
         "https://www.sieutamphim.site/" => resp(404, "missing"),
         "https://www.sieutamphim.pro" => resp_html("<html>fake portal mirror page</html>"),
-        "https://www.sieutamphim.tech" | "https://www.sieutamphim.tech/" => resp_html(SHOW_HTML),
+        "https://bin.sieutamphim.fun" => resp_html(SHOW_HTML),
         other => transport_err(TransportErrorKind::Connect, &format!("unexpected {other}")),
     });
     let cache = BaseUrlCache::new();
     let resolved = base_url::resolve_base_url_with(&transport, TEST_NO_DELAY, None, &cache)
         .await
         .expect("discovered");
-    assert_eq!(resolved, "https://www.sieutamphim.tech");
+    assert_eq!(resolved, "https://bin.sieutamphim.fun");
     assert_eq!(
         transport.urls(),
         vec![
+            "https://www.sieutamphim.tech",
+            "https://www.sieutamphim.cloud",
+            "https://www.sieutamphim.art",
+            "https://www.sieutamphim.site",
             "https://www.sieutamphim.pro/",
             "https://www.sieutamphim.site/",
             "https://www.sieutamphim.pro",
-            "https://www.sieutamphim.tech",
+            "https://sieutamphim.site",
+            "https://play.sieutamphim.top",
+            "https://bin.sieutamphim.fun",
         ]
     );
     assert_eq!(
         cache.get(Instant::now()).as_deref(),
-        Some("https://www.sieutamphim.tech")
+        Some("https://bin.sieutamphim.fun")
     );
 }
 
@@ -1499,8 +1553,8 @@ async fn fetch_show_rediscoveres_base_after_403_and_retries_once() {
     assert_eq!(urls[0], format!("{old_base}/xem-phim/{DRAGON_SLUG}/"));
     assert!(urls.contains(&"https://www.sieutamphim.tech".to_string()));
     assert!(urls.contains(&format!("{TEST_BASE}/xem-phim/{DRAGON_SLUG}/")));
-    // First request to old base (403) + 2 portal probes + base discovery + retry + episode.
-    assert_eq!(urls.len(), 6, "urls: {urls:?}");
+    // First request to old base (403) + seed discovery + retry + episode.
+    assert_eq!(urls.len(), 4, "urls: {urls:?}");
 }
 
 #[tokio::test]
@@ -2278,7 +2332,7 @@ fn stp_cover_module_has_no_delete_directory_logic() {
 }
 
 // ---------------------------------------------------------------------------
-// S5b: incremental sitemap updates tests (sieutamphim_fetch_updates)
+// S5b: incremental sitemap updates tests (video_source_2_fetch_updates)
 // ---------------------------------------------------------------------------
 
 fn sitemap_updates_transport() -> ScriptedTransport {

@@ -48,7 +48,7 @@ describe("sieutamphim virtual root helpers", () => {
       },
     });
     expect(STP_ROOT_ID).toBe("sieutamphim");
-    expect(STP_ROOT_NAME).toBe("Siêu Tầm Phim");
+    expect(STP_ROOT_NAME).toBe("Video source 2");
     expect(isStpRoot(root)).toBe(true);
     expect(isStpRoot(GOOGLE_ROOT)).toBe(false);
   });

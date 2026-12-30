@@ -30,8 +30,6 @@ describe("sieutamphimMapping", () => {
       accountId: ACCOUNT,
       slug: "show-a",
       title: "Show A",
-      url: "/xem-phim/show-a/",
-      poster: "/posters/a.webp",
       lastmod: "2026-12-01",
       updatedAt: 1,
     };
@@ -149,8 +147,6 @@ describe("sieutamphimMapping", () => {
       accountId: ACCOUNT,
       slug: "show-a",
       title: "Show A",
-      url: "/xem-phim/show-a/",
-      poster: "/posters/a.webp",
       coverPath: "C:\\data\\stp-covers\\show-a.webp",
       updatedAt: 1,
     };
@@ -161,5 +157,37 @@ describe("sieutamphimMapping", () => {
     expect(
       stpShowToDriveItem({ ...row, coverPath: "   " }).coverUrl,
     ).toBeUndefined();
+  });
+
+  it("marks fallback-id and unopenable episode rows as sourceUnavailable on the track", () => {
+    const [fallback] = groupStpEpisodeRows([
+      episodeRow("1", { showSlug: "vs2_0123456789abcdef" }),
+    ]);
+    if (fallback === undefined) throw new Error("missing fallback display");
+    const fallbackItem = stpEpisodeToDriveItem(
+      fallback,
+      "stp-show:vs2_0123456789abcdef",
+      "Show Fallback",
+    );
+    expect(fallbackItem.trackInfo?.sourceUnavailable).toBe(true);
+    expect(fallbackItem.trackInfo?.stp?.ep).toBe("1");
+
+    const canonical = "vs2_aaaaaaaaaaaaaaaaaaaaaaaa";
+    const [unopenable] = groupStpEpisodeRows([
+      episodeRow("2", { showSlug: canonical, unopenable: true }),
+    ]);
+    if (unopenable === undefined) throw new Error("missing unopenable display");
+    expect(
+      stpEpisodeToDriveItem(unopenable, `stp-show:${canonical}`, "Show A")
+        .trackInfo?.sourceUnavailable,
+    ).toBe(true);
+
+    const [normal] = groupStpEpisodeRows([
+      episodeRow("3", { showSlug: canonical }),
+    ]);
+    if (normal === undefined) throw new Error("missing normal display");
+    expect(
+      stpEpisodeToDriveItem(normal, `stp-show:${canonical}`, "Show A").trackInfo,
+    ).not.toHaveProperty("sourceUnavailable");
   });
 });

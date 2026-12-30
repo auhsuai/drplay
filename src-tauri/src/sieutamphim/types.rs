@@ -110,3 +110,40 @@ pub struct StpSearchResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thumb: Option<String>,
 }
+
+// ---------------------------------------------------------------------------
+// Webview-facing DTOs: opaque IDs only, no source URLs/paths/slugs.
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StpShowSummaryView {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lastmod: Option<String>,
+    #[serde(default)]
+    pub has_cover: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StpShowDetailView {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_ep: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub servers: Vec<String>,
+    #[serde(default)]
+    pub has_cover: bool,
+    pub episodes: Vec<StpEpisode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StpUpdatesPageView {
+    pub shows: Vec<StpShowSummaryView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_modified: Option<String>,
+}

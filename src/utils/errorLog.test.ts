@@ -953,6 +953,18 @@ describe("errorLog redaction — harmless text and robustness", () => {
     expect(first.message).toContain("video-source-1");
   });
 
+  it("keeps neutral video-source-2 flow prefixes unchanged", () => {
+    for (const message of [
+      "video-source-2-open-stream-failed:unknown_show_id",
+      "video-source-2-resume-fail: source_unavailable",
+      "session-restore-video-source-2-fail: invalid_id_format",
+      "video-source-2-fetch-show-failed:invalid_id_format",
+    ]) {
+      expect(sanitizeString(message)).toBe(message);
+      expect(message.toLowerCase()).not.toContain("stp-");
+    }
+  });
+
   it("export re-sanitizes stale DB entries containing source URLs", async () => {
     const ts = new Date(2024, 4, 6, 12, 0, 0).getTime();
     await db.errorLogs.add({

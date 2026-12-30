@@ -121,7 +121,6 @@ export function SportsMatchDetail({
   const eligible = row != null && isSportsSourcesFetchable(row, now);
   const sourcesState = useSportsMatchSources(
     gateEnabled ? matchId : null,
-    row?.footybiteUrl,
     eligible,
   );
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);

@@ -1,4 +1,15 @@
+import { drplayProtocolUrl } from "./drplayProtocol";
 import { SPORTS_PRELIVE_WINDOW_MS, type SportsLedState } from "./sportsFormat";
+
+const SPORTS_LOGO_ID_PATTERN = /^sl_[A-Za-z0-9_-]{8,128}$/;
+
+/** Local protocol URL for an opaque team badge/flag token; undefined when absent. */
+export function sportsLogoUrl(logoId: string | undefined): string | undefined {
+  if (logoId === undefined || !SPORTS_LOGO_ID_PATTERN.test(logoId)) {
+    return undefined;
+  }
+  return drplayProtocolUrl(`sports-logo?team=${encodeURIComponent(logoId)}`);
+}
 
 export interface SportsStreamSource {
   id: string;

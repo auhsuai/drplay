@@ -21,18 +21,17 @@ const mockedSearch = vi.mocked(hhpandaSearchShows);
 const ACCOUNT = "me@example.com";
 
 function show(slug: string, title = slug): HhpandaShowSummary {
-  return { slug, title, url: `https://hhpanda.st/${slug}` };
+  return { slug, title };
 }
 
 function cachedShow(
   overrides: Partial<HhpandaShowRow> & Pick<HhpandaShowRow, "slug" | "title">,
 ): HhpandaShowRow {
-  const { slug, title, url, ...rest } = overrides;
+  const { slug, title, ...rest } = overrides;
   return {
     accountId: ACCOUNT,
     slug,
     title,
-    url: url ?? `https://hhpanda.st/${slug}`,
     updatedAt: 1,
     ...rest,
   };
@@ -297,8 +296,6 @@ describe("useHhpandaSearch local-first cache search", () => {
         cachedShow({
           slug: "tien-nghich",
           title: "Tiên Nghịch",
-          postId: 17625,
-          thumbnail: "https://img/tien-nghich.jpg",
           modified: "2026-10-04T17:09:34",
         }),
       );
@@ -310,9 +307,6 @@ describe("useHhpandaSearch local-first cache search", () => {
             {
               slug: "tien-nghich",
               title: "Tiên Nghịch",
-              url: "https://hhpanda.st/tien-nghich",
-              postId: 17625,
-              thumbnail: "https://img/tien-nghich.jpg",
               modified: "2026-10-04T17:09:34",
             },
           ],

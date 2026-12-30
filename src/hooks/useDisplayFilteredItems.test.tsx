@@ -576,7 +576,7 @@ describe("HHPanda gate filtering with no active display filter", () => {
     hhpanda: {
       slug: "tien-nghich",
       ep: "tap-1",
-      sources: [{ sv: 1, postId: "1", href: "https://hhpanda.st/x" }],
+      sources: [{ sv: 1, id: "1" }],
     },
   };
   const driveTrack: Track = {

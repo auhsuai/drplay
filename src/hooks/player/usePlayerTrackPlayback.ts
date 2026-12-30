@@ -378,7 +378,10 @@ export function usePlayerTrackPlayback(
               return;
             }
             finishPlaybackTimeline("error");
-            void logUsePlayer("warn", `stp-play-fail: ${errMsg(e)}`);
+            void logUsePlayer(
+              "warn",
+              `video-source-2-play-fail: ${errMsg(e)}`,
+            );
             showErrorToast(t(stpPlaybackMessageKey(e)));
             if (isCurrentAttempt(signal)) setIsDownloading(false);
             return;

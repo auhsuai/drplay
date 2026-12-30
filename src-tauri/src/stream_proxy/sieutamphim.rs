@@ -1,11 +1,11 @@
 //! sieutamphim stream relay route (`stp/`) of the localhost proxy.
 //!
-//! - hx: `GET/HEAD /stream/{capability}/stp/{sid}/video.mp4` is a virtual MP4
+//! - hx: `GET/HEAD /stream/{capability}/v2/{sid}/video.mp4` is a virtual MP4
 //!   assembled on demand from the Abyss v5 chunk API (`/sora/<size>/<token>`).
 //!   Byte ranges are mapped to chunk-relative upstream ranges and streamed
 //!   chunk by chunk, so Range/seek across chunk boundaries works without
 //!   buffering the whole file.
-//! - kp: `GET /stream/{capability}/stp/{sid}/entry.m3u8` returns the media
+//! - kp: `GET /stream/{capability}/v2/{sid}/entry.m3u8` returns the media
 //!   playlist with every remote URI rewritten to a local relay path;
 //!   `.../seg/{index}` (plus `key`/`map` passthrough) proxies one resource
 //!   with `Range` forwarding and a forced content type.
@@ -47,8 +47,37 @@ const MAX_PLAYLIST_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SID_LEN: usize = 64;
 const MAX_HOST_LEN: usize = 128;
 /// Bounded attempts per chunk piece. Each attempt rotates to the next service
-/// host, so transient errors/5xx/timeouts fail over across hosts.
-const MAX_CHUNK_ATTEMPTS: usize = 4;
+/// host, so transient errors/5xx/timeouts fail over across hosts. T9 showed
+/// several consecutive slow hosts in the rotation window, so 8 attempts gives
+/// the failover chain a chance to reach a healthy host while staying finite.
+pub(crate) const MAX_CHUNK_ATTEMPTS: usize = 8;
+/// hx watchdog: minimum sustained throughput for one chunk piece. T9 1080p
+/// needs ~0.304 MB/s (2.432 Mbps); bad CDN chunks trickled at 0.03-0.67 MB/s
+/// while healthy hosts did 4.87-48.78 MB/s. ~1 MiB/s keeps ~3.4x headroom over
+/// the required bitrate and still catches the observed slow range.
+const HX_CHUNK_MIN_THROUGHPUT_BYTES_PER_SEC: u64 = 1024 * 1024;
+/// Window over which the average hx throughput is evaluated. Long enough to
+/// ignore a short burst/latency, short enough to fail over before mpv's 60s
+/// cache drains.
+const HX_CHUNK_THROUGHPUT_WINDOW: Duration = Duration::from_secs(5);
+/// Tiny/nearly-complete pieces finish instead of failing over under the
+/// watchdog: aborting the tail of a 16 MiB chunk saves no meaningful time.
+const HX_CHUNK_WATCHDOG_MIN_REMAINING_BYTES: u64 = 256 * 1024;
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HxWatchdogConfig {
+    pub(crate) window: Duration,
+    pub(crate) min_bytes_per_sec: u64,
+    pub(crate) min_remaining_bytes: u64,
+}
+
+impl HxWatchdogConfig {
+    const PRODUCTION: Self = Self {
+        window: HX_CHUNK_THROUGHPUT_WINDOW,
+        min_bytes_per_sec: HX_CHUNK_MIN_THROUGHPUT_BYTES_PER_SEC,
+        min_remaining_bytes: HX_CHUNK_WATCHDOG_MIN_REMAINING_BYTES,
+    };
+}
 /// Retries after the initial attempt for kp upstream GETs (timeout/429/5xx).
 const MAX_UPSTREAM_RETRIES: usize = 2;
 const MAX_REDIRECTS: usize = 5;
@@ -171,6 +200,7 @@ pub(crate) struct SieutamphimStreamHub {
     ttl: Duration,
     max_sessions: usize,
     chunk_url: ChunkUrlBuilder,
+    watchdog: HxWatchdogConfig,
 }
 
 impl SieutamphimStreamHub {
@@ -189,6 +219,15 @@ impl SieutamphimStreamHub {
         max_sessions: usize,
         chunk_url: ChunkUrlBuilder,
     ) -> Result<Arc<Self>, String> {
+        Self::with_options_and_watchdog(ttl, max_sessions, chunk_url, HxWatchdogConfig::PRODUCTION)
+    }
+
+    fn with_options_and_watchdog(
+        ttl: Duration,
+        max_sessions: usize,
+        chunk_url: ChunkUrlBuilder,
+        watchdog: HxWatchdogConfig,
+    ) -> Result<Arc<Self>, String> {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::limited(MAX_REDIRECTS))
             .connect_timeout(CONNECT_TIMEOUT)
@@ -202,6 +241,7 @@ impl SieutamphimStreamHub {
             ttl,
             max_sessions: max_sessions.max(1),
             chunk_url,
+            watchdog,
         }))
     }
 
@@ -212,6 +252,16 @@ impl SieutamphimStreamHub {
         chunk_url: ChunkUrlBuilder,
     ) -> Result<Arc<Self>, String> {
         Self::with_options(ttl, max_sessions, chunk_url)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_test_chunk_url_and_watchdog(
+        ttl: Duration,
+        max_sessions: usize,
+        chunk_url: ChunkUrlBuilder,
+        watchdog: HxWatchdogConfig,
+    ) -> Result<Arc<Self>, String> {
+        Self::with_options_and_watchdog(ttl, max_sessions, chunk_url, watchdog)
     }
 
     /// Registers a session built purely from a server-side resolve result and
@@ -225,7 +275,7 @@ impl SieutamphimStreamHub {
         capability: &str,
     ) -> Result<StpStreamHandle, String> {
         let sid = uuid::Uuid::new_v4().simple().to_string();
-        let prefix = format!("/stream/{capability}/stp/{sid}");
+        let prefix = format!("/stream/{capability}/v2/{sid}");
         let (entry_file, body) = match resolved.engine.as_str() {
             "hx" => (HX_ENTRY, SessionBody::Hx(build_hx_session(resolved)?)),
             "kp" => (
@@ -356,12 +406,15 @@ impl SieutamphimStreamHub {
         let start_url = parse_playlist_url(raw)?;
         let (playlist_url, text) = self.fetch_playlist(&start_url).await?;
         let (playlist_url, text) = if is_master_playlist(&text) {
-            let variant_ref = first_variant_uri(&text)
-                .ok_or_else(|| "video-source-2 kp: master playlist has no variant uri".to_string())?;
+            let variant_ref = first_variant_uri(&text).ok_or_else(|| {
+                "video-source-2 kp: master playlist has no variant uri".to_string()
+            })?;
             let variant_url = resolve_kp_media_url(&playlist_url, variant_ref)?;
             let (final_url, variant_text) = self.fetch_playlist(&variant_url).await?;
             if is_master_playlist(&variant_text) {
-                return Err("video-source-2 kp: nested master playlist is not supported".to_string());
+                return Err(
+                    "video-source-2 kp: nested master playlist is not supported".to_string()
+                );
             }
             (final_url, variant_text)
         } else {
@@ -421,8 +474,9 @@ impl SieutamphimStreamHub {
                         let body =
                             read_limited_body(response, MAX_PLAYLIST_BYTES, PLAYLIST_TIMEOUT)
                                 .await?;
-                        let text = String::from_utf8(body)
-                            .map_err(|_| "video-source-2 kp playlist body is not utf-8".to_string())?;
+                        let text = String::from_utf8(body).map_err(|_| {
+                            "video-source-2 kp playlist body is not utf-8".to_string()
+                        })?;
                         return Ok((final_url, text));
                     }
                 }
@@ -502,8 +556,8 @@ fn parse_index(raw: &str) -> Option<usize> {
 }
 
 fn parse_playlist_url(raw: &str) -> Result<Url, String> {
-    let url =
-        Url::parse(raw.trim()).map_err(|_| "video-source-2 kp: invalid playlist url".to_string())?;
+    let url = Url::parse(raw.trim())
+        .map_err(|_| "video-source-2 kp: invalid playlist url".to_string())?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
         return Err(format!(
             "video-source-2 kp: refusing playlist scheme {:?}",
@@ -961,7 +1015,9 @@ struct FetchedPiece {
     skip: u64,
     /// Exact number of bytes this piece must contribute to the client body.
     take: u64,
-    next_offset: u64,
+    attempts_used: usize,
+    /// Log-safe host alias for failover warnings.
+    target: String,
 }
 
 async fn fetch_chunk_piece(
@@ -971,6 +1027,7 @@ async fn fetch_chunk_piece(
     headers_timeout: Duration,
     retry: RetryPolicy,
     short_sid: &str,
+    start_attempt: usize,
 ) -> Result<FetchedPiece, (u16, String)> {
     let token = chunk_token(
         session.md5_id,
@@ -985,7 +1042,14 @@ async fn fetch_chunk_piece(
     let mut last_status = 502u16;
     let mut last_message =
         "video-source-2 upstream chunk request failed without a response".to_string();
-    for attempt in 0..MAX_CHUNK_ATTEMPTS {
+    if start_attempt >= MAX_CHUNK_ATTEMPTS {
+        return Err((
+            502,
+            format!("video-source-2 chunk {} has no attempts left", piece.idx),
+        ));
+    }
+    let mut attempt = start_attempt;
+    while attempt < MAX_CHUNK_ATTEMPTS {
         let host = &session.hosts[(start_index + attempt) % host_count];
         let url = (hub.chunk_url)(host, session.size, &token);
         let target = chunk_target(host);
@@ -1032,7 +1096,8 @@ async fn fetch_chunk_piece(
                         upstream: response,
                         skip,
                         take,
-                        next_offset: piece.next_offset,
+                        attempts_used: attempt + 1,
+                        target,
                     });
                 }
                 let code = status.as_u16();
@@ -1056,7 +1121,8 @@ async fn fetch_chunk_piece(
         if last_attempt {
             break;
         }
-        sleep_retry_backoff(&retry, attempt).await;
+        sleep_retry_backoff(&retry, attempt - start_attempt).await;
+        attempt += 1;
     }
     Err((last_status, last_message))
 }
@@ -1119,6 +1185,7 @@ async fn handle_hx_video(
         headers_timeout,
         context.retry,
         short_sid,
+        0,
     )
     .await
     {
@@ -1140,13 +1207,8 @@ async fn handle_hx_video(
         short_sid: short_sid.to_string(),
         session,
         end: byte_range.end,
-        next_offset: first.next_offset,
-        current: Some(ActivePiece {
-            stream: Box::pin(first.upstream.bytes_stream()),
-            skip: first.skip,
-            remaining: first.take,
-            idx: first_piece.idx,
-        }),
+        next_offset: first_piece.next_offset,
+        current: Some(ActivePiece::new(first, first_piece)),
         finished: false,
     };
     builder
@@ -1158,7 +1220,72 @@ struct ActivePiece {
     stream: Pin<Box<dyn Stream<Item = Result<Bytes, reqwest::Error>> + Send>>,
     skip: u64,
     remaining: u64,
-    idx: u64,
+    /// Range currently being served; on failover this becomes the remaining
+    /// sub-range of the same chunk.
+    piece: ChunkPiece,
+    attempts_used: usize,
+    target: String,
+    window_start: Instant,
+    window_bytes: u64,
+}
+
+impl ActivePiece {
+    fn new(fetched: FetchedPiece, piece: ChunkPiece) -> Self {
+        Self {
+            stream: Box::pin(fetched.upstream.bytes_stream()),
+            skip: fetched.skip,
+            remaining: fetched.take,
+            piece,
+            attempts_used: fetched.attempts_used,
+            target: fetched.target,
+            window_start: Instant::now(),
+            window_bytes: 0,
+        }
+    }
+
+    fn take(&self) -> u64 {
+        self.piece.intra_end - self.piece.intra_start + 1
+    }
+
+    fn emitted(&self) -> u64 {
+        self.take().saturating_sub(self.remaining)
+    }
+
+    fn can_failover(&self) -> bool {
+        self.attempts_used < MAX_CHUNK_ATTEMPTS
+    }
+
+    fn watchdog_active(&self, config: &HxWatchdogConfig) -> bool {
+        self.can_failover() && self.remaining > config.min_remaining_bytes
+    }
+
+    /// True when the current window fell below the throughput floor. A
+    /// healthy completed window resets in place and returns false.
+    fn watchdog_tripped(&mut self, config: &HxWatchdogConfig, now: Instant) -> bool {
+        if !self.watchdog_active(config) {
+            return false;
+        }
+        let elapsed = now.saturating_duration_since(self.window_start);
+        if elapsed < config.window {
+            return false;
+        }
+        let required = (config.min_bytes_per_sec as u128 * elapsed.as_millis() as u128) / 1000;
+        if (self.window_bytes as u128) < required {
+            return true;
+        }
+        self.window_start = now;
+        self.window_bytes = 0;
+        false
+    }
+
+    fn next_wait_limit(&self, config: &HxWatchdogConfig, idle_timeout: Duration) -> Duration {
+        if !self.watchdog_active(config) {
+            return idle_timeout;
+        }
+        let deadline = self.window_start + config.window;
+        let until_deadline = deadline.saturating_duration_since(Instant::now());
+        idle_timeout.min(until_deadline.max(Duration::from_millis(1)))
+    }
 }
 
 struct HxStreamState {
@@ -1172,6 +1299,59 @@ struct HxStreamState {
     next_offset: u64,
     current: Option<ActivePiece>,
     finished: bool,
+}
+
+/// Drops the failed upstream body and retries only the bytes not yet emitted,
+/// rotating to the next host within the bounded attempt budget.
+async fn failover_hx_piece(
+    hub: &Arc<SieutamphimStreamHub>,
+    session: &HxSession,
+    retry: RetryPolicy,
+    headers_timeout: Duration,
+    short_sid: &str,
+    active: ActivePiece,
+    reason: &str,
+) -> Result<ActivePiece, (u16, String)> {
+    let emitted = active.emitted();
+    let resume_piece = ChunkPiece {
+        idx: active.piece.idx,
+        intra_start: active.piece.intra_start + emitted,
+        intra_end: active.piece.intra_end,
+        next_offset: active.piece.next_offset,
+    };
+    let attempts_used = active.attempts_used;
+    let failed_target = active.target.clone();
+    // Dropping the ActivePiece closes the upstream response/connection before
+    // the next host request starts.
+    drop(active);
+    if attempts_used >= MAX_CHUNK_ATTEMPTS {
+        log::warn!(
+            "[stream_proxy] video-source-2 chunk {}: body failure on final attempt {attempts_used}/{MAX_CHUNK_ATTEMPTS} from {failed_target} after {emitted} bytes: {reason}",
+            resume_piece.idx
+        );
+        return Err((
+            502,
+            format!(
+                "video-source-2 chunk {} failed after {MAX_CHUNK_ATTEMPTS} attempts: {reason}",
+                resume_piece.idx
+            ),
+        ));
+    }
+    log::warn!(
+        "[stream_proxy] video-source-2 chunk {}: failover after {reason} from {failed_target} after {emitted} bytes (attempt {attempts_used}/{MAX_CHUNK_ATTEMPTS} failed)",
+        resume_piece.idx
+    );
+    let fetched = fetch_chunk_piece(
+        hub,
+        session,
+        &resume_piece,
+        headers_timeout,
+        retry,
+        short_sid,
+        attempts_used,
+    )
+    .await?;
+    Ok(ActivePiece::new(fetched, resume_piece))
 }
 
 fn hx_stream_body(state: HxStreamState) -> ProxyBody {
@@ -1192,17 +1372,13 @@ fn hx_stream_body(state: HxStreamState) -> ProxyBody {
                     state.headers_timeout,
                     state.retry,
                     &state.short_sid,
+                    0,
                 )
                 .await
                 {
                     Ok(fetched) => {
-                        state.next_offset = fetched.next_offset;
-                        state.current = Some(ActivePiece {
-                            stream: Box::pin(fetched.upstream.bytes_stream()),
-                            skip: fetched.skip,
-                            remaining: fetched.take,
-                            idx: piece.idx,
-                        });
+                        state.next_offset = piece.next_offset;
+                        state.current = Some(ActivePiece::new(fetched, piece));
                     }
                     Err((code, message)) => {
                         log::warn!(
@@ -1223,78 +1399,103 @@ fn hx_stream_body(state: HxStreamState) -> ProxyBody {
             let Some(mut active) = state.current.take() else {
                 continue;
             };
-            match tokio::time::timeout(state.idle_timeout, active.stream.next()).await {
+            let watchdog = state.hub.watchdog;
+            let wait_limit = active.next_wait_limit(&watchdog, state.idle_timeout);
+            let failure: String;
+            match tokio::time::timeout(wait_limit, active.stream.next()).await {
                 Err(_elapsed) => {
-                    log::warn!(
-                        "[stream_proxy] video-source-2 session {} chunk {}: upstream body idle for {:?} — aborting",
-                        state.short_sid,
-                        active.idx,
-                        state.idle_timeout
-                    );
-                    state.finished = true;
-                    return Some((
-                        Err(io::Error::new(
-                            io::ErrorKind::TimedOut,
-                            format!(
-                                "video-source-2 upstream body idle for {:?}",
-                                state.idle_timeout
-                            ),
-                        )),
-                        state,
-                    ));
-                }
-                Ok(None) => {
-                    if active.remaining > 0 {
-                        log::warn!(
-                            "[stream_proxy] video-source-2 session {} chunk {}: upstream body ended {} bytes early — aborting",
-                            state.short_sid,
-                            active.idx,
-                            active.remaining
-                        );
-                        state.finished = true;
-                        return Some((
-                            Err(io::Error::other(format!(
-                                "video-source-2 upstream chunk truncated ({} bytes short)",
-                                active.remaining
-                            ))),
-                            state,
-                        ));
-                    }
-                    continue;
-                }
-                Ok(Some(Err(body_error))) => {
-                    let message =
-                        redact_urls(format!("video-source-2 upstream body error: {body_error}"));
-                    log::warn!(
-                        "[stream_proxy] video-source-2 session {} chunk {}: {message}",
-                        state.short_sid,
-                        active.idx
-                    );
-                    state.finished = true;
-                    return Some((Err(io::Error::other(message)), state));
-                }
-                Ok(Some(Ok(mut chunk))) => {
-                    if active.skip > 0 {
-                        let skip = active.skip;
-                        if chunk.len() as u64 <= skip {
-                            active.skip -= chunk.len() as u64;
+                    let now = Instant::now();
+                    if active.watchdog_active(&watchdog)
+                        && now.saturating_duration_since(active.window_start) >= watchdog.window
+                    {
+                        if active.watchdog_tripped(&watchdog, now) {
+                            failure = format!(
+                                "throughput below {} B/s over {:?}",
+                                watchdog.min_bytes_per_sec, watchdog.window
+                            );
+                        } else {
+                            // The window had enough bytes; re-arm and keep waiting.
                             state.current = Some(active);
                             continue;
                         }
-                        chunk = chunk.slice(skip as usize..);
-                        active.skip = 0;
-                    }
-                    let emit_len = (chunk.len() as u64).min(active.remaining);
-                    let frame_bytes = if emit_len < chunk.len() as u64 {
-                        chunk.slice(..emit_len as usize)
                     } else {
-                        chunk
-                    };
-                    active.remaining -= emit_len;
-                    if active.remaining > 0 {
-                        state.current = Some(active);
+                        failure = format!("upstream body idle for {:?}", state.idle_timeout);
                     }
-                    return Some((Ok(Frame::data(frame_bytes)), state));
+                }
+                Ok(None) => {
+                    if active.remaining > 0 {
+                        failure = format!("upstream body ended {} bytes early", active.remaining);
+                    } else {
+                        continue;
+                    }
+                }
+                Ok(Some(Err(body_error))) => {
+                    failure =
+                        redact_urls(format!("video-source-2 upstream body error: {body_error}"));
+                }
+                Ok(Some(Ok(mut chunk))) => {
+                    let received =
+                        (chunk.len() as u64).min(active.skip.saturating_add(active.remaining));
+                    active.window_bytes = active.window_bytes.saturating_add(received);
+                    let now = Instant::now();
+                    let watchdog_due = active.watchdog_active(&watchdog)
+                        && now.saturating_duration_since(active.window_start) >= watchdog.window;
+                    if watchdog_due && active.watchdog_tripped(&watchdog, now) {
+                        failure = format!(
+                            "throughput below {} B/s over {:?}",
+                            watchdog.min_bytes_per_sec, watchdog.window
+                        );
+                    } else {
+                        if active.skip > 0 {
+                            let skip = active.skip;
+                            if chunk.len() as u64 <= skip {
+                                active.skip -= chunk.len() as u64;
+                                state.current = Some(active);
+                                continue;
+                            }
+                            chunk = chunk.slice(skip as usize..);
+                            active.skip = 0;
+                        }
+                        let emit_len = (chunk.len() as u64).min(active.remaining);
+                        let frame_bytes = if emit_len < chunk.len() as u64 {
+                            chunk.slice(..emit_len as usize)
+                        } else {
+                            chunk
+                        };
+                        active.remaining -= emit_len;
+                        if active.remaining > 0 {
+                            state.current = Some(active);
+                        }
+                        return Some((Ok(Frame::data(frame_bytes)), state));
+                    }
+                }
+            }
+            let failed_idx = active.piece.idx;
+            match failover_hx_piece(
+                &state.hub,
+                &state.session,
+                state.retry,
+                state.headers_timeout,
+                &state.short_sid,
+                active,
+                &failure,
+            )
+            .await
+            {
+                Ok(next) => {
+                    state.current = Some(next);
+                }
+                Err((code, message)) => {
+                    log::warn!(
+                        "[stream_proxy] video-source-2 chunk {failed_idx}: body failover exhausted ({code}): {message}"
+                    );
+                    state.finished = true;
+                    return Some((
+                        Err(io::Error::other(format!(
+                            "video-source-2 upstream chunk failed: {message}"
+                        ))),
+                        state,
+                    ));
                 }
             }
         }
@@ -1432,7 +1633,9 @@ async fn fetch_kp_upstream(
                 if attempt >= MAX_UPSTREAM_RETRIES {
                     return Err((
                         504,
-                        format!("video-source-2 upstream did not respond within {headers_timeout:?}"),
+                        format!(
+                            "video-source-2 upstream did not respond within {headers_timeout:?}"
+                        ),
                     ));
                 }
                 log::warn!(
@@ -1443,8 +1646,9 @@ async fn fetch_kp_upstream(
                 true
             }
             Ok(Err(send_error)) => {
-                let detail =
-                    redact_urls(format!("video-source-2 upstream request failed: {send_error}"));
+                let detail = redact_urls(format!(
+                    "video-source-2 upstream request failed: {send_error}"
+                ));
                 if attempt >= MAX_UPSTREAM_RETRIES {
                     return Err((502, detail));
                 }
@@ -1496,8 +1700,9 @@ fn kp_relay_body(
                 match tokio::time::timeout(idle_timeout, stream.next()).await {
                     Ok(Some(Ok(chunk))) => Some((Ok(Frame::data(chunk)), (stream, false))),
                     Ok(Some(Err(body_error))) => {
-                        let message =
-                            redact_urls(format!("video-source-2 upstream body error: {body_error}"));
+                        let message = redact_urls(format!(
+                            "video-source-2 upstream body error: {body_error}"
+                        ));
                         log::warn!(
                         "[stream_proxy] video-source-2 session {short_sid} kp {}/{index}: {message}",
                         kind.route_name()

@@ -57,8 +57,12 @@ describe("sports i18n parity", () => {
         expect(String(value).trim()).not.toBe("");
       }
       expect(locale.drive.source_sports.trim()).not.toBe("");
-      expect(locale.drive.source_hhpanda).toBe("HHPanda");
-      expect(locale.drive.source_sieutamphim.trim()).not.toBe("");
+      expect(locale.drive.source_hhpanda).toBe(
+        locale === en ? "Video source 1" : "Nguồn video 1",
+      );
+      expect(locale.drive.source_sieutamphim).toBe(
+        locale === en ? "Video source 2" : "Nguồn video 2",
+      );
     }
   });
 });

@@ -29,14 +29,11 @@ export function __resetSportsMatchSourcesForTests(): void {
   sourcesInFlight.clear();
 }
 
-function requestSources(
-  matchId: string,
-  footybiteUrl: string | undefined,
-): Promise<SportsMatchSources> {
+function requestSources(matchId: string): Promise<SportsMatchSources> {
   const existing = sourcesInFlight.get(matchId);
   if (existing !== undefined) return existing.promise;
   const entry: InFlightSources = {
-    promise: sportsMatchSources(matchId, footybiteUrl).then((data) => {
+    promise: sportsMatchSources(matchId).then((data) => {
       sourcesCache.set(matchId, data);
       return data;
     }),
@@ -74,12 +71,11 @@ const IDLE_STATE: SourcesState = {
  */
 export function useSportsMatchSources(
   matchId: string | null,
-  footybiteUrl: string | undefined,
   eligible: boolean,
 ): SportsMatchSourcesView {
   const gateEnabled = useHhpandaGateEnabled();
   const active = gateEnabled && matchId !== null && eligible;
-  const key = active ? `${matchId}|${footybiteUrl ?? ""}` : null;
+  const key = active ? matchId : null;
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<SourcesState>(IDLE_STATE);
 
@@ -94,7 +90,7 @@ export function useSportsMatchSources(
       pending: cached !== null ? "refresh" : "initial",
       error: false,
     });
-    void requestSources(matchId, footybiteUrl)
+    void requestSources(matchId)
       .then((data) => {
         if (!alive) return;
         setState({ key, data, pending: "idle", error: false });
@@ -109,7 +105,7 @@ export function useSportsMatchSources(
         });
       });
     const timer = setInterval(() => {
-      void requestSources(matchId, footybiteUrl)
+      void requestSources(matchId)
         .then((data) => {
           if (!alive) return;
           setState({ key, data, pending: "idle", error: false });
@@ -128,13 +124,13 @@ export function useSportsMatchSources(
       alive = false;
       clearInterval(timer);
     };
-  }, [active, attempt, footybiteUrl, key, matchId]);
+  }, [active, attempt, key, matchId]);
 
   const refreshNow = useCallback(() => {
     if (!active || key === null) return;
     const cached = sourcesCache.get(matchId) ?? null;
     setState({ key, data: cached, pending: "refresh", error: false });
-    void requestSources(matchId, footybiteUrl)
+    void requestSources(matchId)
       .then((data) => {
         setState((prev) =>
           prev.key !== key
@@ -154,7 +150,7 @@ export function useSportsMatchSources(
               },
         );
       });
-  }, [active, footybiteUrl, key, matchId]);
+  }, [active, key, matchId]);
 
   const retry = useCallback(() => {
     if (!active) return;

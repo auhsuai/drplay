@@ -309,16 +309,64 @@ pub(crate) async fn resolve_base_url_with<T: StpTransport>(
     discover_base_url(transport, retry, cache).await
 }
 
-/// Probes portal pages + seeds, verifies the site signature and caches the
-/// first working base. Never trusts HTTP 200 alone.
+async fn probe_candidate<T: StpTransport>(
+    transport: &T,
+    retry: RetryPolicy,
+    cache: &BaseUrlCache,
+    candidate: &str,
+) -> Option<String> {
+    let req = HttpRequest::get(candidate).header("Accept", HTML_ACCEPT);
+    match send_with_retry(transport, &req, retry).await {
+        Ok(response) if response.is_success() => {
+            let html = response.body_text();
+            if is_stp_signature(&html) {
+                let base = final_verified_base(candidate, &response);
+                cache.store_at(&base, Instant::now());
+                log::info!(
+                    "[video-source-2] base-url resolved source={}",
+                    crate::log_redaction::redact_url(&base)
+                );
+                return Some(base);
+            }
+            log::warn!("[video-source-2] base-url candidate failed signature check");
+        }
+        Ok(response) => log::warn!(
+            "[video-source-2] base-url candidate HTTP {} (http-status)",
+            response.status
+        ),
+        Err(error) => log::warn!(
+            "[video-source-2] base-url candidate failed ({}): {error}",
+            error.class()
+        ),
+    }
+    None
+}
+
+/// Probes seeds first (live mirrors), then portal pages and their candidates as
+/// fallback, verifies the site signature and caches the first working base.
+/// Never trusts HTTP 200 alone.
 pub(crate) async fn discover_base_url<T: StpTransport>(
     transport: &T,
     retry: RetryPolicy,
     cache: &BaseUrlCache,
 ) -> Result<String, StpError> {
-    let mut candidates: Vec<String> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
+    let mut seeds: Vec<String> = Vec::new();
+    for seed in SEED_BASES {
+        let seed = seed.to_string();
+        if seen.insert(seed.clone()) {
+            seeds.push(seed);
+        }
+    }
 
+    let mut total = seeds.len();
+    for candidate in seeds {
+        if let Some(base) = probe_candidate(transport, retry, cache, &candidate).await {
+            return Ok(base);
+        }
+    }
+
+    let mut portal_candidates: Vec<String> = Vec::new();
     for portal in PORTAL_URLS {
         let req = HttpRequest::get(*portal).header("Accept", HTML_ACCEPT);
         match send_with_retry(transport, &req, retry).await {
@@ -327,14 +375,14 @@ pub(crate) async fn discover_base_url<T: StpTransport>(
                     if let Ok(parsed) = url::Url::parse(final_url) {
                         if let Some(host) = parsed.host_str() {
                             if is_sieutamphim_host(&host.to_ascii_lowercase()) {
-                                push_candidate(final_url, &mut candidates, &mut seen);
+                                push_candidate(final_url, &mut portal_candidates, &mut seen);
                             }
                         }
                     }
                 }
                 for candidate in parse_portal_candidates(&response.body_text()) {
                     if seen.insert(candidate.clone()) {
-                        candidates.push(candidate);
+                        portal_candidates.push(candidate);
                     }
                 }
             }
@@ -349,38 +397,10 @@ pub(crate) async fn discover_base_url<T: StpTransport>(
         }
     }
 
-    for seed in SEED_BASES {
-        let seed = seed.to_string();
-        if seen.insert(seed.clone()) {
-            candidates.push(seed);
-        }
-    }
-
-    let total = candidates.len();
-    for candidate in candidates {
-        let req = HttpRequest::get(&candidate).header("Accept", HTML_ACCEPT);
-        match send_with_retry(transport, &req, retry).await {
-            Ok(response) if response.is_success() => {
-                let html = response.body_text();
-                if is_stp_signature(&html) {
-                    let base = final_verified_base(&candidate, &response);
-                    cache.store_at(&base, Instant::now());
-                    log::info!(
-                        "[video-source-2] base-url resolved source={}",
-                        crate::log_redaction::redact_url(&base)
-                    );
-                    return Ok(base);
-                }
-                log::warn!("[video-source-2] base-url candidate failed signature check");
-            }
-            Ok(response) => log::warn!(
-                "[video-source-2] base-url candidate HTTP {} (http-status)",
-                response.status
-            ),
-            Err(error) => log::warn!(
-                "[video-source-2] base-url candidate failed ({}): {error}",
-                error.class()
-            ),
+    total += portal_candidates.len();
+    for candidate in portal_candidates {
+        if let Some(base) = probe_candidate(transport, retry, cache, &candidate).await {
+            return Ok(base);
         }
     }
 

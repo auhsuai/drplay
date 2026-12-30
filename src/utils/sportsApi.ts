@@ -52,11 +52,11 @@ export interface SportsMatch {
   awayTeam: string;
   homeTeamId?: string | undefined;
   homeTeamAbbr?: string | undefined;
-  homeTeamLogo?: string | undefined;
+  homeTeamLogoId?: string | undefined;
   homeTeamKind?: SportsTeamKind | undefined;
   awayTeamId?: string | undefined;
   awayTeamAbbr?: string | undefined;
-  awayTeamLogo?: string | undefined;
+  awayTeamLogoId?: string | undefined;
   awayTeamKind?: SportsTeamKind | undefined;
   title: string;
   kickoffUtc: string;
@@ -71,7 +71,6 @@ export interface SportsMatch {
   aggregateHome?: number | undefined;
   aggregateAway?: number | undefined;
   legLabel?: string | undefined;
-  footybiteUrl?: string | undefined;
   headline?: string | undefined;
   sources: string[];
   endedAtUtc?: string | undefined;
@@ -121,9 +120,11 @@ function optionalTeamKind(value: unknown): SportsTeamKind | undefined {
   return value === "club" || value === "national" ? value : undefined;
 }
 
-function optionalLogoUrl(value: unknown): string | undefined {
-  const url = nonEmptyString(value);
-  return url !== undefined && /^https:\/\//i.test(url) ? url : undefined;
+const SPORTS_LOGO_ID_PATTERN = /^sl_[A-Za-z0-9_-]{8,128}$/;
+
+function optionalLogoId(value: unknown): string | undefined {
+  const id = nonEmptyString(value);
+  return id !== undefined && SPORTS_LOGO_ID_PATTERN.test(id) ? id : undefined;
 }
 
 function normalizeStringArray(value: unknown): string[] {
@@ -183,17 +184,16 @@ function normalizeMatch(raw: unknown): SportsMatch | null {
   const aggregateHome = optionalNumber(raw.aggregateHome);
   const aggregateAway = optionalNumber(raw.aggregateAway);
   const legLabel = nonEmptyString(raw.legLabel);
-  const footybiteUrl = nonEmptyString(raw.footybiteUrl);
   const headline = nonEmptyString(raw.headline);
   const endedAtUtc = nonEmptyString(raw.endedAtUtc);
   const estimatedEndedAtUtc = nonEmptyString(raw.estimatedEndedAtUtc);
   const homeTeamId = nonEmptyString(raw.homeTeamId);
   const homeTeamAbbr = nonEmptyString(raw.homeTeamAbbr);
-  const homeTeamLogo = optionalLogoUrl(raw.homeTeamLogo);
+  const homeTeamLogoId = optionalLogoId(raw.homeTeamLogoId);
   const homeTeamKind = optionalTeamKind(raw.homeTeamKind);
   const awayTeamId = nonEmptyString(raw.awayTeamId);
   const awayTeamAbbr = nonEmptyString(raw.awayTeamAbbr);
-  const awayTeamLogo = optionalLogoUrl(raw.awayTeamLogo);
+  const awayTeamLogoId = optionalLogoId(raw.awayTeamLogoId);
   const awayTeamKind = optionalTeamKind(raw.awayTeamKind);
   return {
     id,
@@ -206,11 +206,11 @@ function normalizeMatch(raw: unknown): SportsMatch | null {
     awayTeam,
     ...(homeTeamId !== undefined ? { homeTeamId } : {}),
     ...(homeTeamAbbr !== undefined ? { homeTeamAbbr } : {}),
-    ...(homeTeamLogo !== undefined ? { homeTeamLogo } : {}),
+    ...(homeTeamLogoId !== undefined ? { homeTeamLogoId } : {}),
     ...(homeTeamKind !== undefined ? { homeTeamKind } : {}),
     ...(awayTeamId !== undefined ? { awayTeamId } : {}),
     ...(awayTeamAbbr !== undefined ? { awayTeamAbbr } : {}),
-    ...(awayTeamLogo !== undefined ? { awayTeamLogo } : {}),
+    ...(awayTeamLogoId !== undefined ? { awayTeamLogoId } : {}),
     ...(awayTeamKind !== undefined ? { awayTeamKind } : {}),
     title,
     kickoffUtc,
@@ -225,7 +225,6 @@ function normalizeMatch(raw: unknown): SportsMatch | null {
     ...(aggregateHome !== undefined ? { aggregateHome } : {}),
     ...(aggregateAway !== undefined ? { aggregateAway } : {}),
     ...(legLabel !== undefined ? { legLabel } : {}),
-    ...(footybiteUrl !== undefined ? { footybiteUrl } : {}),
     ...(headline !== undefined ? { headline } : {}),
     sources: normalizeStringArray(raw.sources),
     ...(endedAtUtc !== undefined ? { endedAtUtc } : {}),
@@ -405,10 +404,7 @@ export function sportsListMatches(): Promise<SportsListResult> {
   );
 }
 
-export function sportsProbeHealth(
-  matchId: string,
-  footybiteUrl?: string,
-): Promise<SportsHealth> {
+export function sportsProbeHealth(matchId: string): Promise<SportsHealth> {
   const trimmed = matchId.trim();
   if (trimmed === "") {
     return Promise.reject(
@@ -418,7 +414,7 @@ export function sportsProbeHealth(
   return runCommand(
     "probe-health",
     SPORTS_PROBE_HEALTH_COMMAND,
-    { matchId: trimmed, footybiteUrl: footybiteUrl ?? null },
+    { matchId: trimmed },
     SPORTS_PROBE_TIMEOUT_MS,
     normalizeHealth,
   );
@@ -426,7 +422,6 @@ export function sportsProbeHealth(
 
 export function sportsMatchSources(
   matchId: string,
-  footybiteUrl?: string,
 ): Promise<SportsMatchSources> {
   const trimmed = matchId.trim();
   if (trimmed === "") {
@@ -437,7 +432,7 @@ export function sportsMatchSources(
   return runCommand(
     "match-sources",
     SPORTS_MATCH_SOURCES_COMMAND,
-    { matchId: trimmed, footybiteUrl: footybiteUrl ?? null },
+    { matchId: trimmed },
     SPORTS_MATCH_SOURCES_TIMEOUT_MS,
     normalizeMatchSources,
   );

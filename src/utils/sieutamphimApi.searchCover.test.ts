@@ -18,6 +18,7 @@ vi.mock("./errorLog", () => ({ captureError: vi.fn() }));
 
 const mockedInvoke = vi.mocked(invoke);
 const mockedCaptureError = vi.mocked(captureError);
+const SHOW_ID = "vs2_1234567890abcdef12345678";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -35,9 +36,9 @@ describe("sieutamphimApi search/cache-cover gate guard", () => {
     await expect(sieutamphimSearchShows("conan")).rejects.toMatchObject({
       kind: "gate_disabled",
     });
-    await expect(
-      sieutamphimCacheCover("show-a", "/poster.webp"),
-    ).rejects.toMatchObject({ kind: "gate_disabled" });
+    await expect(sieutamphimCacheCover(SHOW_ID)).rejects.toMatchObject({
+      kind: "gate_disabled",
+    });
     expect(mockedInvoke).not.toHaveBeenCalled();
   });
 });
@@ -52,32 +53,21 @@ describe("sieutamphimSearchShows", () => {
     expect(mockedInvoke).not.toHaveBeenCalled();
   });
 
-  it("trims the query, sends baseOverride null and normalizes summaries", async () => {
+  it("trims the query and normalizes opaque-ID summaries", async () => {
     mockedInvoke.mockResolvedValue([
-      {
-        slug: "conan",
-        title: "Conan",
-        url: "/xem-phim/conan/",
-        poster: "/posters/conan.webp",
-      },
-      { slug: "conan", title: "Duplicate" },
-      { slug: "bad/slug", title: "Bad" },
-      { slug: "no-title" },
+      { id: SHOW_ID, title: "Conan", hasCover: true },
+      { id: SHOW_ID, title: "Duplicate" },
+      { id: "bad/slug", title: "Bad" },
+      { id: "vs2_short" },
     ]);
     const items = await sieutamphimSearchShows("  conan  ");
     expect(mockedInvoke).toHaveBeenCalledWith(STP_SEARCH_SHOWS_COMMAND, {
       query: "conan",
-      baseOverride: null,
     });
-    expect(STP_SEARCH_SHOWS_COMMAND).toBe("sieutamphim_search_shows");
+    expect(STP_SEARCH_SHOWS_COMMAND).toBe("video_source_2_search_shows");
     expect(STP_SEARCH_SHOWS_TIMEOUT_MS).toBe(65_000);
     expect(items).toEqual([
-      {
-        slug: "conan",
-        title: "Conan",
-        url: "/xem-phim/conan/",
-        poster: "/posters/conan.webp",
-      },
+      { slug: SHOW_ID, title: "Conan", hasCover: true },
     ]);
   });
 
@@ -90,8 +80,8 @@ describe("sieutamphimSearchShows", () => {
     );
     expect(mockedCaptureError).toHaveBeenCalledWith({
       level: "warn",
-      source: "sieutamphim",
-      message: "stp-search-shows-failed:command",
+      source: "video-source-2",
+      message: "video-source-2-search-shows-failed:command",
     });
   });
 
@@ -110,35 +100,33 @@ describe("sieutamphimCacheCover", () => {
     setHhpandaGateEnabled(true);
   });
 
-  it("invokes the cover command with slug, poster and baseOverride null", async () => {
-    mockedInvoke.mockResolvedValue("C:\\stp-covers\\conan.webp");
-    await expect(
-      sieutamphimCacheCover("conan", "/posters/conan.webp?v=1"),
-    ).resolves.toBe("C:\\stp-covers\\conan.webp");
+  it("invokes the cover command with the opaque ID only", async () => {
+    mockedInvoke.mockResolvedValue("C:\\stp-covers\\vs2_123.webp");
+    await expect(sieutamphimCacheCover(SHOW_ID)).resolves.toBe(
+      "C:\\stp-covers\\vs2_123.webp",
+    );
     expect(mockedInvoke).toHaveBeenCalledWith(STP_CACHE_COVER_COMMAND, {
-      slug: "conan",
-      poster: "/posters/conan.webp?v=1",
-      baseOverride: null,
+      id: SHOW_ID,
     });
-    expect(STP_CACHE_COVER_COMMAND).toBe("sieutamphim_cache_cover");
+    expect(STP_CACHE_COVER_COMMAND).toBe("video_source_2_cache_cover");
   });
 
   it("rejects an empty path as a parse error and logs the kind only", async () => {
     mockedInvoke.mockResolvedValue("   ");
-    await expect(
-      sieutamphimCacheCover("conan", "/posters/conan.webp?token=secret"),
-    ).rejects.toMatchObject({ kind: "parse" });
+    await expect(sieutamphimCacheCover(SHOW_ID)).rejects.toMatchObject({
+      kind: "parse",
+    });
     expect(mockedCaptureError).toHaveBeenCalledWith({
       level: "warn",
-      source: "sieutamphim",
-      message: "stp-cache-cover-failed:parse",
+      source: "video-source-2",
+      message: "video-source-2-cache-cover-failed:parse",
     });
   });
 
   it("rejects with timeout kind when the command hangs", async () => {
     vi.useFakeTimers();
     mockedInvoke.mockImplementation(() => new Promise(() => {}));
-    const promise = sieutamphimCacheCover("conan", "/posters/conan.webp");
+    const promise = sieutamphimCacheCover(SHOW_ID);
     const assertion = expect(promise).rejects.toMatchObject({ kind: "timeout" });
     await vi.advanceTimersByTimeAsync(STP_CACHE_COVER_TIMEOUT_MS);
     await assertion;
@@ -146,11 +134,11 @@ describe("sieutamphimCacheCover", () => {
 
   it("classifies cover_not_found without logging a warning", async () => {
     mockedInvoke.mockRejectedValue(
-      "cover_not_found [cover_fetch]: GET https://www.sieutamphim.tech/missing.webp HTTP 404",
+      "cover_not_found [cover_fetch]: GET https://example.invalid/missing.webp HTTP 404",
     );
-    await expect(
-      sieutamphimCacheCover("missing", "/posters/missing.webp"),
-    ).rejects.toMatchObject({ kind: "cover_not_found" });
+    await expect(sieutamphimCacheCover(SHOW_ID)).rejects.toMatchObject({
+      kind: "cover_not_found",
+    });
     expect(mockedCaptureError).not.toHaveBeenCalled();
   });
 });

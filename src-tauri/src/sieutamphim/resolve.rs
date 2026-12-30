@@ -320,9 +320,7 @@ async fn fetch_site_page<T: StpTransport>(
             Ok(response) => format!("HTTP {} (http-status)", response.status),
             Err(error) => format!("({}): {error}", error.class()),
         };
-        log::warn!(
-            "[video-source-2] {context} request failed {reason}; rediscovering base"
-        );
+        log::warn!("[video-source-2] {context} request failed {reason}; rediscovering base");
         cache.clear();
         let new_base = base_url::discover_base_url(transport, retry, cache).await?;
         let second_request = site_request(&format!("{new_base}{path}"));
@@ -586,14 +584,16 @@ async fn resolve_kp<T: StpTransport>(
                 variant_url = Some(variant);
                 quality = label;
             } else {
-                log::warn!("[sieutamphim] {context} master playlist has no usable variant");
+                log::warn!("[video-source-2] {context} master playlist has no usable variant");
             }
         }
         Ok(response) => log::warn!(
-            "[sieutamphim] {context} master playlist returned HTTP {}",
+            "[video-source-2] {context} master playlist returned HTTP {}",
             response.status
         ),
-        Err(error) => log::warn!("[sieutamphim] {context} master playlist request failed: {error}"),
+        Err(error) => {
+            log::warn!("[video-source-2] {context} master playlist request failed: {error}")
+        }
     }
     Ok(StpResolveResult {
         engine: "kp".to_string(),
@@ -799,7 +799,7 @@ pub(crate) async fn list_shows_with<T: StpTransport>(
         Err((first_error, rediscover)) => {
             if rediscover && !has_override {
                 log::warn!(
-                    "[sieutamphim] sitemap request failed ({}); rediscovering base",
+                    "[video-source-2] sitemap request failed ({}); rediscovering base",
                     first_error
                 );
                 cache.clear();
@@ -1005,14 +1005,14 @@ pub(crate) async fn search_shows_with<T: StpTransport>(
     match primary {
         Ok(items) if !items.is_empty() => return Ok(items),
         Ok(_) => {
-            log::info!("[sieutamphim] live search returned no results; trying wp-json fallback");
+            log::info!("[video-source-2] live search returned no results; trying wp-json fallback");
             match fetch_wp_rest_search(transport, retry, &base, trimmed).await {
                 Ok(items) => Ok(items),
                 // The primary endpoint answered cleanly with zero hits; a
                 // fallback failure must not turn "no results" into an error.
                 Err(error) => {
                     log::warn!(
-                        "[sieutamphim] wp search fallback failed after empty live search: {error}"
+                        "[video-source-2] wp search fallback failed after empty live search: {error}"
                     );
                     Ok(Vec::new())
                 }
@@ -1020,7 +1020,7 @@ pub(crate) async fn search_shows_with<T: StpTransport>(
         }
         Err(primary_error) => {
             log::warn!(
-                "[sieutamphim] live search failed ({}); trying wp-json fallback",
+                "[video-source-2] live search failed ({}); trying wp-json fallback",
                 primary_error
             );
             fetch_wp_rest_search(transport, retry, &base, trimmed)

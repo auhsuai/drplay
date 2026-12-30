@@ -2,9 +2,10 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Track } from "../types";
 import { captureError } from "./errorLog";
 import { isHhpandaGateEnabled } from "./hhpandaGate";
+import { isCanonicalStpShowId } from "./sourceIds";
 
-export const STP_OPEN_STREAM_COMMAND = "sieutamphim_open_stream";
-export const STP_CLOSE_STREAM_COMMAND = "sieutamphim_close_stream";
+export const STP_OPEN_STREAM_COMMAND = "video_source_2_open_stream";
+export const STP_CLOSE_STREAM_COMMAND = "video_source_2_close_stream";
 export const STP_PROXY_START_COMMAND = "stream_proxy_start";
 export const STP_OPEN_STREAM_TIMEOUT_MS = 60_000;
 export const STP_CLOSE_STREAM_TIMEOUT_MS = 5_000;
@@ -14,15 +15,16 @@ export type StpQuality = "1080" | "720" | "360";
 export type StpServer = "hx" | "kp";
 export type StpEngine = "hx" | "kp";
 
-const LOG_SOURCE = "sieutamphim";
+const LOG_SOURCE = "video-source-2";
 const LOCAL_PROXY_PREFIX = "http://127.0.0.1:";
-const STP_ROUTE_MARKER = "/stp/";
+const STP_ROUTE_MARKER = "/v2/";
 const PROXY_NOT_STARTED_MESSAGE = "stream proxy is not started";
 const DEFAULT_QUALITY: StpQuality = "1080";
 
 export type StpPlaybackErrorKind =
   | "gate_disabled"
   | "no_metadata"
+  | "source_unavailable"
   | "timeout"
   | "command"
   | "proxy_start"
@@ -110,7 +112,7 @@ function isTimeoutError(error: unknown): boolean {
 }
 
 function abortedError(): Error {
-  const error = new Error("SieuTamPhim playback aborted");
+  const error = new Error("Video source 2 playback aborted");
   error.name = "AbortError";
   return error;
 }
@@ -196,7 +198,7 @@ function normalizeHandle(
 }
 
 async function openStpStreamOnce(
-  slug: string,
+  showId: string,
   ep: string,
   server: StpServer | null,
   quality: StpQuality | null,
@@ -204,7 +206,7 @@ async function openStpStreamOnce(
   try {
     const raw = await invokeWithTimeout<unknown>(
       STP_OPEN_STREAM_COMMAND,
-      { slug, ep, server, quality, baseOverride: null },
+      { showId, ep, server, quality },
       STP_OPEN_STREAM_TIMEOUT_MS,
     );
     return normalizeHandle(raw, quality ?? undefined);
@@ -244,7 +246,7 @@ async function ensureStpProxyStarted(): Promise<void> {
     proxyStartPromise = started.catch((error: unknown) => {
       proxyStartPromise = null;
       logWarn(
-        `stp-proxy-start-failed:${isTimeoutError(error) ? "timeout" : "command"}`,
+        `video-source-2-proxy-start-failed:${isTimeoutError(error) ? "timeout" : "command"}`,
       );
       throw new StpPlaybackError("proxy_start", "proxy start failed");
     });
@@ -257,7 +259,7 @@ function notifyListeners(): void {
     try {
       listener();
     } catch {
-      logWarn("stp-playback-listener-failed");
+      logWarn("video-source-2-playback-listener-failed");
     }
   }
 }
@@ -311,7 +313,9 @@ export function stpPlaybackMessageKey(error: unknown): StpPlaybackMessageKey {
         ? error.rustCode
         : undefined;
   if (kind === "gate_disabled") return "stp.playback.gate_disabled";
-  if (kind === "no_metadata") return "stp.playback.unavailable";
+  if (kind === "no_metadata" || kind === "source_unavailable") {
+    return "stp.playback.unavailable";
+  }
   if (kind === "proxy_start" || kind === "proxy_not_started") {
     return "stp.playback.proxy_failed";
   }
@@ -328,6 +332,14 @@ export function stpPlaybackMessageKey(error: unknown): StpPlaybackMessageKey {
     }
     if (rustCode === "network_error") return "stp.playback.network_error";
     if (rustCode === "resolve_failed") return "stp.playback.resolve_failed";
+    if (
+      rustCode === "invalid_id_format" ||
+      rustCode === "unknown_show_id" ||
+      rustCode === "registry_unavailable" ||
+      rustCode === "source_unavailable"
+    ) {
+      return "stp.playback.unavailable";
+    }
     return "stp.playback.playback_failed";
   }
   return "stp.playback.playback_failed";
@@ -343,7 +355,7 @@ export async function closeStpStream(url: string): Promise<void> {
     );
   } catch (error: unknown) {
     logWarn(
-      `stp-close-stream-failed:${isTimeoutError(error) ? "timeout" : "command"}`,
+      `video-source-2-close-stream-failed:${isTimeoutError(error) ? "timeout" : "command"}`,
     );
   }
 }
@@ -362,6 +374,9 @@ export async function resolveStpPlaybackSource(
   if (!isHhpandaGateEnabled()) {
     throw new StpPlaybackError("gate_disabled");
   }
+  if (track.sourceUnavailable === true) {
+    throw new StpPlaybackError("source_unavailable");
+  }
   const meta = track.stp;
   const slug =
     meta !== undefined && typeof meta.slug === "string" ? meta.slug.trim() : "";
@@ -369,6 +384,9 @@ export async function resolveStpPlaybackSource(
     meta !== undefined && typeof meta.ep === "string" ? meta.ep.trim() : "";
   if (slug === "" || ep === "") {
     throw new StpPlaybackError("no_metadata");
+  }
+  if (!isCanonicalStpShowId(slug)) {
+    throw new StpPlaybackError("source_unavailable");
   }
   throwIfAborted(options.signal);
 
@@ -401,7 +419,9 @@ export async function resolveStpPlaybackSource(
           retryError instanceof StpPlaybackError
             ? retryError
             : new StpPlaybackError("command");
-        logWarn(`stp-open-stream-failed:${failure.rustCode ?? failure.kind}`);
+        logWarn(
+          `video-source-2-open-stream-failed:${failure.rustCode ?? failure.kind}`,
+        );
         throw failure;
       }
     } else {
@@ -409,7 +429,9 @@ export async function resolveStpPlaybackSource(
         firstError instanceof StpPlaybackError
           ? firstError
           : new StpPlaybackError("command");
-      logWarn(`stp-open-stream-failed:${failure.rustCode ?? failure.kind}`);
+      logWarn(
+        `video-source-2-open-stream-failed:${failure.rustCode ?? failure.kind}`,
+      );
       throw failure;
     }
   }

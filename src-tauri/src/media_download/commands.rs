@@ -77,7 +77,6 @@ pub(crate) fn resolve_output_base(dest_path: &str) -> PathBuf {
 /// Resolves the first HHPanda candidate that succeeds (preference/fallback
 /// order comes from the frontend's playback candidate builder).
 pub(crate) async fn resolve_hhpanda_first<F, Fut>(
-    ep: &str,
     candidates: &[HhpandaDownloadCandidate],
     mut resolve: F,
 ) -> Result<crate::hhpanda::HhpandaResolveResult, MediaDownloadError>
@@ -85,9 +84,6 @@ where
     F: FnMut(String, String, u8, String) -> Fut,
     Fut: Future<Output = Result<crate::hhpanda::HhpandaResolveResult, String>>,
 {
-    if ep.trim().is_empty() {
-        return Err(MediaDownloadError::media_unavailable("missing episode id"));
-    }
     if candidates.is_empty() {
         return Err(MediaDownloadError::media_unavailable(
             "no playable source is available for this episode",
@@ -95,10 +91,14 @@ where
     }
     let mut last_detail = String::new();
     for candidate in candidates {
+        let Some(episode) = crate::source_registry::hhpanda_episode(&candidate.episode_id) else {
+            last_detail = "unknown episode id".to_string();
+            continue;
+        };
         match resolve(
-            candidate.post_id.clone(),
-            ep.to_string(),
-            candidate.sv,
+            episode.post_id,
+            episode.ep,
+            episode.sv,
             candidate.quality.clone(),
         )
         .await
@@ -147,11 +147,10 @@ impl Drop for CooldownFinishGuard {
 
 enum MediaSource {
     Hhpanda {
-        ep: String,
         candidates: Vec<HhpandaDownloadCandidate>,
     },
     Stp {
-        slug: String,
+        show_id: String,
         ep: String,
         server: Option<String>,
         quality: Option<String>,
@@ -190,14 +189,12 @@ async fn open_session(
     source: &MediaSource,
 ) -> Result<OpenSession, MediaDownloadError> {
     match source {
-        MediaSource::Hhpanda { ep, candidates } => {
+        MediaSource::Hhpanda { candidates } => {
             let resolved =
-                resolve_hhpanda_first(ep, candidates, |post_id, ep, sv, quality| async move {
+                resolve_hhpanda_first(candidates, |post_id, ep, sv, quality| async move {
                     crate::hhpanda::resolve_stream(&post_id, &ep, sv, &quality)
                         .await
-                        .map_err(|error| {
-                            crate::log_redaction::redact_text(&error.to_string())
-                        })
+                        .map_err(|error| crate::log_redaction::redact_text(&error.to_string()))
                 })
                 .await?;
             let handle = crate::stream_proxy::open_hhpanda_resolved_stream(app, &resolved)
@@ -209,18 +206,21 @@ async fn open_session(
             })
         }
         MediaSource::Stp {
-            slug,
+            show_id,
             ep,
             server,
             quality,
         } => {
-            if slug.trim().is_empty() || ep.trim().is_empty() {
+            if show_id.trim().is_empty() || ep.trim().is_empty() {
                 return Err(MediaDownloadError::media_unavailable(
                     "missing episode metadata",
                 ));
             }
+            let Some(show) = crate::source_registry::stp_show(show_id) else {
+                return Err(MediaDownloadError::media_unavailable("unknown show id"));
+            };
             let resolved = crate::sieutamphim::resolve_stream(
-                slug,
+                &show.slug,
                 ep,
                 server.as_deref(),
                 quality.as_deref(),
@@ -242,10 +242,10 @@ async fn open_session(
 fn close_session(app: &tauri::AppHandle, session: &OpenSession) {
     let result = match session {
         OpenSession::Hhpanda { url, .. } => {
-            crate::stream_proxy::hhpanda_close_stream(app.clone(), url.clone())
+            crate::stream_proxy::video_source_1_close_stream(app.clone(), url.clone())
         }
         OpenSession::Stp { url, .. } => {
-            crate::stream_proxy::sieutamphim_close_stream(app.clone(), url.clone())
+            crate::stream_proxy::video_source_2_close_stream(app.clone(), url.clone())
         }
     };
     if let Err(error) = result {
@@ -355,7 +355,7 @@ async fn execute_media(
 }
 
 #[tauri::command]
-pub async fn hhpanda_download_media(
+pub async fn video_source_1_download_media(
     app: tauri::AppHandle,
     request: HhpandaDownloadRequest,
     on_progress: Channel<MediaDownloadProgress>,
@@ -366,7 +366,6 @@ pub async fn hhpanda_download_media(
         request.dest_path,
         &on_progress,
         MediaSource::Hhpanda {
-            ep: request.ep,
             candidates: request.candidates,
         },
         request.cooldown,
@@ -379,7 +378,7 @@ pub async fn hhpanda_download_media(
 }
 
 #[tauri::command]
-pub async fn sieutamphim_download_media(
+pub async fn video_source_2_download_media(
     app: tauri::AppHandle,
     request: StpDownloadRequest,
     on_progress: Channel<MediaDownloadProgress>,
@@ -390,7 +389,7 @@ pub async fn sieutamphim_download_media(
         request.dest_path,
         &on_progress,
         MediaSource::Stp {
-            slug: request.slug,
+            show_id: request.show_id,
             ep: request.ep,
             server: request.server,
             quality: request.quality,
@@ -399,7 +398,7 @@ pub async fn sieutamphim_download_media(
     )
     .await;
     result.map_err(|error| {
-        log::warn!("[media_download] sieutamphim download failed: {error}");
+        log::warn!("[media_download] video-source-2 download failed: {error}");
         error.to_wire()
     })
 }

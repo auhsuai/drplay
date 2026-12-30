@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,9 +19,36 @@ use crate::stream_proxy::server::{
 };
 use crate::stream_proxy::TokenSource;
 
-use super::sieutamphim::{ChunkUrlBuilder, SieutamphimStreamHub, StpStreamHandle};
+use super::sieutamphim::{
+    ChunkUrlBuilder, HxWatchdogConfig, SieutamphimStreamHub, StpStreamHandle, MAX_CHUNK_ATTEMPTS,
+};
 
 const CAPABILITY: &str = "stp-test-capability";
+
+#[test]
+fn open_stream_lookup_distinguishes_format_unknown_and_missing_ep() {
+    let id = crate::source_registry::register_stp_show("open-stream-lookup-test", None, None);
+    let format = crate::stream_proxy::lookup_stp_show_for_open_stream("vs2_0123456789abcdef", "1")
+        .expect_err("legacy 16-hex fallback id must be rejected");
+    assert!(
+        format.starts_with("invalid_id_format [show_id]"),
+        "format error={format}"
+    );
+    let unknown =
+        crate::stream_proxy::lookup_stp_show_for_open_stream("vs2_ffffffffffffffffffffffff", "1")
+            .expect_err("canonical missing id must be unknown");
+    assert!(
+        unknown.starts_with("unknown_show_id [show_id]"),
+        "unknown error={unknown}"
+    );
+    let missing_ep = crate::stream_proxy::lookup_stp_show_for_open_stream(&id, "  ")
+        .expect_err("empty ep must be invalid_input");
+    assert!(
+        missing_ep.starts_with("invalid_input [ep]"),
+        "ep error={missing_ep}"
+    );
+    assert!(crate::stream_proxy::lookup_stp_show_for_open_stream(&id, "1").is_ok());
+}
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
 const TEST_RETRY: RetryPolicy = RetryPolicy {
     backoffs: [Duration::from_millis(10), Duration::from_millis(20)],
@@ -150,6 +179,104 @@ fn hx_bytes(total: usize) -> Vec<u8> {
     (0..total).map(|i| ((i * 37 + 11) % 251) as u8).collect()
 }
 
+fn parse_range_bounds(raw: &str) -> Option<(u64, u64)> {
+    let spec = raw.trim().strip_prefix("bytes=")?;
+    let (start_raw, end_raw) = spec.split_once('-')?;
+    let start = start_raw.parse::<u64>().ok()?;
+    let end = if end_raw.is_empty() {
+        u64::MAX
+    } else {
+        end_raw.parse::<u64>().ok()?
+    };
+    Some((start, end))
+}
+
+fn chunk_range(range: Option<(u64, u64)>, chunk_len: u64) -> (u64, u64) {
+    let (start, end) = range.unwrap_or((0, chunk_len.saturating_sub(1)));
+    let start = start.min(chunk_len.saturating_sub(1));
+    let end = end.min(chunk_len.saturating_sub(1)).max(start);
+    (start, end)
+}
+
+fn write_chunk_206(
+    stream: &mut TcpStream,
+    start: u64,
+    end: u64,
+    chunk_len: u64,
+) -> std::io::Result<()> {
+    let head = format!(
+        "HTTP/1.1 206 Partial Content\r\n\
+         Content-Type: application/octet-stream\r\n\
+         Content-Range: bytes {start}-{end}/{chunk_len}\r\n\
+         Accept-Ranges: bytes\r\n\
+         Content-Length: {}\r\n\
+         Connection: close\r\n\r\n",
+        end - start + 1
+    );
+    stream.write_all(head.as_bytes())
+}
+
+fn read_request_range(stream: &mut TcpStream) -> Option<Option<String>> {
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while head.len() < 16 * 1024 {
+        match stream.read(&mut byte) {
+            Ok(0) | Err(_) => return None,
+            Ok(_) => {
+                head.push(byte[0]);
+                if head.ends_with(b"\r\n\r\n") {
+                    break;
+                }
+            }
+        }
+    }
+    if !head.ends_with(b"\r\n\r\n") {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&head);
+    let range = text.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("range")
+            .then(|| value.trim().to_string())
+    });
+    Some(range)
+}
+
+/// Minimal TCP upstream for body-error/trickle scripts that tiny_http's
+/// one-shot `MockReply` cannot express. Records every raw Range header.
+fn spawn_raw_upstream<F>(handler: F) -> (u16, Arc<Mutex<Vec<Option<String>>>>)
+where
+    F: Fn(usize, Option<(u64, u64)>, &mut TcpStream) + Send + Sync + 'static,
+{
+    let listener = TcpListener::bind("127.0.0.1:0").expect("raw mock bind");
+    let port = listener.local_addr().expect("raw mock addr").port();
+    let hits = Arc::new(Mutex::new(Vec::new()));
+    let handler = Arc::new(handler);
+    let thread_hits = Arc::clone(&hits);
+    std::thread::spawn(move || {
+        for incoming in listener.incoming() {
+            let Ok(mut stream) = incoming else {
+                continue;
+            };
+            let handler = Arc::clone(&handler);
+            let hits = Arc::clone(&thread_hits);
+            std::thread::spawn(move || {
+                let Some(range_raw) = read_request_range(&mut stream) else {
+                    return;
+                };
+                let parsed = range_raw.as_deref().and_then(parse_range_bounds);
+                let index = {
+                    let mut guard = hits.lock().unwrap();
+                    guard.push(range_raw);
+                    guard.len() - 1
+                };
+                handler(index, parsed, &mut stream);
+            });
+        }
+    });
+    (port, hits)
+}
+
 fn chunk_index_for_token(
     token: &str,
     md5_id: u64,
@@ -259,6 +386,19 @@ fn test_hub(
     SieutamphimStreamHub::with_test_chunk_url(ttl, max_sessions, builder).expect("hub")
 }
 
+fn test_hub_with_watchdog(
+    builder: ChunkUrlBuilder,
+    watchdog: HxWatchdogConfig,
+) -> Arc<SieutamphimStreamHub> {
+    SieutamphimStreamHub::with_test_chunk_url_and_watchdog(
+        Duration::from_secs(60),
+        8,
+        builder,
+        watchdog,
+    )
+    .expect("hub")
+}
+
 fn hx_result(size: u64, chunk_size: u64, hosts: &[&str]) -> StpResolveResult {
     let mut headers = BTreeMap::new();
     headers.insert("Referer".to_string(), "https://abysscdn.com/".to_string());
@@ -316,7 +456,7 @@ async fn start_proxy(hub: Arc<SieutamphimStreamHub>, headers_timeout: Duration) 
 }
 
 fn sid_from_url(url: &str) -> String {
-    let (_, tail) = url.split_once("/stp/").expect("handle url has /stp/");
+    let (_, tail) = url.split_once("/v2/").expect("handle url has /v2/");
     tail.split('/').next().expect("sid segment").to_string()
 }
 
@@ -364,7 +504,7 @@ async fn sieutamphim_relay_hx_range_is_exact_across_chunks_and_seeks() {
         .await
         .expect("open hx session");
     let sid = sid_from_url(&handle.url);
-    let video_path = format!("/stream/{CAPABILITY}/stp/{sid}/video.mp4");
+    let video_path = format!("/stream/{CAPABILITY}/v2/{sid}/video.mp4");
 
     assert_eq!(handle.url, format!("http://127.0.0.1:{port}{video_path}"));
     assert_eq!(handle.engine, "hx");
@@ -470,7 +610,7 @@ async fn sieutamphim_relay_hx_head_and_invalid_ranges() {
         .await
         .expect("open");
     let sid = sid_from_url(&handle.url);
-    let video_path = format!("/stream/{CAPABILITY}/stp/{sid}/video.mp4");
+    let video_path = format!("/stream/{CAPABILITY}/v2/{sid}/video.mp4");
 
     let head_full = head(port, &video_path, None).await;
     assert_eq!(head_full.status(), 200);
@@ -551,7 +691,7 @@ async fn sieutamphim_relay_hx_slices_when_upstream_ignores_range() {
     let sid = sid_from_url(&handle.url);
     let response = get(
         port,
-        &format!("/stream/{CAPABILITY}/stp/{sid}/video.mp4"),
+        &format!("/stream/{CAPABILITY}/v2/{sid}/video.mp4"),
         Some("bytes=350-650"),
     )
     .await;
@@ -593,7 +733,7 @@ async fn sieutamphim_relay_hx_retries_5xx_and_falls_back_to_next_host() {
         .await
         .expect("open");
     let sid = sid_from_url(&handle.url);
-    let path = format!("/stream/{CAPABILITY}/stp/{sid}/video.mp4");
+    let path = format!("/stream/{CAPABILITY}/v2/{sid}/video.mp4");
 
     let first = get(port, &path, Some("bytes=0-99")).await;
     assert_eq!(first.status(), 206);
@@ -631,7 +771,7 @@ async fn sieutamphim_relay_hx_does_not_retry_4xx() {
     let sid = sid_from_url(&handle.url);
     let response = get(
         port,
-        &format!("/stream/{CAPABILITY}/stp/{sid}/video.mp4"),
+        &format!("/stream/{CAPABILITY}/v2/{sid}/video.mp4"),
         Some("bytes=0-9"),
     )
     .await;
@@ -663,7 +803,7 @@ async fn sieutamphim_relay_hx_timeout_falls_back_and_all_timeout_is_504() {
     let sid = sid_from_url(&handle.url);
     let response = get(
         port,
-        &format!("/stream/{CAPABILITY}/stp/{sid}/video.mp4"),
+        &format!("/stream/{CAPABILITY}/v2/{sid}/video.mp4"),
         Some("bytes=0-99"),
     )
     .await;
@@ -690,7 +830,7 @@ async fn sieutamphim_relay_hx_timeout_falls_back_and_all_timeout_is_504() {
     let started = Instant::now();
     let response = get(
         port,
-        &format!("/stream/{CAPABILITY}/stp/{sid}/video.mp4"),
+        &format!("/stream/{CAPABILITY}/v2/{sid}/video.mp4"),
         Some("bytes=0-99"),
     )
     .await;
@@ -733,7 +873,7 @@ async fn sieutamphim_relay_hx_mid_stream_failure_truncates_response() {
     let sid = sid_from_url(&handle.url);
     let response = get(
         port,
-        &format!("/stream/{CAPABILITY}/stp/{sid}/video.mp4"),
+        &format!("/stream/{CAPABILITY}/v2/{sid}/video.mp4"),
         Some("bytes=0-499"),
     )
     .await;
@@ -767,6 +907,223 @@ async fn sieutamphim_relay_hx_mid_stream_failure_truncates_response() {
 }
 
 #[tokio::test]
+async fn sieutamphim_relay_hx_body_error_fails_over_remaining_range() {
+    let source = Arc::new(hx_bytes(300));
+    let bad_source = Arc::clone(&source);
+    let (bad_port, bad_hits) = spawn_raw_upstream(move |_idx, range, stream| {
+        let (start, end) = chunk_range(range, 300);
+        let slice = &bad_source[start as usize..=end as usize];
+        let _ = write_chunk_206(stream, start, end, 300);
+        let _ = stream.write_all(&slice[..slice.len().min(100)]);
+        let _ = stream.flush();
+        std::thread::sleep(Duration::from_millis(20));
+    });
+    let good_source = Arc::clone(&source);
+    let good =
+        spawn_mock(move |hit| chunk_reply(hit, 300, 300, HX_MD5_ID, HX_RES_ID, &good_source));
+    let hub = test_hub(
+        host_builder(&[("a.sssrr.org", bad_port), ("b.sssrr.org", good.port)]),
+        Duration::from_secs(60),
+        8,
+    );
+    let port = start_proxy(Arc::clone(&hub), Duration::from_secs(2)).await;
+    let handle = hub
+        .open_stream(
+            &hx_result(300, 300, &["a.sssrr.org", "b.sssrr.org"]),
+            port,
+            CAPABILITY,
+        )
+        .await
+        .expect("open");
+    let sid = sid_from_url(&handle.url);
+    let response = get(
+        port,
+        &format!("/stream/{CAPABILITY}/v2/{sid}/video.mp4"),
+        Some("bytes=0-299"),
+    )
+    .await;
+    assert_eq!(response.status(), 206);
+    assert_eq!(response.headers().get("content-length").unwrap(), "300");
+    assert_eq!(
+        response.headers().get("content-range").unwrap(),
+        "bytes 0-299/300"
+    );
+    let body = response.bytes().await.expect("failover body");
+    assert_eq!(body.as_ref(), source.as_slice());
+    let good_hits = good.hits();
+    assert_eq!(good_hits.len(), 1, "remaining range must be fetched once");
+    assert_eq!(good_hits[0].range.as_deref(), Some("bytes=100-299"));
+    assert_eq!(bad_hits.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn sieutamphim_relay_hx_trickle_fails_over_to_fast_host() {
+    let source = Arc::new(hx_bytes(300));
+    let slow_source = Arc::clone(&source);
+    let (slow_port, slow_hits) = spawn_raw_upstream(move |_idx, range, stream| {
+        let (start, end) = chunk_range(range, 300);
+        let slice = slow_source[start as usize..=end as usize].to_vec();
+        let _ = write_chunk_206(stream, start, end, 300);
+        let prefix = slice.len().min(100);
+        let _ = stream.write_all(&slice[..prefix]);
+        let _ = stream.flush();
+        for byte in &slice[prefix..] {
+            std::thread::sleep(Duration::from_millis(40));
+            if stream.write_all(std::slice::from_ref(byte)).is_err() {
+                break;
+            }
+            let _ = stream.flush();
+        }
+    });
+    let good_source = Arc::clone(&source);
+    let good =
+        spawn_mock(move |hit| chunk_reply(hit, 300, 300, HX_MD5_ID, HX_RES_ID, &good_source));
+    let hub = test_hub_with_watchdog(
+        host_builder(&[("a.sssrr.org", slow_port), ("b.sssrr.org", good.port)]),
+        HxWatchdogConfig {
+            window: Duration::from_millis(120),
+            min_bytes_per_sec: 20 * 1024,
+            min_remaining_bytes: 64,
+        },
+    );
+    let port = start_proxy(Arc::clone(&hub), Duration::from_secs(2)).await;
+    let handle = hub
+        .open_stream(
+            &hx_result(300, 300, &["a.sssrr.org", "b.sssrr.org"]),
+            port,
+            CAPABILITY,
+        )
+        .await
+        .expect("open");
+    let sid = sid_from_url(&handle.url);
+    let started = Instant::now();
+    let response = get(
+        port,
+        &format!("/stream/{CAPABILITY}/v2/{sid}/video.mp4"),
+        Some("bytes=0-299"),
+    )
+    .await;
+    assert_eq!(response.status(), 206);
+    assert_eq!(response.headers().get("content-length").unwrap(), "300");
+    let body = tokio::time::timeout(Duration::from_secs(2), response.bytes())
+        .await
+        .expect("trickle failover must finish quickly")
+        .expect("trickle failover body");
+    assert_eq!(body.as_ref(), source.as_slice());
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "watchdog failover took {:?}",
+        started.elapsed()
+    );
+    let good_hits = good.hits();
+    assert_eq!(good_hits.len(), 1);
+    let (resume_start, resume_end) =
+        parse_range_bounds(good_hits[0].range.as_deref().expect("resume range")).expect("range");
+    assert!(resume_start > 0 && resume_start < 300);
+    assert_eq!(resume_end, 299);
+    assert_eq!(slow_hits.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn sieutamphim_relay_hx_failover_skips_prefix_when_upstream_returns_200() {
+    let source = Arc::new(hx_bytes(300));
+    let bad_source = Arc::clone(&source);
+    let (bad_port, _bad_hits) = spawn_raw_upstream(move |_idx, range, stream| {
+        let (start, end) = chunk_range(range, 300);
+        let slice = &bad_source[start as usize..=end as usize];
+        let _ = write_chunk_206(stream, start, end, 300);
+        let _ = stream.write_all(&slice[..slice.len().min(100)]);
+        let _ = stream.flush();
+        std::thread::sleep(Duration::from_millis(20));
+    });
+    let full_source = Arc::clone(&source);
+    let good = spawn_mock(move |_hit| MockReply {
+        status: 200,
+        headers: vec![(
+            "Content-Type".to_string(),
+            "application/octet-stream".to_string(),
+        )],
+        body: full_source.as_ref().clone(),
+    });
+    let hub = test_hub(
+        host_builder(&[("a.sssrr.org", bad_port), ("b.sssrr.org", good.port)]),
+        Duration::from_secs(60),
+        8,
+    );
+    let port = start_proxy(Arc::clone(&hub), Duration::from_secs(2)).await;
+    let handle = hub
+        .open_stream(
+            &hx_result(300, 300, &["a.sssrr.org", "b.sssrr.org"]),
+            port,
+            CAPABILITY,
+        )
+        .await
+        .expect("open");
+    let sid = sid_from_url(&handle.url);
+    let response = get(
+        port,
+        &format!("/stream/{CAPABILITY}/v2/{sid}/video.mp4"),
+        Some("bytes=0-299"),
+    )
+    .await;
+    assert_eq!(response.status(), 206);
+    assert_eq!(response.headers().get("content-length").unwrap(), "300");
+    let body = response.bytes().await.expect("200-skip failover body");
+    assert_eq!(body.as_ref(), source.as_slice());
+    let good_hits = good.hits();
+    assert_eq!(good_hits.len(), 1);
+    assert_eq!(good_hits[0].range.as_deref(), Some("bytes=100-299"));
+}
+
+#[tokio::test]
+async fn sieutamphim_relay_hx_body_failures_are_bounded_to_max_attempts() {
+    let source = Arc::new(hx_bytes(300));
+    let bad_source = Arc::clone(&source);
+    let (bad_port, bad_hits) = spawn_raw_upstream(move |_idx, range, stream| {
+        let (start, end) = chunk_range(range, 300);
+        let slice = &bad_source[start as usize..=end as usize];
+        let _ = write_chunk_206(stream, start, end, 300);
+        let _ = stream.write_all(&slice[..slice.len().min(10)]);
+        let _ = stream.flush();
+        std::thread::sleep(Duration::from_millis(10));
+    });
+    let hub = test_hub(
+        host_builder(&[("a.sssrr.org", bad_port)]),
+        Duration::from_secs(60),
+        8,
+    );
+    let port = start_proxy(Arc::clone(&hub), Duration::from_secs(2)).await;
+    let handle = hub
+        .open_stream(&hx_result(300, 300, &["a.sssrr.org"]), port, CAPABILITY)
+        .await
+        .expect("open");
+    let sid = sid_from_url(&handle.url);
+    let response = get(
+        port,
+        &format!("/stream/{CAPABILITY}/v2/{sid}/video.mp4"),
+        Some("bytes=0-299"),
+    )
+    .await;
+    assert_eq!(response.status(), 206);
+    let body = response.bytes().await;
+    match body {
+        Err(_) => {}
+        Ok(body) => {
+            assert!(
+                body.len() < source.len(),
+                "must truncate after attempts exhausted"
+            );
+            assert_eq!(body.as_ref(), &source[..body.len()]);
+        }
+    }
+    let hits = bad_hits.lock().unwrap().len();
+    assert_eq!(
+        hits, MAX_CHUNK_ATTEMPTS,
+        "body failover must stop at the bounded attempt cap"
+    );
+}
+
+#[tokio::test]
 async fn sieutamphim_relay_session_errors_ttl_cap_and_route_isolation() {
     let source = hx_bytes(1000);
     let source_for_mock = source.clone();
@@ -788,32 +1145,27 @@ async fn sieutamphim_relay_session_errors_ttl_cap_and_route_isolation() {
         Some(sid.as_str())
     );
     assert_eq!(
-        super::sieutamphim_session_id_from_url("http://127.0.0.1:1/stream/c/hh/x/entry.m3u8"),
+        super::sieutamphim_session_id_from_url("http://127.0.0.1:1/stream/c/v1/x/entry.m3u8"),
         None
     );
 
-    let wrong_cap = get(
-        port,
-        &format!("/stream/wrong-cap/stp/{sid}/video.mp4"),
-        None,
-    )
-    .await;
+    let wrong_cap = get(port, &format!("/stream/wrong-cap/v2/{sid}/video.mp4"), None).await;
     assert_eq!(wrong_cap.status(), 404);
     let unknown_sid = get(
         port,
-        &format!("/stream/{CAPABILITY}/stp/does-not-exist/video.mp4"),
+        &format!("/stream/{CAPABILITY}/v2/does-not-exist/video.mp4"),
         None,
     )
     .await;
     assert_eq!(unknown_sid.status(), 404);
     let wrong_action = get(
         port,
-        &format!("/stream/{CAPABILITY}/stp/{sid}/entry.m3u8"),
+        &format!("/stream/{CAPABILITY}/v2/{sid}/entry.m3u8"),
         None,
     )
     .await;
     assert_eq!(wrong_action.status(), 404);
-    let bad_path = get(port, &format!("/stream/{CAPABILITY}/stp/{sid}"), None).await;
+    let bad_path = get(port, &format!("/stream/{CAPABILITY}/v2/{sid}"), None).await;
     assert_eq!(bad_path.status(), 400);
     assert_eq!(mock.hit_count(), 0);
 
@@ -821,14 +1173,14 @@ async fn sieutamphim_relay_session_errors_ttl_cap_and_route_isolation() {
     // hhpanda sessions still answer with the hhpanda error text.
     let hh_head = head(
         port,
-        &format!("/stream/{CAPABILITY}/hh/{sid}/entry.m3u8"),
+        &format!("/stream/{CAPABILITY}/v1/{sid}/entry.m3u8"),
         None,
     )
     .await;
     assert_eq!(hh_head.status(), 405);
     let hh_unknown = get(
         port,
-        &format!("/stream/{CAPABILITY}/hh/does-not-exist/entry.m3u8"),
+        &format!("/stream/{CAPABILITY}/v1/does-not-exist/entry.m3u8"),
         None,
     )
     .await;
@@ -836,7 +1188,7 @@ async fn sieutamphim_relay_session_errors_ttl_cap_and_route_isolation() {
     assert!(hh_unknown.text().await.unwrap().contains("hhpanda"));
     let post = client()
         .post(format!(
-            "http://127.0.0.1:{port}/stream/{CAPABILITY}/stp/{sid}/video.mp4"
+            "http://127.0.0.1:{port}/stream/{CAPABILITY}/v2/{sid}/video.mp4"
         ))
         .send()
         .await
@@ -847,7 +1199,7 @@ async fn sieutamphim_relay_session_errors_ttl_cap_and_route_isolation() {
     assert!(!hub.close_session(&sid), "close must be idempotent");
     let after_close = get(
         port,
-        &format!("/stream/{CAPABILITY}/stp/{sid}/video.mp4"),
+        &format!("/stream/{CAPABILITY}/v2/{sid}/video.mp4"),
         Some("bytes=0-9"),
     )
     .await;
@@ -861,7 +1213,7 @@ async fn sieutamphim_relay_session_errors_ttl_cap_and_route_isolation() {
         .await
         .expect("open short");
     let short_path = format!(
-        "/stream/{CAPABILITY}/stp/{}/video.mp4",
+        "/stream/{CAPABILITY}/v2/{}/video.mp4",
         sid_from_url(&short_handle.url)
     );
     assert_eq!(
@@ -895,7 +1247,7 @@ async fn sieutamphim_relay_session_errors_ttl_cap_and_route_isolation() {
         .expect("open3");
     let path_of = |handle: &StpStreamHandle| {
         format!(
-            "/stream/{CAPABILITY}/stp/{}/video.mp4",
+            "/stream/{CAPABILITY}/v2/{}/video.mp4",
             sid_from_url(&handle.url)
         )
     };
@@ -988,7 +1340,7 @@ async fn sieutamphim_relay_kp_entry_rewrites_playlist_and_proxies_segments() {
     let sid = sid_from_url(&handle.url);
     assert_eq!(
         handle.url,
-        format!("http://127.0.0.1:{port}/stream/{CAPABILITY}/stp/{sid}/entry.m3u8")
+        format!("http://127.0.0.1:{port}/stream/{CAPABILITY}/v2/{sid}/entry.m3u8")
     );
     assert_eq!(handle.engine, "kp");
     assert_eq!(handle.server.as_deref(), Some("kp"));
@@ -1000,7 +1352,7 @@ async fn sieutamphim_relay_kp_entry_rewrites_playlist_and_proxies_segments() {
 
     let entry_response = get(
         port,
-        &format!("/stream/{CAPABILITY}/stp/{sid}/entry.m3u8"),
+        &format!("/stream/{CAPABILITY}/v2/{sid}/entry.m3u8"),
         None,
     )
     .await;
@@ -1014,15 +1366,15 @@ async fn sieutamphim_relay_kp_entry_rewrites_playlist_and_proxies_segments() {
     assert!(entry.contains("#EXT-X-TARGETDURATION:8"));
     assert!(entry.contains("#EXT-X-KEY:METHOD=NONE"));
     assert!(entry.contains("#EXT-X-ENDLIST"));
-    assert!(entry.contains(&format!("/stream/{CAPABILITY}/stp/{sid}/seg/0")));
-    assert!(entry.contains(&format!("/stream/{CAPABILITY}/stp/{sid}/seg/1")));
+    assert!(entry.contains(&format!("/stream/{CAPABILITY}/v2/{sid}/seg/0")));
+    assert!(entry.contains(&format!("/stream/{CAPABILITY}/v2/{sid}/seg/1")));
     assert!(!entry.contains("127.0.0.1"));
     assert!(!entry.contains("http://"));
     assert!(!entry.contains("https://"));
     assert!(!entry.contains("seg0.ts"));
     assert!(!entry.contains("secret"));
 
-    let seg0 = get(port, &format!("/stream/{CAPABILITY}/stp/{sid}/seg/0"), None).await;
+    let seg0 = get(port, &format!("/stream/{CAPABILITY}/v2/{sid}/seg/0"), None).await;
     assert_eq!(seg0.status(), 200);
     assert_eq!(
         seg0.headers().get("content-type").unwrap(),
@@ -1036,7 +1388,7 @@ async fn sieutamphim_relay_kp_entry_rewrites_playlist_and_proxies_segments() {
 
     let seg1 = get(
         port,
-        &format!("/stream/{CAPABILITY}/stp/{sid}/seg/1"),
+        &format!("/stream/{CAPABILITY}/v2/{sid}/seg/1"),
         Some("bytes=0-3"),
     )
     .await;
@@ -1072,7 +1424,7 @@ async fn sieutamphim_relay_kp_entry_rewrites_playlist_and_proxies_segments() {
         .await
         .expect("open short kp");
     let short_entry = format!(
-        "/stream/{CAPABILITY}/stp/{}/entry.m3u8",
+        "/stream/{CAPABILITY}/v2/{}/entry.m3u8",
         sid_from_url(&short_handle.url)
     );
     assert_eq!(get(short_port, &short_entry, None).await.status(), 200);
@@ -1120,7 +1472,7 @@ async fn sieutamphim_relay_kp_master_fallback_and_uri_tags() {
     let sid = sid_from_url(&handle.url);
     let entry = get(
         port,
-        &format!("/stream/{CAPABILITY}/stp/{sid}/entry.m3u8"),
+        &format!("/stream/{CAPABILITY}/v2/{sid}/entry.m3u8"),
         None,
     )
     .await
@@ -1128,31 +1480,31 @@ async fn sieutamphim_relay_kp_master_fallback_and_uri_tags() {
     .await
     .unwrap();
     assert!(entry.contains(&format!(
-        "#EXT-X-KEY:METHOD=AES-128,URI=\"/stream/{CAPABILITY}/stp/{sid}/key/0\""
+        "#EXT-X-KEY:METHOD=AES-128,URI=\"/stream/{CAPABILITY}/v2/{sid}/key/0\""
     )));
     assert!(entry.contains(&format!(
-        "#EXT-X-MAP:URI=\"/stream/{CAPABILITY}/stp/{sid}/map/1\""
+        "#EXT-X-MAP:URI=\"/stream/{CAPABILITY}/v2/{sid}/map/1\""
     )));
-    assert!(entry.contains(&format!("/stream/{CAPABILITY}/stp/{sid}/seg/2")));
+    assert!(entry.contains(&format!("/stream/{CAPABILITY}/v2/{sid}/seg/2")));
     assert!(!entry.contains("127.0.0.1"));
     assert!(!entry.contains("aes.key"));
     assert!(!entry.contains("init.mp4"));
 
-    let key_response = get(port, &format!("/stream/{CAPABILITY}/stp/{sid}/key/0"), None).await;
+    let key_response = get(port, &format!("/stream/{CAPABILITY}/v2/{sid}/key/0"), None).await;
     assert_eq!(key_response.status(), 200);
     assert_eq!(
         key_response.headers().get("content-type").unwrap(),
         "application/octet-stream"
     );
     assert_eq!(key_response.bytes().await.unwrap().as_ref(), &[1, 2, 3, 4]);
-    let map_response = get(port, &format!("/stream/{CAPABILITY}/stp/{sid}/map/1"), None).await;
+    let map_response = get(port, &format!("/stream/{CAPABILITY}/v2/{sid}/map/1"), None).await;
     assert_eq!(map_response.status(), 200);
     assert_eq!(
         map_response.headers().get("content-type").unwrap(),
         "video/mp4"
     );
     assert_eq!(map_response.bytes().await.unwrap().as_ref(), &[0, 0, 0, 24]);
-    let seg_response = get(port, &format!("/stream/{CAPABILITY}/stp/{sid}/seg/2"), None).await;
+    let seg_response = get(port, &format!("/stream/{CAPABILITY}/v2/{sid}/seg/2"), None).await;
     assert_eq!(seg_response.status(), 200);
     assert_eq!(
         seg_response.headers().get("content-type").unwrap(),
@@ -1197,7 +1549,7 @@ async fn sieutamphim_relay_kp_upstream_errors_and_retries() {
         .expect("open kp");
     let sid = sid_from_url(&handle.url);
 
-    let retry_response = get(port, &format!("/stream/{CAPABILITY}/stp/{sid}/seg/0"), None).await;
+    let retry_response = get(port, &format!("/stream/{CAPABILITY}/v2/{sid}/seg/0"), None).await;
     assert_eq!(retry_response.status(), 200);
     assert_eq!(
         retry_response.headers().get("content-type").unwrap(),
@@ -1213,7 +1565,7 @@ async fn sieutamphim_relay_kp_upstream_errors_and_retries() {
         "initial + 2 retries on 503"
     );
 
-    let fail_response = get(port, &format!("/stream/{CAPABILITY}/stp/{sid}/seg/1"), None).await;
+    let fail_response = get(port, &format!("/stream/{CAPABILITY}/v2/{sid}/seg/1"), None).await;
     assert_eq!(fail_response.status(), 502);
     let fail_hits = mock
         .hits()
@@ -1506,7 +1858,7 @@ async fn sieutamphim_relay_live_hx_and_kp() {
         .expect("first kp segment line");
     println!("LIVE stp kp first segment line: {first_seg}");
     assert!(
-        first_seg.starts_with("/stream/live-capability/stp/"),
+        first_seg.starts_with("/stream/live-capability/v2/"),
         "segment line not local: {first_seg}"
     );
     let seg_url = format!("http://127.0.0.1:{port}{first_seg}");

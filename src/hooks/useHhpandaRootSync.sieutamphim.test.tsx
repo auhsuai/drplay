@@ -157,13 +157,13 @@ describe("useHhpandaRootSync shared gate for sieutamphim", () => {
 
   it("drops/stop stp tracks in the player when the gate turns off", async () => {
     const stpTrack: Track = {
-      id: "stp:show-a:1",
+      id: "stp:vs2_aaaaaaaaaaaaaaaaaaaaaaaa:1",
       title: "Tập 1",
       artist: "",
       streamUrl: "",
       source: "sieutamphim",
       stp: {
-        slug: "show-a",
+        slug: "vs2_aaaaaaaaaaaaaaaaaaaaaaaa",
         ep: "1",
         servers: ["hx"],
         hasHx: true,
@@ -230,7 +230,7 @@ describe("useHhpandaRootSync shared gate for sieutamphim", () => {
 
   it("releases the live stp relay session and filters queues when the gate turns off mid-episode", async () => {
     const streamUrl =
-      "http://127.0.0.1:45678/stream/cap-1/stp/sid-1/video.mp4";
+      "http://127.0.0.1:45678/stream/cap-1/v2/sid-1/video.mp4";
     invokeMock.mockResolvedValue({
       url: streamUrl,
       engine: "hx",
@@ -238,13 +238,13 @@ describe("useHhpandaRootSync shared gate for sieutamphim", () => {
       quality: "1080",
     });
     const stpTrack: Track = {
-      id: "stp:show-a:1",
+      id: "stp:vs2_aaaaaaaaaaaaaaaaaaaaaaaa:1",
       title: "Tập 1",
       artist: "",
       streamUrl: "",
       source: "sieutamphim",
       stp: {
-        slug: "show-a",
+        slug: "vs2_aaaaaaaaaaaaaaaaaaaaaaaa",
         ep: "1",
         servers: ["hx"],
         hasHx: true,
@@ -297,7 +297,7 @@ describe("useHhpandaRootSync shared gate for sieutamphim", () => {
         "drive-1",
       ]);
     });
-    expect(invokeMock).toHaveBeenCalledWith("sieutamphim_close_stream", {
+    expect(invokeMock).toHaveBeenCalledWith("video_source_2_close_stream", {
       url: streamUrl,
     });
     window.removeEventListener(PLAYER_STOP_EVENT, stopSpy);

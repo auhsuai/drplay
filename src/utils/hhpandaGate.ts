@@ -9,9 +9,9 @@ import { STP_ROOT_SOURCE } from "./sieutamphimRoot";
 import { SPORTS_ROOT_SOURCE } from "./sportsRoot";
 
 // Mirrors `HHPANDA_GATE_SHORTCUT_EVENT` in src-tauri/src/hhpanda_gate.rs.
-export const HHPANDA_GATE_SHORTCUT_EVENT = "hhpanda-gate-shortcut";
-export const HHPANDA_GATE_CHANGED_EVENT = "hhpanda-gate-changed";
-export const HHPANDA_KEY_VERIFY_COMMAND = "verify_hhpanda_gate_key";
+export const HHPANDA_GATE_SHORTCUT_EVENT = "source-gate-shortcut";
+export const HHPANDA_GATE_CHANGED_EVENT = "source-gate-changed";
+export const HHPANDA_KEY_VERIFY_COMMAND = "verify_source_gate_key";
 export const HHPANDA_KEY_VERIFY_TIMEOUT_MS = 5000;
 export const HHPANDA_ROOT_SOURCE = "hhpanda";
 const LOG_SOURCE = "hhpandaGate";

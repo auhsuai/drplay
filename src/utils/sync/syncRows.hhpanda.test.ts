@@ -19,7 +19,7 @@ const HHPANDA_TRACK: Track = {
   hhpanda: {
     slug: "tien-nghich",
     ep: "tap-1",
-    sources: [{ sv: 1, postId: "59", href: "https://hhpanda.st/a" }],
+    sources: [{ sv: 1, id: "59" }],
   },
 };
 

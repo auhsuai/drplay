@@ -120,12 +120,12 @@ const mockedGetTrackMetadata = vi.mocked(getTrackMetadata);
 const mockedGetPrefetched = vi.mocked(getPrefetchedStreamUrl);
 const mockedBuildStreamUrl = vi.mocked(buildStreamUrl);
 
-const STREAM_A = "http://127.0.0.1:45678/stream/cap-1/stp/sid-a/video.mp4";
-const STREAM_B = "http://127.0.0.1:45678/stream/cap-1/stp/sid-b/video.mp4";
+const STREAM_A = "http://127.0.0.1:45678/stream/cap-1/v2/sid-a/video.mp4";
+const STREAM_B = "http://127.0.0.1:45678/stream/cap-1/v2/sid-b/video.mp4";
 
 function makeStpTrack(ep: string, overrides: Partial<Track> = {}): Track {
   return {
-    id: `stp:show-a:${ep}`,
+    id: `stp:vs2_aaaaaaaaaaaaaaaaaaaaaaaa:${ep}`,
     title: ep,
     artist: "hx",
     streamUrl: "",
@@ -133,7 +133,7 @@ function makeStpTrack(ep: string, overrides: Partial<Track> = {}): Track {
     mimeType: "video/mp4",
     originalName: `${ep}.mp4`,
     stp: {
-      slug: "show-a",
+      slug: "vs2_aaaaaaaaaaaaaaaaaaaaaaaa",
       ep,
       servers: ["hx"],
       hasHx: true,
@@ -173,7 +173,7 @@ beforeEach(() => {
   vi.mocked(getValidToken).mockResolvedValue("test-token");
   vi.mocked(getWatchResumeStart).mockResolvedValue(undefined);
   invokeMock.mockImplementation((command: string) => {
-    if (command === "sieutamphim_open_stream") {
+    if (command === "video_source_2_open_stream") {
       return Promise.resolve({
         url: STREAM_A,
         engine: "hx",
@@ -215,38 +215,37 @@ describe("usePlayerTrackPlayback — SieuTamPhim tracks", () => {
     expect(mockedGetValidToken).not.toHaveBeenCalled();
     expect(mockedGetPrefetched).not.toHaveBeenCalled();
     expect(mockedBuildStreamUrl).not.toHaveBeenCalled();
-    expect(invokeCalls("sieutamphim_open_stream")).toEqual([
+    expect(invokeCalls("video_source_2_open_stream")).toEqual([
       {
-        slug: "show-a",
+        showId: "vs2_aaaaaaaaaaaaaaaaaaaaaaaa",
         ep: "tap-1",
         server: null,
         quality: null,
-        baseOverride: null,
       },
     ]);
     const state = usePlayerStore.getState();
     expect(state.currentTrack).toMatchObject({
-      id: "stp:show-a:tap-1",
+      id: "stp:vs2_aaaaaaaaaaaaaaaaaaaaaaaa:tap-1",
       source: "sieutamphim",
       mimeType: "video/mp4",
       streamUrl: STREAM_A,
     });
     // Spinner clears on first-audio (same lifecycle as Drive/Telegram/HHPanda).
     act(() => {
-      emitAudio("first-audio", { trackId: "stp:show-a:tap-1" });
+      emitAudio("first-audio", { trackId: "stp:vs2_aaaaaaaaaaaaaaaaaaaaaaaa:tap-1" });
     });
     expect(usePlayerStore.getState().isDownloading).toBe(false);
     expect(mockedGetTrackMetadata).not.toHaveBeenCalled();
     expect(audioMock.playTrack).toHaveBeenCalledTimes(1);
     expect(audioMock.playTrack).toHaveBeenCalledWith(
       expect.objectContaining({
-        id: "stp:show-a:tap-1",
+        id: "stp:vs2_aaaaaaaaaaaaaaaaaaaaaaaa:tap-1",
         streamUrl: STREAM_A,
       }),
       undefined,
     );
     expect(mockedRecordPlay).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "stp:show-a:tap-1" }),
+      expect.objectContaining({ id: "stp:vs2_aaaaaaaaaaaaaaaaaaaaaaaa:tap-1" }),
     );
   });
 
@@ -259,7 +258,7 @@ describe("usePlayerTrackPlayback — SieuTamPhim tracks", () => {
       await result.current.handlePlayTrack(track, [track]);
     });
 
-    expect(invokeCalls("sieutamphim_open_stream")).toEqual([]);
+    expect(invokeCalls("video_source_2_open_stream")).toEqual([]);
     expect(mockedGetValidToken).not.toHaveBeenCalled();
     expect(mockedShowErrorToast).toHaveBeenCalledWith(
       "stp.playback.gate_disabled",
@@ -273,7 +272,7 @@ describe("usePlayerTrackPlayback — SieuTamPhim tracks", () => {
     setHhpandaGateEnabled(true);
     const { result } = renderPlayback(null);
     const track: Track = {
-      id: "stp:show-a:tap-1",
+      id: "stp:vs2_aaaaaaaaaaaaaaaaaaaaaaaa:tap-1",
       title: "Tập 1",
       artist: "hx",
       streamUrl: "",
@@ -285,7 +284,7 @@ describe("usePlayerTrackPlayback — SieuTamPhim tracks", () => {
       await result.current.handlePlayTrack(track, [track]);
     });
 
-    expect(invokeCalls("sieutamphim_open_stream")).toEqual([]);
+    expect(invokeCalls("video_source_2_open_stream")).toEqual([]);
     expect(mockedShowErrorToast).toHaveBeenCalledWith(
       "stp.playback.unavailable",
     );
@@ -301,7 +300,7 @@ describe("usePlayerTrackPlayback — SieuTamPhim tracks", () => {
         proxyStarted = true;
         return Promise.resolve({ port: 45678, capability: "cap-1" });
       }
-      if (command === "sieutamphim_open_stream") {
+      if (command === "video_source_2_open_stream") {
         if (!proxyStarted) {
           return Promise.reject(new Error("stream proxy is not started"));
         }
@@ -351,6 +350,8 @@ describe("usePlayerTrackPlayback — SieuTamPhim tracks", () => {
     expect(mockedCaptureError).toHaveBeenCalled();
     const logged = JSON.stringify(mockedCaptureError.mock.calls);
     expect(logged).toContain("server_unavailable");
+    expect(logged).toContain("video-source-2-play-fail");
+    expect(logged).not.toContain("stp-");
     expect(logged).not.toContain("secret.example");
   });
 
@@ -387,7 +388,7 @@ describe("usePlayerTrackPlayback — SieuTamPhim tracks", () => {
   it("closes the previous session when switching episodes", async () => {
     setHhpandaGateEnabled(true);
     invokeMock.mockImplementation((command: string) => {
-      if (command === "sieutamphim_open_stream") {
+      if (command === "video_source_2_open_stream") {
         const isSecond = usePlayerStore.getState().currentTrack !== null;
         return Promise.resolve({
           url: isSecond ? STREAM_B : STREAM_A,
@@ -410,7 +411,7 @@ describe("usePlayerTrackPlayback — SieuTamPhim tracks", () => {
     });
 
     expect(usePlayerStore.getState().currentTrack?.streamUrl).toBe(STREAM_B);
-    expect(invokeCalls("sieutamphim_close_stream")).toEqual([
+    expect(invokeCalls("video_source_2_close_stream")).toEqual([
       { url: STREAM_A },
     ]);
     expect(audioMock.playTrack).toHaveBeenCalledTimes(2);
@@ -431,7 +432,7 @@ describe("usePlayerTrackPlayback — SieuTamPhim tracks", () => {
       window.dispatchEvent(new Event(PLAYER_STOP_EVENT));
     });
 
-    expect(invokeCalls("sieutamphim_close_stream")).toEqual([
+    expect(invokeCalls("video_source_2_close_stream")).toEqual([
       { url: STREAM_A },
     ]);
     expect(getCurrentStpPlayback()).toBeNull();

@@ -899,12 +899,7 @@ export function useDriveListing({
       const showTitle =
         settled.show?.title.trim() || currentFolderName || stpShowSlug;
       return groupStpEpisodeRows(settled.rows).map((display) =>
-        stpEpisodeToDriveItem(
-          display,
-          currentFolderId,
-          showTitle,
-          settled.show?.poster,
-        ),
+        stpEpisodeToDriveItem(display, currentFolderId, showTitle),
       );
     }
     if (isSportsRoot) {

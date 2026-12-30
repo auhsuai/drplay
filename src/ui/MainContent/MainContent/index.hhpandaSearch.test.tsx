@@ -105,13 +105,21 @@ function searchInvokeCalls(): unknown[][] {
   );
 }
 
+function opaqueId(label: string): string {
+  let a = 2166136261;
+  let b = 3735928559;
+  for (let i = 0; i < label.length; i += 1) {
+    a = Math.imul(a ^ label.charCodeAt(i), 16777619) >>> 0;
+    b = Math.imul(b ^ label.charCodeAt(i), 223092871) >>> 0;
+  }
+  return "vs1_" + (a.toString(16) + b.toString(16)).padStart(24, "0").slice(-24);
+}
 function show(slug: string, title = slug): HhpandaShowSummary {
   return {
-    slug,
+    slug: opaqueId(slug),
     title,
-    url: `https://hhpanda.st/${slug}`,
-    thumbnail: `https://img/${slug}.jpg`,
     modified: "2026-10-04T17:09:34",
+    hasCover: false,
   };
 }
 
@@ -138,12 +146,11 @@ async function useRealLiveQuery(): Promise<void> {
 async function seedCachedShow(
   overrides: Partial<HhpandaShowRow> & Pick<HhpandaShowRow, "slug" | "title">,
 ): Promise<void> {
-  const { slug, title, url, ...rest } = overrides;
+  const { slug, title, ...rest } = overrides;
   await db.hhpandaShows.put({
     accountId: ACCOUNT,
     slug,
     title,
-    url: url ?? `https://hhpanda.st/${slug}`,
     updatedAt: 1,
     ...rest,
   });
@@ -274,8 +281,8 @@ describe("MainContent HHPanda online search", () => {
 
     const rows = await screen.findAllByTestId("hhpanda-search-row");
     expect(rows.map((row) => row.getAttribute("data-hhpanda-slug"))).toEqual([
-      "b-show",
-      "a-show",
+      opaqueId("b-show"),
+      opaqueId("a-show"),
     ]);
     expect(rows[0]?.textContent).toContain("B Show");
     expect(rows[1]?.textContent).toContain("A Show");
@@ -289,7 +296,6 @@ describe("MainContent HHPanda online search", () => {
     mockedInvoke.mockResolvedValue([
       {
         ...show("tien-nghich", "Tiên Nghịch"),
-        postId: 17625,
       },
     ]);
     const setSearchQuery = vi.fn();
@@ -308,26 +314,23 @@ describe("MainContent HHPanda online search", () => {
 
     expect(setSearchQuery).toHaveBeenCalledWith("");
     expect(props.onOpenFolder).toHaveBeenCalledWith(
-      hhpandaShowFolderId("tien-nghich"),
+      hhpandaShowFolderId(opaqueId("tien-nghich")),
       "Tiên Nghịch",
       HHPANDA_ROOT_ID,
     );
 
     await waitFor(async () => {
-      const stored = await db.hhpandaShows.get([ACCOUNT, "tien-nghich"]);
+      const stored = await db.hhpandaShows.get([ACCOUNT, opaqueId("tien-nghich")]);
       expect(stored).toMatchObject({
-        slug: "tien-nghich",
+        slug: opaqueId("tien-nghich"),
         title: "Tiên Nghịch",
-        url: "https://hhpanda.st/tien-nghich",
-        postId: 17625,
-        thumbnail: "https://img/tien-nghich.jpg",
         modified: "2026-10-04T17:09:34",
       });
       expect(stored?.updatedAt).toBeGreaterThan(0);
     });
-    // Show scope stays unsynced so opening the folder triggers hhpanda_fetch_show.
+    // Show scope stays unsynced so opening the folder triggers video_source_1_fetch_show.
     expect(
-      await db.hhpandaSync.get([ACCOUNT, "show:tien-nghich"]),
+      await db.hhpandaSync.get([ACCOUNT, `show:${opaqueId("tien-nghich")}`]),
     ).toBeUndefined();
   });
 
@@ -531,8 +534,6 @@ describe("MainContent HHPanda online search", () => {
     await seedCachedShow({
       slug: "tien-nghich",
       title: "Tiên Nghịch",
-      postId: 17625,
-      thumbnail: "https://img/tien-nghich.jpg",
       modified: "2026-10-04T17:09:34",
     });
     const setSearchQuery = vi.fn();
@@ -564,9 +565,6 @@ describe("MainContent HHPanda online search", () => {
       expect(stored).toMatchObject({
         slug: "tien-nghich",
         title: "Tiên Nghịch",
-        url: "https://hhpanda.st/tien-nghich",
-        postId: 17625,
-        thumbnail: "https://img/tien-nghich.jpg",
         modified: "2026-10-04T17:09:34",
       });
       expect(stored?.updatedAt).toBeGreaterThan(1);

@@ -74,8 +74,8 @@ function hhpandaTrack(overrides: Partial<Track> = {}): Track {
       slug: "tien-nghich",
       ep: "tap-1",
       sources: [
-        { sv: 1, postId: "p1", href: "https://example.invalid/1" },
-        { sv: 2, postId: "p2", href: "https://example.invalid/2" },
+        { sv: 1, id: "p1" },
+        { sv: 2, id: "p2" },
       ],
     },
     ...overrides,
@@ -124,14 +124,14 @@ function mockMediaInvoke(
     if (cmd === "register_download_path") return Promise.resolve(undefined);
     if (cmd === "file_download_free_space")
       return Promise.resolve(1_000_000_000);
-    if (cmd === "hhpanda_download_media") {
+    if (cmd === "video_source_1_download_media") {
       return Promise.resolve({
         path: "C:\\Downloads\\Tập 1 - Vietsub.ts",
         size: 2048,
         resumed: false,
       });
     }
-    if (cmd === "sieutamphim_download_media") {
+    if (cmd === "video_source_2_download_media") {
       return Promise.resolve({
         path: "C:\\Downloads\\Tập 5 - hx.mp4",
         size: 4096,
@@ -168,7 +168,7 @@ afterEach(() => {
 });
 
 describe("useMenuDownload HHPanda episode flow", () => {
-  it("downloads an HHPanda episode through hhpanda_download_media (not a Drive download)", async () => {
+  it("downloads an HHPanda episode through video_source_1_download_media (not a Drive download)", async () => {
     const result = await runDownload(hhpandaTrack());
 
     expect(mockedGetValidToken).not.toHaveBeenCalled();
@@ -183,15 +183,14 @@ describe("useMenuDownload HHPanda episode flow", () => {
       mockedInvoke.mock.calls.some((c) => c[0] === "start_file_download"),
     ).toBe(false);
 
-    const { request, channel } = mediaStartCall("hhpanda_download_media");
+    const { request, channel } = mediaStartCall("video_source_1_download_media");
     expect(request).toMatchObject({
-      ep: "tap-1",
       destPath: "C:\\Downloads\\Tập 1 - Vietsub",
       candidates: [
-        { postId: "p1", sv: 1, quality: "4k" },
-        { postId: "p1", sv: 1, quality: "1080" },
-        { postId: "p2", sv: 2, quality: "4k" },
-        { postId: "p2", sv: 2, quality: "1080" },
+        { episodeId: "p1", quality: "4k" },
+        { episodeId: "p1", quality: "1080" },
+        { episodeId: "p2", quality: "4k" },
+        { episodeId: "p2", quality: "1080" },
       ],
     });
     expect(typeof request.downloadId).toBe("string");
@@ -218,10 +217,10 @@ describe("useMenuDownload HHPanda episode flow", () => {
 
     await runDownload(hhpandaTrack());
 
-    const { request } = mediaStartCall("hhpanda_download_media");
+    const { request } = mediaStartCall("video_source_1_download_media");
     const candidates = request.candidates as Array<Record<string, unknown>>;
-    expect(candidates[0]).toEqual({ postId: "p2", sv: 2, quality: "1080" });
-    expect(candidates[1]).toEqual({ postId: "p2", sv: 2, quality: "4k" });
+    expect(candidates[0]).toEqual({ episodeId: "p2", quality: "1080" });
+    expect(candidates[1]).toEqual({ episodeId: "p2", quality: "4k" });
   });
 
   it("strips a typed media extension before handing the base path to Rust", async () => {
@@ -239,7 +238,7 @@ describe("useMenuDownload HHPanda episode flow", () => {
     await act(async () => {
       await result.current.executeDownload();
     });
-    const { request } = mediaStartCall("hhpanda_download_media");
+    const { request } = mediaStartCall("video_source_1_download_media");
     expect(mockedJoin).toHaveBeenCalledWith("C:\\Downloads", "My Episode.mp4");
     expect(request.destPath).toBe("C:\\Downloads\\My Episode.mp4");
   });
@@ -262,7 +261,7 @@ describe("useMenuDownload HHPanda episode flow", () => {
       await result.current.executeDownload();
     });
     expect(
-      mockedInvoke.mock.calls.some((c) => c[0] === "hhpanda_download_media"),
+      mockedInvoke.mock.calls.some((c) => c[0] === "video_source_1_download_media"),
     ).toBe(false);
   });
 
@@ -274,7 +273,7 @@ describe("useMenuDownload HHPanda episode flow", () => {
     });
     const result = await runDownload(broken);
     expect(
-      mockedInvoke.mock.calls.some((c) => c[0] === "hhpanda_download_media"),
+      mockedInvoke.mock.calls.some((c) => c[0] === "video_source_1_download_media"),
     ).toBe(false);
     expect(result.current.downloadMessageKind).toBe("error");
     expect(result.current.downloadMessage).toBeTruthy();
@@ -291,13 +290,13 @@ describe("useMenuDownload HHPanda episode flow", () => {
       "The destination folder can't be used. Choose another folder and try again.",
     );
     expect(
-      mockedInvoke.mock.calls.some((c) => c[0] === "hhpanda_download_media"),
+      mockedInvoke.mock.calls.some((c) => c[0] === "video_source_1_download_media"),
     ).toBe(false);
   });
 
   it("maps media_unavailable and unsupported_format failures to localised toasts", async () => {
     mockMediaInvoke({
-      hhpanda_download_media: () =>
+      video_source_1_download_media: () =>
         Promise.reject(new Error("media_unavailable: no playable source")),
     });
     const unavailable = await runDownload(hhpandaTrack());
@@ -307,7 +306,7 @@ describe("useMenuDownload HHPanda episode flow", () => {
     );
 
     mockMediaInvoke({
-      hhpanda_download_media: () =>
+      video_source_1_download_media: () =>
         Promise.reject(new Error("unsupported_format: SAMPLE-AES")),
     });
     const unsupported = await runDownload(hhpandaTrack());
@@ -319,7 +318,7 @@ describe("useMenuDownload HHPanda episode flow", () => {
 });
 
 describe("useMenuDownload SieuTamPhim episode flow", () => {
-  it("downloads an STP episode through sieutamphim_download_media with slug/ep only", async () => {
+  it("downloads an STP episode through video_source_2_download_media with showId/ep only", async () => {
     const result = await runDownload(stpTrack());
 
     expect(mockedGetValidToken).not.toHaveBeenCalled();
@@ -333,9 +332,9 @@ describe("useMenuDownload SieuTamPhim episode flow", () => {
       mockedInvoke.mock.calls.some((c) => c[0] === "start_file_download"),
     ).toBe(false);
 
-    const { request, channel } = mediaStartCall("sieutamphim_download_media");
+    const { request, channel } = mediaStartCall("video_source_2_download_media");
     expect(request).toMatchObject({
-      slug: "conan",
+      showId: "conan",
       ep: "tap-5",
       destPath: "C:\\Downloads\\Tập 5 - hx",
     });
@@ -353,7 +352,7 @@ describe("useMenuDownload SieuTamPhim episode flow", () => {
   it("routes pause/resume/cancel through the shared file_download commands with the same downloadId", async () => {
     let rejectStart: (err: unknown) => void = () => {};
     mockMediaInvoke({
-      sieutamphim_download_media: () =>
+      video_source_2_download_media: () =>
         new Promise<FileDownloadResult>((_resolve, reject) => {
           rejectStart = reject;
         }),
@@ -373,7 +372,7 @@ describe("useMenuDownload SieuTamPhim episode flow", () => {
     await flushChain();
 
     const { request, channel } = mediaStartCall(
-      "sieutamphim_download_media",
+      "video_source_2_download_media",
     );
 
     act(() => {
@@ -444,7 +443,7 @@ describe("useMenuDownload SieuTamPhim episode flow", () => {
 describe("useMenuDownload media download cooldown payload", () => {
   it("sends the explicit random 20–40s range by default for both sources", async () => {
     await runDownload(hhpandaTrack());
-    expect(mediaStartCall("hhpanda_download_media").request.cooldown).toEqual({
+    expect(mediaStartCall("video_source_1_download_media").request.cooldown).toEqual({
       minSecs: 20,
       maxSecs: 40,
     });
@@ -452,7 +451,7 @@ describe("useMenuDownload media download cooldown payload", () => {
     mockedInvoke.mockClear();
     await runDownload(stpTrack());
     expect(
-      mediaStartCall("sieutamphim_download_media").request.cooldown,
+      mediaStartCall("video_source_2_download_media").request.cooldown,
     ).toEqual({ minSecs: 20, maxSecs: 40 });
   });
 
@@ -462,7 +461,7 @@ describe("useMenuDownload media download cooldown payload", () => {
       JSON.stringify({ mode: "custom", minSecs: 20.5, maxSecs: 20.5 }),
     );
     await runDownload(hhpandaTrack());
-    expect(mediaStartCall("hhpanda_download_media").request.cooldown).toEqual({
+    expect(mediaStartCall("video_source_1_download_media").request.cooldown).toEqual({
       minSecs: 20.5,
       maxSecs: 20.5,
     });
@@ -474,7 +473,7 @@ describe("useMenuDownload media download cooldown payload", () => {
     mockedInvoke.mockClear();
     await runDownload(stpTrack());
     expect(
-      mediaStartCall("sieutamphim_download_media").request.cooldown,
+      mediaStartCall("video_source_2_download_media").request.cooldown,
     ).toEqual({ minSecs: 12.5, maxSecs: 30.5 });
   });
 
@@ -484,7 +483,7 @@ describe("useMenuDownload media download cooldown payload", () => {
       JSON.stringify({ mode: "off" }),
     );
     await runDownload(hhpandaTrack());
-    expect(mediaStartCall("hhpanda_download_media").request.cooldown).toEqual({
+    expect(mediaStartCall("video_source_1_download_media").request.cooldown).toEqual({
       minSecs: 0,
       maxSecs: 0,
     });
@@ -506,7 +505,7 @@ describe("useMenuDownload media download cooldown payload", () => {
     };
 
     await start();
-    expect(mediaStartCall("hhpanda_download_media").request.cooldown).toEqual({
+    expect(mediaStartCall("video_source_1_download_media").request.cooldown).toEqual({
       minSecs: 20,
       maxSecs: 40,
     });
@@ -520,7 +519,7 @@ describe("useMenuDownload media download cooldown payload", () => {
       });
     });
     await start();
-    expect(mediaStartCall("hhpanda_download_media").request.cooldown).toEqual({
+    expect(mediaStartCall("video_source_1_download_media").request.cooldown).toEqual({
       minSecs: 12.5,
       maxSecs: 30.5,
     });
@@ -530,10 +529,10 @@ describe("useMenuDownload media download cooldown payload", () => {
 describe("buildHhpandaDownloadCandidates", () => {
   it("returns the default sv1->sv2, 4k->1080 chain without a stored preference", () => {
     expect(buildHhpandaDownloadCandidates(hhpandaTrack())).toEqual([
-      { postId: "p1", sv: 1, quality: "4k" },
-      { postId: "p1", sv: 1, quality: "1080" },
-      { postId: "p2", sv: 2, quality: "4k" },
-      { postId: "p2", sv: 2, quality: "1080" },
+      { episodeId: "p1", quality: "4k" },
+      { episodeId: "p1", quality: "1080" },
+      { episodeId: "p2", quality: "4k" },
+      { episodeId: "p2", quality: "1080" },
     ]);
   });
 

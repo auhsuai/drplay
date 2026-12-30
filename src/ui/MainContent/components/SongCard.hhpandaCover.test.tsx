@@ -24,7 +24,7 @@ afterEach(() => {
 // Windows/WebView2 URL for the drplay protocol handler (the origin the
 // app actually emits in production).
 const COVER_URL =
-  "http://drplay.localhost/hhpanda-cover?path=C%3A%5Cdata%5Chhpanda-covers%5Ctien-nghich.jpg";
+  "http://drplay.localhost/v1-cover?path=C%3A%5Cdata%5Chhpanda-covers%5Ctien-nghich.jpg";
 
 function hhpandaShowFolder(overrides: Record<string, unknown> = {}) {
   return makeItem({
@@ -99,7 +99,7 @@ describe("SongCard HHPanda show folder cover", () => {
     }
     expect(screen.queryByRole("img", { name: "Tiên Nghịch" })).toBeNull();
     const nextUrl =
-      "http://drplay.localhost/hhpanda-cover?path=C%3A%5Cdata%5Chhpanda-covers%5Cphim-moi.jpg";
+      "http://drplay.localhost/v1-cover?path=C%3A%5Cdata%5Chhpanda-covers%5Cphim-moi.jpg";
     rerender(
       <SongCard
         {...baseProps}

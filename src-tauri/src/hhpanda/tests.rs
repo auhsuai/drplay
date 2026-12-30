@@ -31,7 +31,7 @@ use super::resolve::{
     PLAYBACK_API_URL, PLAYER_PHP_URL, REFERER_BASE, WP_REST_POSTS_URL,
 };
 use super::types::{HhpandaEpisode, HhpandaShowSummary};
-use super::{hhpanda_list_shows, hhpanda_resolve_stream, hhpanda_search_shows};
+use super::{video_source_1_list_shows, video_source_1_search_shows};
 
 const SEARCH_HTML: &str = include_str!("tests/fixtures/search_tien_nghich.html");
 const SHOW_HTML: &str = include_str!("tests/fixtures/show_tien_nghich_excerpt.html");
@@ -1405,7 +1405,7 @@ async fn search_empty_query_returns_empty_without_network() {
     assert!(items.is_empty());
     assert!(transport.requests().is_empty());
 
-    let command_items = hhpanda_search_shows("   ".to_string())
+    let command_items = video_source_1_search_shows("   ".to_string())
         .await
         .expect("command empty query");
     assert!(command_items.is_empty());
@@ -1699,15 +1699,14 @@ async fn send_with_retry_does_not_retry_4xx_or_post() {
 
 #[tokio::test]
 async fn commands_reject_invalid_input_with_code_strings() {
-    let error =
-        hhpanda_resolve_stream("59".to_string(), "tap-1".to_string(), 3, "1080".to_string())
-            .await
-            .expect_err("bad sv");
-    assert!(error.contains("invalid_input"), "error={error}");
-    let error = hhpanda_resolve_stream("59".to_string(), "tap-1".to_string(), 1, "720".to_string())
+    let error = super::resolve::resolve_stream("59", "tap-1", 3, "1080")
+        .await
+        .expect_err("bad sv");
+    assert_eq!(error.code, ErrorCode::InvalidInput, "error={error}");
+    let error = super::resolve::resolve_stream("59", "tap-1", 1, "720")
         .await
         .expect_err("bad quality");
-    assert!(error.contains("invalid_input"), "error={error}");
+    assert_eq!(error.code, ErrorCode::InvalidInput, "error={error}");
 }
 
 #[test]
@@ -1795,7 +1794,7 @@ fn dto_serializes_camel_case_fields() {
 }
 
 // ---------------------------------------------------------------------------
-// WP REST show list tests (hhpanda_list_shows)
+// WP REST show list tests (video_source_1_list_shows)
 // ---------------------------------------------------------------------------
 
 const WP_LIST_PAGE_2_JSON: &str = r#"[
@@ -1969,7 +1968,7 @@ async fn list_shows_invalid_json_reports_parse_failed_with_page() {
 }
 
 // ---------------------------------------------------------------------------
-// WP REST incremental updates tests (hhpanda_fetch_updates)
+// WP REST incremental updates tests (video_source_1_fetch_updates)
 // ---------------------------------------------------------------------------
 
 fn query_pairs_of(url: &str) -> HashMap<String, String> {
@@ -2509,16 +2508,20 @@ async fn cover_read_serves_only_valid_files_under_root() {
 #[tokio::test]
 #[ignore = "hits live hhpanda.st"]
 async fn live_list_shows() {
-    let items = hhpanda_list_shows().await.expect("live list shows command");
+    let items = video_source_1_list_shows()
+        .await
+        .expect("live list shows command");
     println!("LIVE list shows: {} items", items.len());
     for item in items.iter().take(5) {
         println!(
-            "  slug={} title={} postId={:?} modified={:?}",
-            item.slug, item.title, item.post_id, item.modified
+            "  id={} title={} modified={:?}",
+            item.id, item.title, item.modified
         );
     }
     assert!(!items.is_empty());
-    assert!(items.iter().any(|item| item.slug == "tien-nghich"));
+    assert!(items
+        .iter()
+        .all(|item| item.id.starts_with("vs1_") && !item.id.contains("hhpanda")));
 }
 
 #[tokio::test]

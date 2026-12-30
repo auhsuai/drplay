@@ -106,11 +106,7 @@ export async function saveHhpandaShows(
           accountId,
           slug: show.slug,
           title: show.title,
-          url: show.url,
-          ...(show.postId !== undefined ? { postId: show.postId } : {}),
-          ...(show.thumbnail !== undefined
-            ? { thumbnail: show.thumbnail }
-            : {}),
+          ...(show.hasCover !== undefined ? { hasCover: show.hasCover } : {}),
           ...(show.enName !== undefined ? { enName: show.enName } : {}),
           ...(show.modified !== undefined ? { modified: show.modified } : {}),
           ...(coverPath !== undefined ? { coverPath } : {}),
@@ -141,7 +137,7 @@ export async function saveHhpandaShows(
 /**
  * Best-effort cache upsert for a show picked from online search. Writes only
  * the show row (no sync marker, no episodes) so opening the show folder still
- * triggers hhpanda_fetch_show to fill its episodes.
+ * triggers video_source_1_fetch_show to fill its episodes.
  */
 export async function upsertHhpandaShowSummary(
   accountId: string,
@@ -151,8 +147,7 @@ export async function upsertHhpandaShowSummary(
   try {
     await db.transaction("rw", db.hhpandaShows, async () => {
       const existing = await db.hhpandaShows.get([accountId, summary.slug]);
-      const postId = existing?.postId ?? summary.postId;
-      const thumbnail = existing?.thumbnail ?? summary.thumbnail;
+      const hasCover = existing?.hasCover ?? summary.hasCover;
       const enName = existing?.enName ?? summary.enName;
       const modified = existing?.modified ?? summary.modified;
       const coverPath = existing?.coverPath ?? summary.coverPath;
@@ -160,9 +155,7 @@ export async function upsertHhpandaShowSummary(
         accountId,
         slug: summary.slug,
         title: summary.title,
-        url: summary.url,
-        ...(postId !== undefined ? { postId } : {}),
-        ...(thumbnail !== undefined ? { thumbnail } : {}),
+        ...(hasCover !== undefined ? { hasCover } : {}),
         ...(enName !== undefined ? { enName } : {}),
         ...(modified !== undefined ? { modified } : {}),
         ...(coverPath !== undefined ? { coverPath } : {}),
@@ -214,13 +207,8 @@ export async function applyHhpandaShowUpdate(
         );
         const knownShow = existingRows.length > 0;
 
-        const detailPostId =
-          detail.postId !== undefined && /^\d+$/.test(detail.postId)
-            ? Number(detail.postId)
-            : undefined;
-        const postId = summary.postId ?? existingShow?.postId ?? detailPostId;
-        const thumbnail =
-          summary.thumbnail ?? detail.thumbnail ?? existingShow?.thumbnail;
+        const hasCover =
+          summary.hasCover ?? detail.hasCover ?? existingShow?.hasCover;
         const enName = summary.enName ?? existingShow?.enName;
         const modified = summary.modified ?? existingShow?.modified;
         const coverPath = existingShow?.coverPath;
@@ -228,9 +216,7 @@ export async function applyHhpandaShowUpdate(
           accountId,
           slug: detail.slug,
           title: summary.title || detail.title,
-          url: summary.url || detail.url,
-          ...(postId !== undefined ? { postId } : {}),
-          ...(thumbnail !== undefined ? { thumbnail } : {}),
+          ...(hasCover !== undefined ? { hasCover } : {}),
           ...(enName !== undefined ? { enName } : {}),
           ...(modified !== undefined ? { modified } : {}),
           ...(coverPath !== undefined ? { coverPath } : {}),
@@ -258,8 +244,7 @@ export async function applyHhpandaShowUpdate(
             showSlug: detail.slug,
             ep: episode.ep,
             sv: episode.sv,
-            postId: episode.postId,
-            href: episode.href,
+            sourceId: episode.id,
             ...(episode.label !== undefined ? { label: episode.label } : {}),
             ...(isNew === true ? { isNew: true } : {}),
             updatedAt: now,
@@ -423,22 +408,12 @@ export async function saveHhpandaShow(
       db.hhpandaSync,
       async () => {
         const existing = await db.hhpandaShows.get([accountId, detail.slug]);
-        const postId =
-          detail.postId !== undefined && /^\d+$/.test(detail.postId)
-            ? Number(detail.postId)
-            : undefined;
-        const thumbnail = existing?.thumbnail ?? detail.thumbnail;
+        const hasCover = detail.hasCover ?? existing?.hasCover;
         const showRow: HhpandaShowRow = {
           accountId,
           slug: detail.slug,
           title: detail.title,
-          url: detail.url,
-          ...(existing?.postId !== undefined
-            ? { postId: existing.postId }
-            : postId !== undefined
-              ? { postId }
-              : {}),
-          ...(thumbnail !== undefined ? { thumbnail } : {}),
+          ...(hasCover !== undefined ? { hasCover } : {}),
           ...(existing?.enName !== undefined
             ? { enName: existing.enName }
             : {}),
@@ -460,8 +435,7 @@ export async function saveHhpandaShow(
             showSlug: detail.slug,
             ep: episode.ep,
             sv: episode.sv,
-            postId: episode.postId,
-            href: episode.href,
+            sourceId: episode.id,
             ...(episode.label !== undefined ? { label: episode.label } : {}),
             updatedAt: now,
           });

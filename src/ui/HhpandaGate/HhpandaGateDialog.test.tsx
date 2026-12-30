@@ -175,7 +175,7 @@ describe("HhpandaGateDialog", () => {
       screen.getByRole("dialog", { name: "hhpanda_gate.key_dialog_title" }),
     ).toBeTruthy();
     expect(localStorage.getItem(HHPANDA_GATE_ENABLED_KEY)).toBeNull();
-    expect(mockedInvoke).toHaveBeenCalledWith("verify_hhpanda_gate_key", {
+    expect(mockedInvoke).toHaveBeenCalledWith("verify_source_gate_key", {
       key: "wrong-secret-value",
     });
     expect(JSON.stringify(mockedCaptureError.mock.calls)).not.toContain(
@@ -192,7 +192,7 @@ describe("HhpandaGateDialog", () => {
     await waitFor(() => {
       expect(localStorage.getItem(HHPANDA_GATE_ENABLED_KEY)).toBe("true");
     });
-    expect(mockedInvoke).toHaveBeenCalledWith("verify_hhpanda_gate_key", {
+    expect(mockedInvoke).toHaveBeenCalledWith("verify_source_gate_key", {
       key: VALID_KEY,
     });
     await waitFor(() => {

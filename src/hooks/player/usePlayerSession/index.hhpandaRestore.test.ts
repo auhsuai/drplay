@@ -24,7 +24,7 @@ function makeHhpandaTrack(ep: string): Track {
     hhpanda: {
       slug: "show-a",
       ep,
-      sources: [{ sv: 1, postId: "101", href: "https://hhpanda.st/a" }],
+      sources: [{ sv: 1, id: "101" }],
     },
   };
 }

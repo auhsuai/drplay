@@ -40,7 +40,7 @@ export async function resolveSessionStreamUrl(
       void captureError({
         level: "warn",
         source: PLAYER_SESSION_MODULE,
-        message: `session-restore-stp-fail: ${stpPlaybackErrorCode(e)}`,
+        message: `session-restore-video-source-2-fail: ${stpPlaybackErrorCode(e)}`,
       });
       return "";
     }

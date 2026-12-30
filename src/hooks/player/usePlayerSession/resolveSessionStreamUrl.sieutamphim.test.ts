@@ -24,18 +24,18 @@ const mockedInvoke = vi.mocked(invoke);
 const mockedGetValidToken = vi.mocked(getValidToken);
 const mockedCaptureError = vi.mocked(captureError);
 
-const STREAM_URL = "http://127.0.0.1:45678/stream/cap-1/stp/sid-1/video.mp4";
+const STREAM_URL = "http://127.0.0.1:45678/stream/cap-1/v2/sid-1/video.mp4";
 
 function makeStpTrack(): Track {
   return {
-    id: "stp:show-a:tap-1",
+    id: "stp:vs2_aaaaaaaaaaaaaaaaaaaaaaaa:tap-1",
     title: "Tập 1",
     artist: "hx",
     streamUrl: "",
     source: "sieutamphim",
     originalName: "Tập 1.mp4",
     stp: {
-      slug: "show-a",
+      slug: "vs2_aaaaaaaaaaaaaaaaaaaaaaaa",
       ep: "tap-1",
       servers: ["hx"],
       hasHx: true,
@@ -68,12 +68,11 @@ describe("resolveSessionStreamUrl — SieuTamPhim", () => {
 
     expect(url).toBe(STREAM_URL);
     expect(mockedGetValidToken).not.toHaveBeenCalled();
-    expect(mockedInvoke).toHaveBeenCalledWith("sieutamphim_open_stream", {
-      slug: "show-a",
+    expect(mockedInvoke).toHaveBeenCalledWith("video_source_2_open_stream", {
+      showId: "vs2_aaaaaaaaaaaaaaaaaaaaaaaa",
       ep: "tap-1",
       server: null,
       quality: null,
-      baseOverride: null,
     });
   });
 
@@ -101,6 +100,32 @@ describe("resolveSessionStreamUrl — SieuTamPhim", () => {
     );
     expect(url).toBe("");
     const logged = JSON.stringify(mockedCaptureError.mock.calls);
+    expect(logged).toContain("session-restore-video-source-2-fail");
+    expect(logged).not.toContain("stp-");
     expect(logged).not.toContain("secret.example");
+  });
+
+  it("does not invoke open_stream for a legacy fallback track and logs a neutral status", async () => {
+    const fallback = makeStpTrack();
+    fallback.stp = {
+      slug: "vs2_0123456789abcdef",
+      ep: "tap-1",
+      servers: ["hx"],
+      hasHx: true,
+      hasKp: false,
+    };
+    const url = await resolveSessionStreamUrl(
+      fallback,
+      new AbortController().signal,
+      () => false,
+    );
+    expect(url).toBe("");
+    expect(mockedInvoke).not.toHaveBeenCalled();
+    const logged = JSON.stringify(mockedCaptureError.mock.calls);
+    expect(logged).toContain(
+      "session-restore-video-source-2-fail: source_unavailable",
+    );
+    expect(logged).not.toContain("stp-");
+    expect(logged).not.toContain("invalid_input");
   });
 });

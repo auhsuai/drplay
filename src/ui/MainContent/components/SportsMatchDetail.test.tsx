@@ -137,7 +137,6 @@ describe("SportsMatchDetail multi-source list", () => {
     });
     expect(mockedInvoke).toHaveBeenCalledWith("sports_match_sources", {
       matchId: "live1",
-      footybiteUrl: null,
     });
     expect(screen.getByTestId("sports-detail-title").textContent).toBe(
       "Real Madrid vs Arsenal",

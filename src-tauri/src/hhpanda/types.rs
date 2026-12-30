@@ -108,3 +108,49 @@ fn empty_array() -> serde_json::Value {
 fn empty_object() -> serde_json::Value {
     serde_json::Value::Object(serde_json::Map::new())
 }
+
+// ---------------------------------------------------------------------------
+// Webview-facing DTOs: opaque IDs only, never source URLs/hrefs/post ids.
+// Raw records stay in `source_registry` on the Rust side.
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HhpandaShowSummaryView {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub en_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified: Option<String>,
+    #[serde(default)]
+    pub has_cover: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HhpandaEpisodeView {
+    pub id: String,
+    pub ep: String,
+    pub sv: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HhpandaShowDetailView {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub has_cover: bool,
+    pub episodes: Vec<HhpandaEpisodeView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HhpandaUpdatesPageView {
+    pub shows: Vec<HhpandaShowSummaryView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_modified: Option<String>,
+}

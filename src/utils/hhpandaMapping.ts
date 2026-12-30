@@ -14,8 +14,8 @@ export const HHPANDA_THUYET_MINH_LABEL = "Thuyết Minh";
 
 export type HhpandaEpisodeSource = {
   sv: 1 | 2;
-  postId: string;
-  href: string;
+  /** Opaque Rust-side episode/source ID. */
+  id: string;
 };
 
 export type HhpandaEpisodeDisplay = {
@@ -104,8 +104,7 @@ export function groupHhpandaEpisodeRows(
     const title = hhpandaEpisodeTitle(ep, firstLabel);
     const sources: HhpandaEpisodeSource[] = sorted.map((row) => ({
       sv: row.sv,
-      postId: row.postId,
-      href: row.href,
+      id: row.sourceId,
     }));
     const hasVietsub = sources.some((source) => source.sv === 1);
     const hasThuyetMinh = sources.some((source) => source.sv === 2);

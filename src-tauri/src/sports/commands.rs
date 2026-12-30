@@ -16,8 +16,10 @@ use super::providers;
 use super::sources;
 use super::time;
 use super::types::{
-    ProviderMatch, SourceFailure, SportsHealth, SportsListResult, SportsMatchSources,
+    ProviderMatch, SourceFailure, SportsHealth, SportsListResult, SportsMatch, SportsMatchSources,
+    SportsStreamSource,
 };
+use crate::source_registry;
 
 pub(crate) const LIST_CACHE_TTL: Duration = Duration::from_secs(10);
 
@@ -143,6 +145,66 @@ pub(crate) async fn list_matches_with(
     Ok(result)
 }
 
+fn provider_alias(source: &str) -> String {
+    crate::log_redaction::alias_for_target(source)
+}
+
+fn sanitize_match(item: &mut SportsMatch) {
+    let raw_sources = std::mem::take(&mut item.sources);
+    source_registry::register_sports_match(&item.id, item.footybite_url.as_deref(), &raw_sources);
+    item.home_team_logo_id = item
+        .home_team_logo
+        .as_deref()
+        .filter(|url| url.starts_with("https://"))
+        .map(source_registry::register_sports_logo);
+    item.away_team_logo_id = item
+        .away_team_logo
+        .as_deref()
+        .filter(|url| url.starts_with("https://"))
+        .map(source_registry::register_sports_logo);
+    let mut aliases = Vec::new();
+    for source in raw_sources {
+        let alias = provider_alias(&source);
+        if !aliases.contains(&alias) {
+            aliases.push(alias);
+        }
+    }
+    item.sources = aliases;
+}
+
+fn sanitize_list_result(mut result: SportsListResult) -> SportsListResult {
+    for item in &mut result.matches {
+        sanitize_match(item);
+    }
+    result.sources_ok = result
+        .sources_ok
+        .iter()
+        .map(|source| provider_alias(source))
+        .collect();
+    for failure in &mut result.sources_failed {
+        failure.source = provider_alias(&failure.source);
+        failure.message = crate::log_redaction::redact_text(&failure.message);
+    }
+    source_registry::flush();
+    result
+}
+
+fn sanitize_stream_source(match_id: &str, source: &mut SportsStreamSource) {
+    source.id = source_registry::opaque_token("ss", &[match_id, &source.id]);
+    source.name = crate::log_redaction::redact_text(&source.name);
+    source.provider = provider_alias(&source.provider);
+    if let Some(reason) = source.health_reason.as_deref() {
+        source.health_reason = Some(crate::log_redaction::redact_text(reason));
+    }
+}
+
+fn sanitize_match_sources(mut result: SportsMatchSources) -> SportsMatchSources {
+    for source in &mut result.sources {
+        sanitize_stream_source(&result.match_id, source);
+    }
+    result
+}
+
 #[tauri::command]
 pub async fn sports_list_matches() -> Result<SportsListResult, String> {
     let transport = client::ReqwestTransport::new().map_err(|error| {
@@ -159,7 +221,7 @@ pub async fn sports_list_matches() -> Result<SportsListResult, String> {
                 result.sources_ok.len(),
                 result.sources_failed.len()
             );
-            Ok(result)
+            Ok(sanitize_list_result(result))
         }
         Err(error) => {
             log::warn!("[sports] list_matches failed: {error}");
@@ -169,10 +231,7 @@ pub async fn sports_list_matches() -> Result<SportsListResult, String> {
 }
 
 #[tauri::command]
-pub async fn sports_probe_health(
-    match_id: String,
-    footybite_url: Option<String>,
-) -> Result<SportsHealth, String> {
+pub async fn sports_probe_health(match_id: String) -> Result<SportsHealth, String> {
     if match_id.trim().is_empty() {
         return Err(SportsError::new(
             ErrorCode::InvalidInput,
@@ -186,9 +245,9 @@ pub async fn sports_probe_health(
         crate::log_redaction::redact_text(&error.to_string())
     })?;
     let now_epoch = time::now_epoch();
+    let page_url = source_registry::sports_match(&match_id).and_then(|record| record.page_url);
     let health =
-        health::probe_matches_with(&transport, now_epoch, &match_id, footybite_url.as_deref())
-            .await;
+        health::probe_matches_with(&transport, now_epoch, &match_id, page_url.as_deref()).await;
     log::debug!(
         "[sports] probe_health state={} reason={}",
         health.state,
@@ -198,26 +257,23 @@ pub async fn sports_probe_health(
 }
 
 #[tauri::command]
-pub async fn sports_match_sources(
-    match_id: String,
-    footybite_url: Option<String>,
-) -> Result<SportsMatchSources, String> {
+pub async fn sports_match_sources(match_id: String) -> Result<SportsMatchSources, String> {
     let transport = client::ReqwestTransport::new().map_err(|error| {
         log::warn!("[sports] match_sources client init failed: {error}");
         crate::log_redaction::redact_text(&error.to_string())
     })?;
     let now_epoch = time::now_epoch();
-    let result =
-        sources::list_sources_with(&transport, now_epoch, &match_id, footybite_url.as_deref())
-            .await
-            .map_err(|error| {
-                log::warn!("[sports] match_sources failed: {error}");
-                crate::log_redaction::redact_text(&error.to_string())
-            })?;
+    let page_url = source_registry::sports_match(&match_id).and_then(|record| record.page_url);
+    let result = sources::list_sources_with(&transport, now_epoch, &match_id, page_url.as_deref())
+        .await
+        .map_err(|error| {
+            log::warn!("[sports] match_sources failed: {error}");
+            crate::log_redaction::redact_text(&error.to_string())
+        })?;
     log::debug!(
         "[sports] match_sources state={} sources={}",
         result.state,
         result.sources.len()
     );
-    Ok(result)
+    Ok(sanitize_match_sources(result))
 }

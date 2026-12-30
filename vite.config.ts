@@ -146,6 +146,7 @@ export default defineConfig(({ command }) => ({
     drop: command === "build" ? ["debugger"] : undefined,
   },
   build: {
+    sourcemap: false,
     rollupOptions: {
       output: {
         manualChunks(id) {

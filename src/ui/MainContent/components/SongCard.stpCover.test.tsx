@@ -24,7 +24,7 @@ afterEach(() => {
 // Windows/WebView2 URL for the drplay protocol handler (the origin the
 // app actually emits in production).
 const COVER_URL =
-  "http://drplay.localhost/stp-cover?path=C%3A%5Cdata%5Cstp-covers%5Cconan.webp";
+  "http://drplay.localhost/v2-cover?path=C%3A%5Cdata%5Cstp-covers%5Cconan.webp";
 
 function stpShowFolder(overrides: Record<string, unknown> = {}) {
   return makeItem({

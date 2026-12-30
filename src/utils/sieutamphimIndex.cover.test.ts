@@ -31,7 +31,6 @@ describe("sieutamphimIndex coverPath persistence", () => {
       accountId: ACCOUNT,
       slug: "show-a",
       title: "Show A",
-      poster: "/posters/a.webp",
       updatedAt: 1,
     });
 
@@ -39,7 +38,6 @@ describe("sieutamphimIndex coverPath persistence", () => {
     expect(await getStpShow(ACCOUNT, "show-a")).toMatchObject({
       slug: "show-a",
       title: "Show A",
-      poster: "/posters/a.webp",
       coverPath: COVER,
     });
 
@@ -56,15 +54,11 @@ describe("sieutamphimIndex coverPath persistence", () => {
     await upsertStpShowSummary(ACCOUNT, {
       slug: "show-a",
       title: "Show A",
-      url: "/xem-phim/show-a/",
-      poster: "/posters/a.webp",
       coverPath: COVER,
     });
     expect(await getStpShow(ACCOUNT, "show-a")).toMatchObject({
       slug: "show-a",
       title: "Show A",
-      url: "/xem-phim/show-a/",
-      poster: "/posters/a.webp",
       coverPath: COVER,
     });
     expect(await db.stpSync.get([ACCOUNT, "show:show-a"])).toBeUndefined();
@@ -73,12 +67,9 @@ describe("sieutamphimIndex coverPath persistence", () => {
     await upsertStpShowSummary(ACCOUNT, {
       slug: "show-a",
       title: "Show A Updated",
-      url: "/xem-phim/show-a/",
     });
     expect(await getStpShow(ACCOUNT, "show-a")).toMatchObject({
       title: "Show A Updated",
-      url: "/xem-phim/show-a/",
-      poster: "/posters/a.webp",
       coverPath: COVER,
     });
   });
@@ -87,8 +78,6 @@ describe("sieutamphimIndex coverPath persistence", () => {
     await upsertStpShowSummary(ACCOUNT, {
       slug: "show-a",
       title: "Show A",
-      url: "/xem-phim/show-a/",
-      poster: "/posters/a.webp",
       coverPath: COVER,
     });
 
@@ -96,27 +85,21 @@ describe("sieutamphimIndex coverPath persistence", () => {
       {
         slug: "show-a",
         title: "Show A refreshed",
-        url: "/xem-phim/show-a/",
-        poster: "/posters/a-v2.webp",
         lastmod: "2026-12-27T10:31:04Z",
       },
     ]);
     expect(await getStpShow(ACCOUNT, "show-a")).toMatchObject({
       title: "Show A refreshed",
-      poster: "/posters/a-v2.webp",
       coverPath: COVER,
     });
 
     await saveStpShow(ACCOUNT, {
       slug: "show-a",
       title: "Show A detail",
-      url: "/xem-phim/show-a/",
-      poster: "/posters/a-v3.webp",
       episodes: [],
     });
     expect(await getStpShow(ACCOUNT, "show-a")).toMatchObject({
       title: "Show A detail",
-      poster: "/posters/a-v3.webp",
       coverPath: COVER,
     });
   });

@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter};
 use tauri_plugin_global_shortcut::{Error as ShortcutError, GlobalShortcutExt, ShortcutState};
 
 /// Frontend event mirrored in `src/utils/hhpandaGate.ts`.
-pub(crate) const HHPANDA_GATE_SHORTCUT_EVENT: &str = "hhpanda-gate-shortcut";
+pub(crate) const HHPANDA_GATE_SHORTCUT_EVENT: &str = "source-gate-shortcut";
 pub(crate) const HHPANDA_GATE_HOTKEY: &str = "Super+Shift+K";
 
 /// SHA-256 of the access key. Only the digest lives in production source.
@@ -31,7 +31,7 @@ pub(crate) fn verify_key(input: &str) -> bool {
 
 /// IPC entry point used by the key dialog. Never logs or echoes the input.
 #[tauri::command]
-pub fn verify_hhpanda_gate_key(key: String) -> bool {
+pub fn verify_source_gate_key(key: String) -> bool {
     verify_key(&key)
 }
 
@@ -110,8 +110,8 @@ mod tests {
 
     #[test]
     fn command_accepts_valid_key_and_rejects_invalid_key() {
-        assert!(verify_hhpanda_gate_key(TEST_KEY.to_string()));
-        assert!(!verify_hhpanda_gate_key("not-the-key".to_string()));
+        assert!(verify_source_gate_key(TEST_KEY.to_string()));
+        assert!(!verify_source_gate_key("not-the-key".to_string()));
     }
 
     #[test]

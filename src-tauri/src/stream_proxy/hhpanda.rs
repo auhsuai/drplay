@@ -1,7 +1,7 @@
 //! HHPanda stream relay route of the localhost proxy:
-//! `GET /stream/{capability}/hh/{sid}/entry.m3u8` returns the rewritten entry
+//! `GET /stream/{capability}/v1/{sid}/entry.m3u8` returns the rewritten entry
 //! playlist (HLS media playlist, or an M3U list of MP4 parts for `parts`),
-//! `GET /stream/{capability}/hh/{sid}/{seg|key|map|part}/{index}` proxies one
+//! `GET /stream/{capability}/v1/{sid}/{seg|key|map|part}/{index}` proxies one
 //! server-side resource with `Range` passthrough.
 //!
 //! Sessions are only ever created server-side from a resolved
@@ -186,7 +186,7 @@ impl HhpandaStreamHub {
         capability: &str,
     ) -> Result<HhpandaStreamHandle, String> {
         let sid = uuid::Uuid::new_v4().simple().to_string();
-        let prefix = format!("/stream/{capability}/hh/{sid}");
+        let prefix = format!("/stream/{capability}/v1/{sid}");
         let plan = build_plan(resolved, &prefix)?;
         let now = Instant::now();
         let mut sessions = lock_sessions(&self.sessions);
@@ -351,7 +351,9 @@ fn parse_index(raw: &str) -> Option<usize> {
 fn lookup_error_response(short_sid: &str, error: LookupError) -> Response<ProxyBody> {
     match error {
         LookupError::NotFound => {
-            log::debug!("[stream_proxy] video-source-1 session {short_sid}: not found or wrong resource");
+            log::debug!(
+                "[stream_proxy] video-source-1 session {short_sid}: not found or wrong resource"
+            );
             message_response(StatusCode::NOT_FOUND, "unknown hhpanda session or resource")
         }
         LookupError::Expired => {
@@ -415,7 +417,8 @@ fn build_parts_plan(resolved: &HhpandaResolveResult, prefix: &str) -> Result<Ses
 }
 
 fn parse_remote_part_url(part: &HhpandaPart) -> Result<Url, String> {
-    let url = Url::parse(part.url.trim()).map_err(|_| "video-source-1: invalid part url".to_string())?;
+    let url =
+        Url::parse(part.url.trim()).map_err(|_| "video-source-1: invalid part url".to_string())?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
         return Err(format!(
             "video-source-1: refusing part url scheme {:?}",
@@ -771,7 +774,9 @@ async fn fetch_upstream(
                 if attempt >= MAX_UPSTREAM_RETRIES {
                     return Err((
                         504,
-                        format!("video-source-1 upstream did not respond within {headers_timeout:?}"),
+                        format!(
+                            "video-source-1 upstream did not respond within {headers_timeout:?}"
+                        ),
                     ));
                 }
                 log::warn!(

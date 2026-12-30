@@ -4,8 +4,8 @@ import { captureError } from "./errorLog";
 import { isHhpandaGateEnabled } from "./hhpandaGate";
 import { getHhpandaPreference } from "./hhpandaPreferences";
 
-export const HHPANDA_OPEN_STREAM_COMMAND = "hhpanda_open_stream";
-export const HHPANDA_CLOSE_STREAM_COMMAND = "hhpanda_close_stream";
+export const HHPANDA_OPEN_STREAM_COMMAND = "video_source_1_open_stream";
+export const HHPANDA_CLOSE_STREAM_COMMAND = "video_source_1_close_stream";
 export const HHPANDA_PROXY_START_COMMAND = "stream_proxy_start";
 export const HHPANDA_OPEN_STREAM_TIMEOUT_MS = 60_000;
 export const HHPANDA_CLOSE_STREAM_TIMEOUT_MS = 5_000;
@@ -25,7 +25,7 @@ export const HHPANDA_QUALITY_FALLBACK_CHAIN: readonly HhpandaQuality[] = [
 
 const LOG_SOURCE = "hhpanda";
 const LOCAL_PROXY_PREFIX = "http://127.0.0.1:";
-const HHPANDA_ROUTE_MARKER = "/hh/";
+const HHPANDA_ROUTE_MARKER = "/v1/";
 const PROXY_NOT_STARTED_MESSAGE = "stream proxy is not started";
 const FALLBACK_RUST_CODES: ReadonlySet<string> = new Set([
   "quality_unavailable",
@@ -74,7 +74,7 @@ export type HhpandaOpenStreamHandle = {
 
 export type HhpandaPlaybackSource = {
   trackId: string;
-  postId: string;
+  episodeId: string;
   ep: string;
   sv: HhpandaAudioSource;
   quality: HhpandaQuality;
@@ -122,7 +122,7 @@ function isTimeoutError(error: unknown): boolean {
 }
 
 function abortedError(): Error {
-  const error = new Error("HHPanda playback aborted");
+  const error = new Error("Video source 1 playback aborted");
   error.name = "AbortError";
   return error;
 }
@@ -196,15 +196,14 @@ function normalizeHandle(
 }
 
 async function openHhpandaStreamOnce(
-  postId: string,
-  ep: string,
+  episodeId: string,
   sv: HhpandaAudioSource,
   quality: HhpandaQuality,
 ): Promise<HhpandaOpenStreamHandle> {
   try {
     const raw = await invokeWithTimeout<unknown>(
       HHPANDA_OPEN_STREAM_COMMAND,
-      { postId, ep, sv, quality },
+      { episodeId, quality },
       HHPANDA_OPEN_STREAM_TIMEOUT_MS,
     );
     return normalizeHandle(raw, sv);
@@ -408,8 +407,7 @@ function buildHhpandaCandidates(
 }
 
 export type HhpandaDownloadCandidate = {
-  postId: string;
-  sv: HhpandaAudioSource;
+  episodeId: string;
   quality: HhpandaQuality;
 };
 
@@ -437,8 +435,7 @@ export function buildHhpandaDownloadCandidates(
   const preference = getHhpandaPreference(slug);
   return buildHhpandaCandidates(orderedSources, {}, preference).map(
     ({ source, quality }) => ({
-      postId: source.postId,
-      sv: source.sv,
+      episodeId: source.id,
       quality,
     }),
   );
@@ -487,12 +484,7 @@ export async function resolveHhpandaPlaybackSource(
     throwIfAborted(options.signal);
     let handle: HhpandaOpenStreamHandle;
     try {
-      handle = await openHhpandaStreamOnce(
-        source.postId,
-        meta.ep,
-        source.sv,
-        quality,
-      );
+      handle = await openHhpandaStreamOnce(source.id, source.sv, quality);
     } catch (firstError: unknown) {
       if (isAbortError(firstError)) throw firstError;
       let failure =
@@ -503,12 +495,7 @@ export async function resolveHhpandaPlaybackSource(
         await ensureHhpandaProxyStarted();
         throwIfAborted(options.signal);
         try {
-          handle = await openHhpandaStreamOnce(
-            source.postId,
-            meta.ep,
-            source.sv,
-            quality,
-          );
+          handle = await openHhpandaStreamOnce(source.id, source.sv, quality);
         } catch (retryError: unknown) {
           if (isAbortError(retryError)) throw retryError;
           failure =
@@ -545,7 +532,7 @@ export async function resolveHhpandaPlaybackSource(
 
     const next: HhpandaPlaybackSource = {
       trackId: track.id,
-      postId: source.postId,
+      episodeId: source.id,
       ep: meta.ep,
       sv: handle.sv,
       quality,

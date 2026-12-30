@@ -372,18 +372,14 @@ describe("probeSportsHealth", () => {
     expect(upcoming?.health).toBeUndefined();
   });
 
-  it("passes footybiteUrl through and throttles repeated probes", async () => {
+  it("passes only matchId and throttles repeated probes", async () => {
     const live = row({
       id: "live",
       status: "live",
-      footybiteUrl: "https://footybite.gd/a/b",
     });
     mockedProbe.mockResolvedValue(health("red"));
     await probeSportsHealth(ACCOUNT, [live], { now: 1000 });
-    expect(mockedProbe).toHaveBeenCalledWith(
-      "live",
-      "https://footybite.gd/a/b",
-    );
+    expect(mockedProbe).toHaveBeenCalledWith("live");
     await probeSportsHealth(ACCOUNT, [live], { now: 1000 + 1000 });
     expect(mockedProbe).toHaveBeenCalledTimes(1);
     await probeSportsHealth(ACCOUNT, [live], {
@@ -455,7 +451,7 @@ describe("runSportsRefreshCycle", () => {
     expect(res).toMatchObject({ ok: true, fetched: true });
     expect(mockedList).toHaveBeenCalledTimes(1);
     expect(mockedProbe).toHaveBeenCalledTimes(1);
-    expect(mockedProbe).toHaveBeenCalledWith("live", undefined);
+    expect(mockedProbe).toHaveBeenCalledWith("live");
     const persisted = await db.sportsFixtures.get([ACCOUNT, "live"]);
     expect(persisted?.health).toBe("green");
   });

@@ -33,8 +33,6 @@ function show(slug: string, lastmod?: string) {
   return {
     slug,
     title: `Title ${slug}`,
-    url: `/xem-phim/${slug}/`,
-    poster: `/wp-content/themes/sieutamphim/assets/posters/${slug}.webp`,
     ...(lastmod !== undefined ? { lastmod } : {}),
   };
 }
@@ -53,8 +51,6 @@ function detail(slug: string, episodes: ReturnType<typeof episode>[]) {
   return {
     slug,
     title: `Title ${slug}`,
-    url: `/xem-phim/${slug}/`,
-    poster: `/wp-content/themes/sieutamphim/assets/posters/${slug}.webp`,
     episodes,
   };
 }
@@ -87,8 +83,6 @@ async function seedKnownShow(slug: string): Promise<void> {
     accountId: ACCOUNT,
     slug,
     title: `Title ${slug}`,
-    url: `/xem-phim/${slug}/`,
-    poster: `/posters/${slug}.webp`,
     lastmod: "2026-12-01T00:00:00+00:00",
     coverPath: `C:\\data\\stp-covers\\${slug}.webp`,
     updatedAt: 1,
@@ -140,8 +134,8 @@ describe("runSieutamphimIncrementalUpdate", () => {
 
   it("baselines on first run via fetch updates without marking episodes new", async () => {
     mockCommands({
-      sieutamphim_fetch_updates: (_command, args) => {
-        expect(args).toEqual({ modifiedAfter: null, baseOverride: null });
+      video_source_2_fetch_updates: (_command, args) => {
+        expect(args).toEqual({ modifiedAfter: null });
         return {
           shows: [
             show("a", "2026-12-27T10:00:00+00:00"),
@@ -167,10 +161,9 @@ describe("runSieutamphimIncrementalUpdate", () => {
     expect(await db.stpEpisodes.count()).toBe(0);
 
     mockCommands({
-      sieutamphim_fetch_updates: (_command, args) => {
+      video_source_2_fetch_updates: (_command, args) => {
         expect(args).toEqual({
           modifiedAfter: "2026-12-28T09:00:00+00:00",
-          baseOverride: null,
         });
         return { shows: [], latestModified: "2026-12-28T09:00:00+00:00" };
       },
@@ -191,12 +184,12 @@ describe("runSieutamphimIncrementalUpdate", () => {
       updatedAt: 1,
     });
     mockCommands({
-      sieutamphim_fetch_updates: () => ({
+      video_source_2_fetch_updates: () => ({
         shows: [show("show-a", NEW_LASTMOD)],
         latestModified: NEW_LASTMOD,
       }),
-      sieutamphim_fetch_show: (_command, args) => {
-        expect(args).toEqual({ slugOrUrl: "show-a", baseOverride: null });
+      video_source_2_fetch_show: (_command, args) => {
+        expect(args).toEqual({ showId: "show-a" });
         return detail("show-a", [
           {
             ep: "1",
@@ -240,11 +233,11 @@ describe("runSieutamphimIncrementalUpdate", () => {
       updatedAt: 1,
     });
     mockCommands({
-      sieutamphim_fetch_updates: () => ({
+      video_source_2_fetch_updates: () => ({
         shows: [show("new-show", NEW_LASTMOD)],
         latestModified: NEW_LASTMOD,
       }),
-      sieutamphim_fetch_show: () =>
+      video_source_2_fetch_show: () =>
         detail("new-show", [episode("1"), episode("2")]),
     });
     const result = await runSieutamphimIncrementalUpdate(ACCOUNT);
@@ -262,15 +255,15 @@ describe("runSieutamphimIncrementalUpdate", () => {
     await seedKnownShow("good");
     await seedKnownShow("bad");
     mockCommands({
-      sieutamphim_fetch_updates: () => ({
+      video_source_2_fetch_updates: () => ({
         shows: [
           show("good", "2026-12-28T11:00:00+00:00"),
           show("bad", "2026-12-28T10:00:00+00:00"),
         ],
         latestModified: "2026-12-28T11:00:00+00:00",
       }),
-      sieutamphim_fetch_show: (_command, args) => {
-        if (args?.slugOrUrl === "bad") {
+      video_source_2_fetch_show: (_command, args) => {
+        if (args?.showId === "bad") {
           throw new Error("show_fetch_failed HTTP 500");
         }
         return detail("good", [episode("1"), episode("2")]);
@@ -292,17 +285,17 @@ describe("runSieutamphimIncrementalUpdate", () => {
     const calls = mockedCaptureError.mock.calls;
     const lastLog = calls[calls.length - 1]?.[0];
     expect(lastLog?.level).toBe("warn");
-    expect(lastLog?.source).toBe("sieutamphimUpdates");
+    expect(lastLog?.source).toBe("video-source-2-updates");
   });
 
   it("is idempotent: rerunning after badges were cleared does not mark new again", async () => {
     await seedKnownShow("show-a");
     mockCommands({
-      sieutamphim_fetch_updates: () => ({
+      video_source_2_fetch_updates: () => ({
         shows: [show("show-a", NEW_LASTMOD)],
         latestModified: NEW_LASTMOD,
       }),
-      sieutamphim_fetch_show: () =>
+      video_source_2_fetch_show: () =>
         detail("show-a", [episode("1"), episode("2")]),
     });
     await runSieutamphimIncrementalUpdate(ACCOUNT);
@@ -331,12 +324,12 @@ describe("runSieutamphimIncrementalUpdate", () => {
     });
     let release: (value: unknown) => void = () => {};
     mockedInvoke.mockImplementation((command: string) => {
-      if (command === "sieutamphim_fetch_updates") {
+      if (command === "video_source_2_fetch_updates") {
         return new Promise((resolve) => {
           release = resolve;
         });
       }
-      if (command === "sieutamphim_fetch_show") {
+      if (command === "video_source_2_fetch_show") {
         return Promise.resolve(detail("x", [episode("1")]));
       }
       return Promise.reject(new Error(`unexpected ${command}`));
@@ -344,9 +337,8 @@ describe("runSieutamphimIncrementalUpdate", () => {
     const a = runSieutamphimIncrementalUpdate(ACCOUNT);
     const b = runSieutamphimIncrementalUpdate(ACCOUNT);
     await vi.waitFor(() => {
-      expect(mockedInvoke).toHaveBeenCalledWith("sieutamphim_fetch_updates", {
+      expect(mockedInvoke).toHaveBeenCalledWith("video_source_2_fetch_updates", {
         modifiedAfter: OLD_CURSOR,
-        baseOverride: null,
       });
     });
     release({
@@ -357,12 +349,12 @@ describe("runSieutamphimIncrementalUpdate", () => {
     expect(resA).toEqual(resB);
     expect(
       mockedInvoke.mock.calls.filter(
-        ([cmd]) => cmd === "sieutamphim_fetch_updates",
+        ([cmd]) => cmd === "video_source_2_fetch_updates",
       ),
     ).toHaveLength(1);
     expect(
       mockedInvoke.mock.calls.filter(
-        ([cmd]) => cmd === "sieutamphim_fetch_show",
+        ([cmd]) => cmd === "video_source_2_fetch_show",
       ),
     ).toHaveLength(1);
   });
@@ -384,19 +376,19 @@ describe("runSieutamphimIncrementalUpdate", () => {
       },
     );
     mockCommands({
-      sieutamphim_fetch_updates: () => ({
+      video_source_2_fetch_updates: () => ({
         shows,
         latestModified: shows[0]?.lastmod,
       }),
-      sieutamphim_fetch_show: (_command, args) =>
-        detail(String(args?.slugOrUrl), [episode("1")]),
+      video_source_2_fetch_show: (_command, args) =>
+        detail(String(args?.showId), [episode("1")]),
     });
     const result = await runSieutamphimIncrementalUpdate(ACCOUNT);
     expect(result.ok).toBe(true);
     expect(result.shows).toBe(STP_UPDATES_MAX_SHOWS_PER_RUN);
     expect(
       mockedInvoke.mock.calls.filter(
-        ([cmd]) => cmd === "sieutamphim_fetch_show",
+        ([cmd]) => cmd === "video_source_2_fetch_show",
       ),
     ).toHaveLength(STP_UPDATES_MAX_SHOWS_PER_RUN);
     const lastProcessed =
@@ -419,7 +411,7 @@ describe("runSieutamphimIncrementalUpdate", () => {
       updatedAt: 1,
     });
     mockCommands({
-      sieutamphim_fetch_updates: () => ({
+      video_source_2_fetch_updates: () => ({
         shows: [],
         latestModified: "2026-12-27T00:00:00+00:00",
       }),
@@ -437,7 +429,7 @@ describe("runSieutamphimIncrementalUpdate", () => {
       id: "stp:show-a:1",
       title: "Tập 1",
       artist: "hx",
-      streamUrl: "http://127.0.0.1:9999/stp/stream.mp4",
+      streamUrl: "http://127.0.0.1:9999/v2/stream.mp4",
       source: "sieutamphim" as const,
     };
     usePlayerStore.setState({
@@ -447,11 +439,11 @@ describe("runSieutamphimIncrementalUpdate", () => {
       playbackQueue: [track],
     });
     mockCommands({
-      sieutamphim_fetch_updates: () => ({
+      video_source_2_fetch_updates: () => ({
         shows: [show("show-a", NEW_LASTMOD)],
         latestModified: NEW_LASTMOD,
       }),
-      sieutamphim_fetch_show: () =>
+      video_source_2_fetch_show: () =>
         detail("show-a", [episode("1"), episode("2")]),
     });
     const before = usePlayerStore.getState();

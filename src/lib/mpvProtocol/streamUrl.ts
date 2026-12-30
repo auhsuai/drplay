@@ -81,11 +81,11 @@ export function buildTrackProxyStreamUrl(
   port: number,
   capability: string,
 ): string {
-  // SieuTamPhim streams are relayed by the stp/ route session opened by
-  // `sieutamphim_open_stream`; its URL is already the final localhost entry URL.
+  // Source 2 streams are relayed by the v2/ route session opened by
+  // `video_source_2_open_stream`; its URL is already the final localhost entry URL.
   if (isStpTrack(track)) return track.streamUrl ?? "";
-  // HHPanda streams are relayed by the hh/ route session opened by
-  // `hhpanda_open_stream`; its URL is already the final localhost entry URL.
+  // Source 1 streams are relayed by the v1/ route session opened by
+  // `video_source_1_open_stream`; its URL is already the final localhost entry URL.
   if (isHhpandaTrack(track)) return track.streamUrl ?? "";
   const manifestTarget = telegramManifestPlaybackTarget(track);
   if (manifestTarget !== null) {

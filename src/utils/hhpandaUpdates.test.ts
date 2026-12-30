@@ -33,8 +33,6 @@ function show(slug: string, modified?: string) {
   return {
     slug,
     title: `Title ${slug}`,
-    url: `https://hhpanda.st/${slug}`,
-    postId: 59,
     ...(modified !== undefined ? { modified } : {}),
   };
 }
@@ -44,17 +42,15 @@ function episode(
   sv: 1 | 2,
   label?: string,
 ): {
-  postId: string;
+  id: string;
   ep: string;
   sv: 1 | 2;
-  href: string;
   label?: string;
 } {
   return {
-    postId: sv === 1 ? "59" : "60",
+    id: `src-${ep}-${String(sv)}`,
     ep,
     sv,
-    href: `https://hhpanda.st/watch-x/${ep}-sv${String(sv)}.html`,
     ...(label !== undefined ? { label } : {}),
   };
 }
@@ -63,8 +59,6 @@ function detail(slug: string, episodes: ReturnType<typeof episode>[]) {
   return {
     slug,
     title: `Title ${slug}`,
-    url: `https://hhpanda.st/${slug}`,
-    postId: "59",
     episodes,
   };
 }
@@ -97,7 +91,6 @@ async function seedKnownShow(slug: string): Promise<void> {
     accountId: ACCOUNT,
     slug,
     title: `Title ${slug}`,
-    url: `https://hhpanda.st/${slug}`,
     modified: "2026-12-01T00:00:00",
     updatedAt: 1,
   });
@@ -106,8 +99,7 @@ async function seedKnownShow(slug: string): Promise<void> {
     showSlug: slug,
     ep: "tap-1",
     sv: 1,
-    postId: "59",
-    href: "https://hhpanda.st/watch-x/tap-1-sv1.html",
+    sourceId: "59",
     label: "Tập 1",
     updatedAt: 1,
   });
@@ -148,7 +140,7 @@ describe("runHhpandaIncrementalUpdate", () => {
 
   it("baselines on first run via list shows and sets the cursor without marking episodes new", async () => {
     mockCommands({
-      hhpanda_list_shows: () => [
+      video_source_1_list_shows: () => [
         show("a", "2026-12-27T10:00:00"),
         show("b", "2026-12-28T09:00:00"),
         show("c", "2026-12-26T08:00:00"),
@@ -158,7 +150,7 @@ describe("runHhpandaIncrementalUpdate", () => {
     expect(first.ok).toBe(true);
     expect(first.newEpisodes).toBe(0);
     expect(mockedInvoke).toHaveBeenCalledTimes(1);
-    expect(mockedInvoke).toHaveBeenCalledWith("hhpanda_list_shows");
+    expect(mockedInvoke).toHaveBeenCalledWith("video_source_1_list_shows");
     expect((await listHhpandaShows(ACCOUNT)).map((row) => row.slug)).toEqual([
       "a",
       "b",
@@ -170,14 +162,14 @@ describe("runHhpandaIncrementalUpdate", () => {
     expect(await db.hhpandaEpisodes.count()).toBe(0);
 
     mockCommands({
-      hhpanda_fetch_updates: () => ({
+      video_source_1_fetch_updates: () => ({
         shows: [],
         latestModified: "2026-12-28T09:00:00",
       }),
     });
     const second = await runHhpandaIncrementalUpdate(ACCOUNT);
     expect(second.ok).toBe(true);
-    expect(mockedInvoke).toHaveBeenCalledWith("hhpanda_fetch_updates", {
+    expect(mockedInvoke).toHaveBeenCalledWith("video_source_1_fetch_updates", {
       modifiedAfter: "2026-12-28T09:00:00",
     });
   });
@@ -189,16 +181,15 @@ describe("runHhpandaIncrementalUpdate", () => {
       showSlug: "tien-nghich",
       ep: "tap-0",
       sv: 1,
-      postId: "59",
-      href: "https://hhpanda.st/watch-x/tap-0-sv1.html",
+      sourceId: "59",
       updatedAt: 1,
     });
     mockCommands({
-      hhpanda_fetch_updates: () => ({
+      video_source_1_fetch_updates: () => ({
         shows: [show("tien-nghich", NEW_MODIFIED)],
         latestModified: NEW_MODIFIED,
       }),
-      hhpanda_fetch_show: () =>
+      video_source_1_fetch_show: () =>
         detail("tien-nghich", [
           episode("tap-1", 1, "Tập 1 mới"),
           episode("tap-2", 1, "Tập 2"),
@@ -208,8 +199,8 @@ describe("runHhpandaIncrementalUpdate", () => {
 
     const result = await runHhpandaIncrementalUpdate(ACCOUNT);
     expect(result).toMatchObject({ ok: true, shows: 1, newEpisodes: 2 });
-    expect(mockedInvoke).toHaveBeenCalledWith("hhpanda_fetch_show", {
-      slugOrUrl: "tien-nghich",
+    expect(mockedInvoke).toHaveBeenCalledWith("video_source_1_fetch_show", {
+      showId: "tien-nghich",
     });
 
     const rows = await listHhpandaShowEpisodes(ACCOUNT, "tien-nghich");
@@ -225,7 +216,6 @@ describe("runHhpandaIncrementalUpdate", () => {
 
     const cachedShow = await getHhpandaShow(ACCOUNT, "tien-nghich");
     expect(cachedShow?.modified).toBe(NEW_MODIFIED);
-    expect(cachedShow?.postId).toBe(59);
     expect(
       (await getHhpandaSyncState(ACCOUNT, HHPANDA_UPDATES_SCOPE))?.cursor,
     ).toBe(NEW_MODIFIED);
@@ -240,11 +230,11 @@ describe("runHhpandaIncrementalUpdate", () => {
       updatedAt: 1,
     });
     mockCommands({
-      hhpanda_fetch_updates: () => ({
+      video_source_1_fetch_updates: () => ({
         shows: [show("new-show", NEW_MODIFIED)],
         latestModified: NEW_MODIFIED,
       }),
-      hhpanda_fetch_show: () =>
+      video_source_1_fetch_show: () =>
         detail("new-show", [episode("tap-1", 1), episode("tap-2", 1)]),
     });
     const result = await runHhpandaIncrementalUpdate(ACCOUNT);
@@ -262,15 +252,15 @@ describe("runHhpandaIncrementalUpdate", () => {
     await seedKnownShow("good");
     await seedKnownShow("bad");
     mockCommands({
-      hhpanda_fetch_updates: () => ({
+      video_source_1_fetch_updates: () => ({
         shows: [
           show("good", "2026-12-28T11:00:00"),
           show("bad", "2026-12-28T10:00:00"),
         ],
         latestModified: "2026-12-28T11:00:00",
       }),
-      hhpanda_fetch_show: (_command, args) => {
-        if (args?.slugOrUrl === "bad")
+      video_source_1_fetch_show: (_command, args) => {
+        if (args?.showId === "bad")
           throw new Error("show_fetch_failed HTTP 500");
         return detail("good", [episode("tap-1", 1), episode("tap-2", 1)]);
       },
@@ -297,11 +287,11 @@ describe("runHhpandaIncrementalUpdate", () => {
   it("is idempotent: rerunning after badges were cleared does not mark new again", async () => {
     await seedKnownShow("tien-nghich");
     mockCommands({
-      hhpanda_fetch_updates: () => ({
+      video_source_1_fetch_updates: () => ({
         shows: [show("tien-nghich", NEW_MODIFIED)],
         latestModified: NEW_MODIFIED,
       }),
-      hhpanda_fetch_show: () =>
+      video_source_1_fetch_show: () =>
         detail("tien-nghich", [episode("tap-1", 1), episode("tap-2", 1)]),
     });
     await runHhpandaIncrementalUpdate(ACCOUNT);
@@ -332,12 +322,12 @@ describe("runHhpandaIncrementalUpdate", () => {
     });
     let release: (value: unknown) => void = () => {};
     mockedInvoke.mockImplementation((command: string) => {
-      if (command === "hhpanda_fetch_updates") {
+      if (command === "video_source_1_fetch_updates") {
         return new Promise((resolve) => {
           release = resolve;
         });
       }
-      if (command === "hhpanda_fetch_show") {
+      if (command === "video_source_1_fetch_show") {
         return Promise.resolve(detail("x", [episode("tap-1", 1)]));
       }
       return Promise.reject(new Error(`unexpected ${command}`));
@@ -345,7 +335,7 @@ describe("runHhpandaIncrementalUpdate", () => {
     const a = runHhpandaIncrementalUpdate(ACCOUNT);
     const b = runHhpandaIncrementalUpdate(ACCOUNT);
     await vi.waitFor(() => {
-      expect(mockedInvoke).toHaveBeenCalledWith("hhpanda_fetch_updates", {
+      expect(mockedInvoke).toHaveBeenCalledWith("video_source_1_fetch_updates", {
         modifiedAfter: OLD_CURSOR,
       });
     });
@@ -354,11 +344,11 @@ describe("runHhpandaIncrementalUpdate", () => {
     expect(resA).toEqual(resB);
     expect(
       mockedInvoke.mock.calls.filter(
-        ([cmd]) => cmd === "hhpanda_fetch_updates",
+        ([cmd]) => cmd === "video_source_1_fetch_updates",
       ),
     ).toHaveLength(1);
     expect(
-      mockedInvoke.mock.calls.filter(([cmd]) => cmd === "hhpanda_fetch_show"),
+      mockedInvoke.mock.calls.filter(([cmd]) => cmd === "video_source_1_fetch_show"),
     ).toHaveLength(1);
   });
 
@@ -381,18 +371,18 @@ describe("runHhpandaIncrementalUpdate", () => {
       },
     );
     mockCommands({
-      hhpanda_fetch_updates: () => ({
+      video_source_1_fetch_updates: () => ({
         shows,
         latestModified: shows[0]?.modified,
       }),
-      hhpanda_fetch_show: (_command, args) =>
-        detail(String(args?.slugOrUrl), [episode("tap-1", 1)]),
+      video_source_1_fetch_show: (_command, args) =>
+        detail(String(args?.showId), [episode("tap-1", 1)]),
     });
     const result = await runHhpandaIncrementalUpdate(ACCOUNT);
     expect(result.ok).toBe(true);
     expect(result.shows).toBe(HHPANDA_UPDATES_MAX_SHOWS_PER_RUN);
     expect(
-      mockedInvoke.mock.calls.filter(([cmd]) => cmd === "hhpanda_fetch_show"),
+      mockedInvoke.mock.calls.filter(([cmd]) => cmd === "video_source_1_fetch_show"),
     ).toHaveLength(HHPANDA_UPDATES_MAX_SHOWS_PER_RUN);
     const lastProcessed =
       shows[HHPANDA_UPDATES_MAX_SHOWS_PER_RUN - 1]?.modified;
@@ -411,7 +401,7 @@ describe("runHhpandaIncrementalUpdate", () => {
       id: "hhpanda:tien-nghich:tap-1",
       title: "Tập 1",
       artist: "Vietsub",
-      streamUrl: "http://127.0.0.1:9999/hh/stream.m3u8",
+      streamUrl: "http://127.0.0.1:9999/v1/stream.m3u8",
       source: "hhpanda" as const,
     };
     usePlayerStore.setState({
@@ -421,11 +411,11 @@ describe("runHhpandaIncrementalUpdate", () => {
       playbackQueue: [track],
     });
     mockCommands({
-      hhpanda_fetch_updates: () => ({
+      video_source_1_fetch_updates: () => ({
         shows: [show("tien-nghich", NEW_MODIFIED)],
         latestModified: NEW_MODIFIED,
       }),
-      hhpanda_fetch_show: () =>
+      video_source_1_fetch_show: () =>
         detail("tien-nghich", [episode("tap-1", 1), episode("tap-2", 1)]),
     });
     const before = usePlayerStore.getState();
@@ -453,8 +443,7 @@ describe("clearHhpandaEpisodesNew snapshot semantics", () => {
         showSlug: "x",
         ep: "tap-2",
         sv: 1,
-        postId: "59",
-        href: "h2",
+        sourceId: "59",
         updatedAt: 1,
         isNew: true,
       },
@@ -463,8 +452,7 @@ describe("clearHhpandaEpisodesNew snapshot semantics", () => {
         showSlug: "x",
         ep: "tap-2",
         sv: 2,
-        postId: "60",
-        href: "h2b",
+        sourceId: "60",
         updatedAt: 1,
         isNew: true,
       },
@@ -473,8 +461,7 @@ describe("clearHhpandaEpisodesNew snapshot semantics", () => {
         showSlug: "x",
         ep: "tap-3",
         sv: 1,
-        postId: "59",
-        href: "h3",
+        sourceId: "59",
         updatedAt: 1,
         isNew: true,
       },

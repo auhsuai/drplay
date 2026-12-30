@@ -175,7 +175,7 @@ async function probeOne(
 ): Promise<boolean> {
   if (!isHhpandaGateEnabled()) return false;
   try {
-    const health = await sportsProbeHealth(row.id, row.footybiteUrl);
+    const health = await sportsProbeHealth(row.id);
     if (!isHhpandaGateEnabled()) return false;
     return await updateSportsHealth(accountId, row.id, health, now);
   } catch (err: unknown) {

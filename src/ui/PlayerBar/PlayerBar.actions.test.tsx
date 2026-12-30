@@ -376,17 +376,20 @@ describe("PlayerBar volume drag + mute (P2-01-3, P2-01-4)", () => {
     const removeSpy = vi.spyOn(window, "removeEventListener");
     const { unmount } = renderPlayer();
     const bar = volumeBar();
+    const callsBeforeDrag = addSpy.mock.calls.length;
     act(() => {
       fireEvent.pointerDown(bar, { clientX: 50, pointerId: 1 });
     });
 
-    // Identity of the listeners VolumeSlider registered on pointerdown — the
-    // SeekBar's own unmount cleanup removes ITS listeners too, so asserting a
-    // bare removeEventListener call would pass without the volume fix.
-    const volumeMoveListener = addSpy.mock.calls.find(
+    // Identity of the listeners VolumeSlider registered on pointerdown. Scope
+    // the lookup to calls made during this pointerdown: SeekRail also
+    // registers a window pointerup listener on mount, and matching that one
+    // would let its own cleanup mask a missing volume cleanup.
+    const dragAddCalls = addSpy.mock.calls.slice(callsBeforeDrag);
+    const volumeMoveListener = dragAddCalls.find(
       ([type]) => type === "pointermove",
     )?.[1];
-    const volumeFinishListener = addSpy.mock.calls.find(
+    const volumeFinishListener = dragAddCalls.find(
       ([type]) => type === "pointerup",
     )?.[1];
     expect(volumeMoveListener).toBeTruthy();

@@ -1,8 +1,8 @@
 pub mod cover;
 
 use bytes::Bytes;
-use tauri::http::{Response, StatusCode};
 use cover::{handle_cover_get, handle_cover_post, CoverError};
+use tauri::http::{Response, StatusCode};
 
 /// Response builder pre-wired with the CORS header every drplay:// response
 /// must carry.
@@ -43,15 +43,15 @@ fn parse_cover_route(method: &str, parsed: &url::Url) -> Option<CoverRoute> {
     let path = parsed.path();
     let host = parsed.host_str().unwrap_or_default();
     let route = match host {
-        _ if path == "/hhpanda-cover" => "hhpanda-cover",
-        _ if path == "/stp-cover" => "stp-cover",
-        "hhpanda-cover" if path.is_empty() || path == "/" => "hhpanda-cover",
-        "stp-cover" if path.is_empty() || path == "/" => "stp-cover",
+        _ if path == "/v1-cover" => "v1-cover",
+        _ if path == "/v2-cover" => "v2-cover",
+        "v1-cover" if path.is_empty() || path == "/" => "v1-cover",
+        "v2-cover" if path.is_empty() || path == "/" => "v2-cover",
         _ => return None,
     };
     let path_param = cover_path_param(parsed);
     Some(match route {
-        "hhpanda-cover" => CoverRoute::Hhpanda(path_param),
+        "v1-cover" => CoverRoute::Hhpanda(path_param),
         _ => CoverRoute::Stp(path_param),
     })
 }
@@ -122,8 +122,8 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
                 return;
             }
 
-            // GET /hhpanda-cover?path=<absolute coverPath from hhpanda_cache_cover>
-            // and GET /stp-cover?path=<absolute coverPath from sieutamphim_cache_cover>.
+            // GET /v1-cover?path=<absolute coverPath from video_source_1_cache_cover>
+            // and GET /v2-cover?path=<absolute coverPath from video_source_2_cache_cover>.
             // Each serves only files under its permanent app-data covers root;
             // the Rust reader validates the file name and joins it under the
             // trusted root.
@@ -131,11 +131,11 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
                 let (result, label) = match route {
                     CoverRoute::Hhpanda(path_param) => (
                         crate::hhpanda::read_hhpanda_cover(&path_param),
-                        "hhpanda cover",
+                        "video-source-1 cover",
                     ),
                     CoverRoute::Stp(path_param) => (
                         crate::sieutamphim::read_stp_cover(&path_param),
-                        "stp cover",
+                        "video-source-2 cover",
                     ),
                 };
                 match result {
@@ -178,6 +178,20 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
                             }),
                     ),
                 }
+                return;
+            }
+
+            // GET /sports-logo?team=<opaque token>
+            // Serves a locally cached sports badge/flag; resolves the remote
+            // source URL only inside Rust via the source registry.
+            if method == "GET" && path == "/sports-logo" {
+                let token = parsed_url
+                    .query_pairs()
+                    .find(|(key, _)| key == "team")
+                    .map(|(_, value)| value.into_owned())
+                    .unwrap_or_default();
+                let response = crate::sports::logo::handle_sports_logo(&token).await;
+                responder.respond(response);
                 return;
             }
 
@@ -314,16 +328,16 @@ mod tests {
 
     #[test]
     fn fe_hhpanda_cover_url_routes_to_bytes_and_content_type() {
-        // FE emits http://drplay.localhost/hhpanda-cover?path=... on Windows
+        // FE emits http://drplay.localhost/v1-cover?path=... on Windows
         // (WebView2 workaround origin); wry reverts it to
-        // drplay://localhost/hhpanda-cover?path=... before the handler runs.
+        // drplay://localhost/v1-cover?path=... before the handler runs.
         let encoded = "C%3A%5CUsers%5Cme%5CAppData%5CRoaming%5Ccom.drplay.app%5Chhpanda-covers%5Ctien-nghich.jpg";
         for uri in [
-            format!("drplay://localhost/hhpanda-cover?path={encoded}"),
-            format!("http://drplay.localhost/hhpanda-cover?path={encoded}"),
+            format!("drplay://localhost/v1-cover?path={encoded}"),
+            format!("http://drplay.localhost/v1-cover?path={encoded}"),
         ] {
             let parsed = url::Url::parse(&uri).unwrap();
-            assert_eq!(parsed.path(), "/hhpanda-cover", "uri={uri}");
+            assert_eq!(parsed.path(), "/v1-cover", "uri={uri}");
             match parse_cover_route("GET", &parsed) {
                 Some(CoverRoute::Hhpanda(path_param)) => {
                     let dir = temp_cover_dir("hhpanda");
@@ -344,7 +358,7 @@ mod tests {
     fn fe_stp_cover_url_routes_to_bytes_and_content_type() {
         let encoded =
             "C%3A%5CUsers%5Cme%5CAppData%5CRoaming%5Ccom.drplay.app%5Cstp-covers%5Cconan.webp";
-        let uri = format!("drplay://localhost/stp-cover?path={encoded}");
+        let uri = format!("drplay://localhost/v2-cover?path={encoded}");
         let parsed = url::Url::parse(&uri).unwrap();
         match parse_cover_route("GET", &parsed) {
             Some(CoverRoute::Stp(path_param)) => {
@@ -362,12 +376,12 @@ mod tests {
 
     #[test]
     fn legacy_host_route_form_and_non_get_are_handled() {
-        let parsed = url::Url::parse("drplay://hhpanda-cover?path=a.jpg").unwrap();
+        let parsed = url::Url::parse("drplay://v1-cover?path=a.jpg").unwrap();
         assert_eq!(
             parse_cover_route("GET", &parsed),
             Some(CoverRoute::Hhpanda("a.jpg".to_string()))
         );
-        let parsed = url::Url::parse("drplay://stp-cover?path=b.webp").unwrap();
+        let parsed = url::Url::parse("drplay://v2-cover?path=b.webp").unwrap();
         assert_eq!(
             parse_cover_route("GET", &parsed),
             Some(CoverRoute::Stp("b.webp".to_string()))
@@ -421,7 +435,10 @@ mod tests {
     fn cover_response_body_preserves_exact_payload() {
         let payload: Vec<u8> = (0..8192u32).map(|i| (i % 251) as u8).collect();
         let body = cover_response_body(Bytes::from(payload.clone()));
-        assert_eq!(body, payload, "response body must be byte-identical to the cached cover");
+        assert_eq!(
+            body, payload,
+            "response body must be byte-identical to the cached cover"
+        );
     }
 
     #[test]
@@ -431,13 +448,19 @@ mod tests {
         let response_side = cache_side.clone();
         drop(cache_side);
         let body = cover_response_body(response_side);
-        assert_eq!(body, payload, "shared (cache-hit) Bytes must serve identical bytes");
+        assert_eq!(
+            body, payload,
+            "shared (cache-hit) Bytes must serve identical bytes"
+        );
     }
 
     #[test]
     fn cover_response_body_consumes_unique_bytes_without_realloc() {
         let payload: Vec<u8> = vec![0x42u8; 4096];
         let body = cover_response_body(Bytes::from(payload.clone()));
-        assert_eq!(body, payload, "uniquely-owned Bytes must reclaim the allocation, not copy again");
+        assert_eq!(
+            body, payload,
+            "uniquely-owned Bytes must reclaim the allocation, not copy again"
+        );
     }
 }

@@ -41,8 +41,8 @@ vi.mock("./hhpandaApi", () => {
     HhpandaApiError,
     hhpandaListShows: vi.fn(),
     hhpandaFetchShow: vi.fn(),
-    HHPANDA_LIST_SHOWS_COMMAND: "hhpanda_list_shows",
-    HHPANDA_FETCH_SHOW_COMMAND: "hhpanda_fetch_show",
+    HHPANDA_LIST_SHOWS_COMMAND: "video_source_1_list_shows",
+    HHPANDA_FETCH_SHOW_COMMAND: "video_source_1_fetch_show",
     HHPANDA_LIST_SHOWS_TIMEOUT_MS: 45000,
     HHPANDA_FETCH_SHOW_TIMEOUT_MS: 25000,
   };
@@ -57,20 +57,18 @@ void HhpandaApiError;
 const ACCOUNT = "me@example.com";
 
 function show(slug: string): HhpandaShowSummary {
-  return { slug, title: slug, url: `https://hhpanda.st/${slug}` };
+  return { slug, title: slug, hasCover: true };
 }
 
 function detail(slug: string): HhpandaShowDetail {
   return {
     slug,
     title: `Title ${slug}`,
-    url: `https://hhpanda.st/${slug}`,
     episodes: [
       {
-        postId: "59",
+        id: "59",
         ep: "tap-1",
         sv: 1,
-        href: "https://hhpanda.st/watch-x/tap-1-sv1.html",
       },
     ],
   };

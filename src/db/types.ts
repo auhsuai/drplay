@@ -83,6 +83,7 @@ export interface PinTableRow {
   createdAt?: number | undefined;
   updatedAt?: number | undefined;
   deleted?: boolean | undefined;
+  unopenable?: boolean | undefined;
 }
 
 /** Cached metadata for one Telegram audio message (schema v17/v18 topicId). */
@@ -153,15 +154,16 @@ export interface TelegramTopicScanRow {
 /** Cached HHPanda show summary (schema v20). Keyed by [accountId+slug]. */
 export interface HhpandaShowRow {
   accountId: string;
+  /** Opaque Rust-side show ID (legacy column name kept for the compound PK). */
   slug: string;
   title: string;
-  url: string;
-  postId?: number | undefined;
-  thumbnail?: string | undefined;
   enName?: string | undefined;
   modified?: string | undefined;
+  hasCover?: boolean | undefined;
+  /** Legacy row could not be imported into the Rust registry. */
+  unopenable?: boolean | undefined;
   /**
-   * Absolute path of the permanent cover file written by hhpanda_cache_cover.
+   * Absolute path of the permanent cover file written by video_source_1_cache_cover.
    * Plain optional property with NO index (no schema bump; same precedent as
    * HhpandaEpisodeRow.isNew).
    */
@@ -176,11 +178,12 @@ export interface HhpandaShowRow {
  */
 export interface HhpandaEpisodeRow {
   accountId: string;
+  /** Opaque Rust-side show ID. */
   showSlug: string;
   ep: string;
   sv: 1 | 2;
-  postId: string;
-  href: string;
+  /** Opaque Rust-side episode/source ID passed to playback/download. */
+  sourceId: string;
   label?: string | undefined;
   /**
    * True while this (ep, sv) is a newly detected episode the user has not
@@ -188,6 +191,7 @@ export interface HhpandaEpisodeRow {
    * (no schema version bump; same precedent as TelegramScanRow.datesBackfilled).
    */
   isNew?: boolean | undefined;
+  unopenable?: boolean | undefined;
   updatedAt: number;
 }
 
@@ -207,13 +211,14 @@ export interface HhpandaSyncStateRow {
 /** Cached SieuTamPhim show summary (schema v21). Keyed by [accountId+slug]. */
 export interface StpShowRow {
   accountId: string;
+  /** Opaque Rust-side show ID (legacy column name kept for the compound PK). */
   slug: string;
   title: string;
-  /** Relative show path (dynamic domain; never store the host). */
-  url?: string | undefined;
-  /** Relative poster path (dynamic domain; never store the host). */
-  poster?: string | undefined;
   lastmod?: string | undefined;
+  hasCover?: boolean | undefined;
+  /** Legacy row could not be imported into the Rust registry. */
+  unopenable?: boolean | undefined;
+  sourceUnavailable?: boolean | undefined;
   /**
    * Local cover file path for the S5 poster disk cache. Plain optional
    * property with NO index (no schema bump; same precedent as coverPath on
@@ -226,6 +231,7 @@ export interface StpShowRow {
 /** One cached SieuTamPhim episode row, one row per episode (schema v21). */
 export interface StpEpisodeRow {
   accountId: string;
+  /** Opaque Rust-side show ID. */
   showSlug: string;
   ep: string;
   label?: string | undefined;
@@ -238,6 +244,7 @@ export interface StpEpisodeRow {
    * (no schema version bump; same precedent as HhpandaEpisodeRow.isNew).
    */
   isNew?: boolean | undefined;
+  unopenable?: boolean | undefined;
   updatedAt: number;
 }
 
@@ -273,11 +280,11 @@ export interface SportsFixtureRow {
   awayTeam: string;
   homeTeamId?: string | undefined;
   homeTeamAbbr?: string | undefined;
-  homeTeamLogo?: string | undefined;
+  homeTeamLogoId?: string | undefined;
   homeTeamKind?: "club" | "national" | undefined;
   awayTeamId?: string | undefined;
   awayTeamAbbr?: string | undefined;
-  awayTeamLogo?: string | undefined;
+  awayTeamLogoId?: string | undefined;
   awayTeamKind?: "club" | "national" | undefined;
   title: string;
   kickoffUtc: string;
@@ -292,7 +299,6 @@ export interface SportsFixtureRow {
   aggregateHome?: number | undefined;
   aggregateAway?: number | undefined;
   legLabel?: string | undefined;
-  footybiteUrl?: string | undefined;
   headline?: string | undefined;
   sources: string[];
   endedAtUtc?: string | undefined;
@@ -504,6 +510,7 @@ export interface FolderVisitRow {
   count: number;
   lastVisited: number;
   userEmail: string;
+  unopenable?: boolean | undefined;
 }
 export interface MetadataCacheRow {
   key: string;

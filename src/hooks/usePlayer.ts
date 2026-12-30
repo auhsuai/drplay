@@ -297,7 +297,10 @@ export const usePlayer = (accessToken: string | null) => {
               });
             } catch (e: unknown) {
               if (isAbortError(e)) return;
-              void logUsePlayer("warn", `stp-resume-fail: ${errMsg(e)}`);
+              void logUsePlayer(
+                "warn",
+                `video-source-2-resume-fail: ${errMsg(e)}`,
+              );
               showErrorToast(t(stpPlaybackMessageKey(e)));
               return;
             }

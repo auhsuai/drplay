@@ -34,7 +34,6 @@ function showRow(
     accountId: ACCOUNT,
     slug,
     title: slug,
-    url: `https://hhpanda.st/${slug}`,
     modified: "2026-01-01T00:00:00",
     updatedAt: 1,
     ...overrides,
@@ -51,8 +50,7 @@ function episodeRow(
     showSlug: "tien-nghich",
     ep,
     sv,
-    postId: sv === 1 ? "59" : "60",
-    href: `https://hhpanda.st/watch-tien-nghich/${ep}-sv${String(sv)}.html`,
+    sourceId: `src-${ep}-${String(sv)}`,
     label: `Tập ${ep.replace("tap-", "")}`,
     updatedAt: 1,
     ...overrides,
@@ -124,7 +122,7 @@ describe("useDriveListing hhpanda virtual root", () => {
       (item) => item.id === HHPANDA_ROOT_ID,
     );
     expect(hhpanda).toMatchObject({
-      title: "HHPanda",
+      title: "Video source 1",
       isFolder: true,
       sourceKind: "hhpanda",
       parentId: VIRTUAL_ROOT_ID,
@@ -201,8 +199,8 @@ describe("useDriveListing hhpanda virtual root", () => {
     await db.hhpandaEpisodes.bulkPut([
       episodeRow("tap-10", 1),
       episodeRow("tap-2", 1),
-      episodeRow("tap-173", 2, { postId: "60" }),
-      episodeRow("tap-173", 1, { postId: "59" }),
+      episodeRow("tap-173", 2, { sourceId: "60" }),
+      episodeRow("tap-173", 1, { sourceId: "59" }),
       episodeRow("tap-1-6", 1, { label: undefined }),
     ]);
     await seedSync(ACCOUNT, "show:tien-nghich");
@@ -274,7 +272,7 @@ describe("useDriveListing hhpanda virtual root", () => {
       episodeRow("tap-173", 1, { isNew: true }),
       // Two new audio sources of the same ep count as one new episode.
       episodeRow("tap-174", 1, { isNew: true }),
-      episodeRow("tap-174", 2, { postId: "60", isNew: true }),
+      episodeRow("tap-174", 2, { sourceId: "60", isNew: true }),
       episodeRow("tap-175", 1),
     ]);
     await seedSync(ACCOUNT, "shows");
@@ -395,12 +393,11 @@ describe("useDriveListing hhpanda virtual root", () => {
     await db.hhpandaShows.bulkPut([
       showRow("dau-pha", {
         title: "Dau Pha",
-        thumbnail: "https://hhpanda.st/wp-content/uploads/dau-pha.jpg",
         coverPath: cachedPath,
       }),
       showRow("tien-nghich", {
         title: "Tien Nghich",
-        thumbnail: "https://hhpanda.st/wp-content/uploads/tien-nghich.jpg",
+        hasCover: true,
       }),
     ]);
     await seedSync(ACCOUNT, "shows");
@@ -421,15 +418,14 @@ describe("useDriveListing hhpanda virtual root", () => {
           ?.coverUrl,
       ).toBe(buildHhpandaCoverUrl(freshPath));
     });
-    expect(mockedInvoke).toHaveBeenCalledWith("hhpanda_cache_cover", {
-      slug: "tien-nghich",
-      url: "https://hhpanda.st/wp-content/uploads/tien-nghich.jpg",
+    expect(mockedInvoke).toHaveBeenCalledWith("video_source_1_cache_cover", {
+      id: "tien-nghich",
     });
     // Already-cached shows never re-invoke the command.
     expect(
       mockedInvoke.mock.calls.filter(
         (call) =>
-          (call[1] as { slug?: string } | undefined)?.slug === "dau-pha",
+          (call[1] as { id?: string } | undefined)?.id === "dau-pha",
       ),
     ).toHaveLength(0);
     view.unmount();

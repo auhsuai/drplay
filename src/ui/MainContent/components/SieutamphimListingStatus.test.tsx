@@ -76,6 +76,28 @@ describe("SieutamphimListingStatus body status", () => {
     fireEvent.click(screen.getByRole("button", { name: "common.retry" }));
     expect(retry).toHaveBeenCalledTimes(1);
   });
+
+  it("shows a clear unopenable message without a retry button", () => {
+    render(
+      <SieutamphimListingStatus
+        refresh={state({ unopenable: true, error: true })}
+      />,
+    );
+    expect(screen.getByText("stp.show_unopenable")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "common.retry" })).toBeNull();
+  });
+
+  it("shows a clear open-failed message with a retry button", () => {
+    const retry = vi.fn();
+    render(
+      <SieutamphimListingStatus
+        refresh={state({ error: true, openFailed: true, retry })}
+      />,
+    );
+    expect(screen.getByText("stp.show_open_failed")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "common.retry" }));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("SieutamphimHeaderRefresh header control", () => {

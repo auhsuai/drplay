@@ -29,7 +29,6 @@ function summary(
   return {
     slug,
     title: slug,
-    url: `https://hhpanda.st/${slug}`,
     ...overrides,
   };
 }
@@ -38,21 +37,18 @@ function detail(slug: string): HhpandaShowDetail {
   return {
     slug,
     title: `Title ${slug}`,
-    url: `https://hhpanda.st/${slug}`,
-    postId: "59",
+    hasCover: true,
     episodes: [
       {
-        postId: "59",
+        id: "59",
         ep: "tap-1",
         sv: 1,
-        href: "https://hhpanda.st/watch-x/tap-1-sv1.html",
         label: "Tập 1",
       },
       {
-        postId: "60",
+        id: "60",
         ep: "tap-1",
         sv: 2,
-        href: "https://hhpanda.st/watch-x/tap-1-sv2.html",
         label: "Tập 1",
       },
     ],
@@ -76,7 +72,7 @@ afterEach(async () => {
 describe("hhpandaIndex (Dexie v20 cache)", () => {
   it("saves and lists shows scoped per account, prunes removed shows and records sync", async () => {
     await saveHhpandaShows(ACCOUNT_A, [
-      summary("a", { title: "A", postId: 1, modified: "2026-01-01T00:00:00" }),
+      summary("a", { title: "A", modified: "2026-01-01T00:00:00" }),
       summary("b", { title: "B" }),
     ]);
     await saveHhpandaShows(ACCOUNT_B, [summary("b", { title: "B other" })]);
@@ -85,7 +81,6 @@ describe("hhpandaIndex (Dexie v20 cache)", () => {
     expect(listA.map((row) => row.slug).sort()).toEqual(["a", "b"]);
     expect(listA.find((row) => row.slug === "a")).toMatchObject({
       title: "A",
-      postId: 1,
       modified: "2026-01-01T00:00:00",
     });
     const listB = await listHhpandaShows(ACCOUNT_B);
@@ -124,16 +119,15 @@ describe("hhpandaIndex (Dexie v20 cache)", () => {
       ...detail("x"),
       episodes: [
         {
-          postId: "70",
+          id: "70",
           ep: "tap-2",
           sv: 1,
-          href: "https://hhpanda.st/watch-x/tap-2-sv1.html",
         },
       ],
     });
     rows = await listHhpandaShowEpisodes(ACCOUNT_A, "x");
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ ep: "tap-2", sv: 1, postId: "70" });
+    expect(rows[0]).toMatchObject({ ep: "tap-2", sv: 1, sourceId: "70" });
     expect(await listHhpandaShowEpisodes(ACCOUNT_B, "x")).toEqual([]);
   });
 
@@ -142,8 +136,6 @@ describe("hhpandaIndex (Dexie v20 cache)", () => {
       ACCOUNT_A,
       summary("tien-nghich", {
         title: "Tiên Nghịch",
-        postId: 17625,
-        thumbnail: "https://img/thumb.jpg",
         modified: "2026-10-04T17:09:34",
       }),
     );
@@ -151,9 +143,6 @@ describe("hhpandaIndex (Dexie v20 cache)", () => {
     const show = await getHhpandaShow(ACCOUNT_A, "tien-nghich");
     expect(show).toMatchObject({
       title: "Tiên Nghịch",
-      url: "https://hhpanda.st/tien-nghich",
-      postId: 17625,
-      thumbnail: "https://img/thumb.jpg",
       modified: "2026-10-04T17:09:34",
     });
     expect(show?.updatedAt).toBeGreaterThan(0);
@@ -169,9 +158,6 @@ describe("hhpandaIndex (Dexie v20 cache)", () => {
       accountId: ACCOUNT_A,
       slug: "x",
       title: "Old",
-      url: "https://hhpanda.st/x",
-      postId: 9,
-      thumbnail: "https://img/old.jpg",
       enName: "Old EN",
       modified: "2026-01-01T00:00:00",
       updatedAt: 1,
@@ -181,8 +167,7 @@ describe("hhpandaIndex (Dexie v20 cache)", () => {
       showSlug: "x",
       ep: "tap-1",
       sv: 1,
-      postId: "59",
-      href: "https://hhpanda.st/watch-x/tap-1-sv1.html",
+      sourceId: "59",
       updatedAt: 1,
     });
     await db.hhpandaSync.put({
@@ -201,8 +186,6 @@ describe("hhpandaIndex (Dexie v20 cache)", () => {
     const show = await getHhpandaShow(ACCOUNT_A, "x");
     expect(show).toMatchObject({
       title: "Fresh Title",
-      postId: 9,
-      thumbnail: "https://img/old.jpg",
       enName: "Old EN",
       modified: "2026-01-01T00:00:00",
     });
@@ -218,8 +201,6 @@ describe("hhpandaIndex (Dexie v20 cache)", () => {
       accountId: ACCOUNT_A,
       slug: "x",
       title: "Old",
-      url: "https://hhpanda.st/x",
-      thumbnail: "https://hhpanda.st/old.jpg",
       coverPath,
       updatedAt: 1,
     });
@@ -227,7 +208,6 @@ describe("hhpandaIndex (Dexie v20 cache)", () => {
     await saveHhpandaShows(ACCOUNT_A, [
       summary("x", {
         title: "Fresh",
-        thumbnail: "https://hhpanda.st/new.jpg",
       }),
     ]);
     expect(await getHhpandaShow(ACCOUNT_A, "x")).toMatchObject({
@@ -247,7 +227,7 @@ describe("hhpandaIndex (Dexie v20 cache)", () => {
     const updated = await applyHhpandaShowUpdate(
       ACCOUNT_A,
       summary("x", { title: "Updated" }),
-      { ...detail("x"), thumbnail: "https://hhpanda.st/detail.jpg" },
+      { ...detail("x") },
     );
     expect(updated.newEpisodes).toBeGreaterThanOrEqual(0);
     expect(await getHhpandaShow(ACCOUNT_A, "x")).toMatchObject({
@@ -274,25 +254,19 @@ describe("hhpandaIndex (Dexie v20 cache)", () => {
       "C:\\data\\hhpanda-covers\\x.jpg",
     );
 
-    // A show cached by an old list (no thumbnail) gets it from fetch_show.
+    // A show cached by an old list (no cover flag) gets it from fetch_show.
     await saveHhpandaShows(ACCOUNT_A, [summary("y", { title: "Y" })]);
-    expect((await getHhpandaShow(ACCOUNT_A, "y"))?.thumbnail).toBeUndefined();
+    expect((await getHhpandaShow(ACCOUNT_A, "y"))?.hasCover).toBeUndefined();
     await saveHhpandaShow(ACCOUNT_A, {
       ...detail("y"),
-      thumbnail: "https://hhpanda.st/wp-content/uploads/y.jpg",
     });
-    expect((await getHhpandaShow(ACCOUNT_A, "y"))?.thumbnail).toBe(
-      "https://hhpanda.st/wp-content/uploads/y.jpg",
-    );
+    expect((await getHhpandaShow(ACCOUNT_A, "y"))?.hasCover).toBe(true);
 
     // applyHhpandaShowUpdate also backfills from the fetched detail page.
     await saveHhpandaShows(ACCOUNT_A, [summary("z", { title: "Z" })]);
     await applyHhpandaShowUpdate(ACCOUNT_A, summary("z", { title: "Z" }), {
       ...detail("z"),
-      thumbnail: "https://hhpanda.st/wp-content/uploads/z.jpg",
     });
-    expect((await getHhpandaShow(ACCOUNT_A, "z"))?.thumbnail).toBe(
-      "https://hhpanda.st/wp-content/uploads/z.jpg",
-    );
+    expect((await getHhpandaShow(ACCOUNT_A, "z"))?.hasCover).toBe(true);
   });
 });

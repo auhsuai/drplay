@@ -51,6 +51,11 @@ vi.mock("lucide-react", () => {
     "Check",
     "CircleAlert",
     "Info",
+    // DriveToTelegramDialog icons (MoreMenu → Telegram dialog).
+    "Bookmark",
+    "Megaphone",
+    "MessageCircle",
+    "Users",
   ];
   const Stub = () => null;
   return Object.fromEntries(icons.map((n) => [n, Stub]));

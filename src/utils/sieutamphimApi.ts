@@ -2,30 +2,28 @@ import { invoke } from "@tauri-apps/api/core";
 import { captureError } from "./errorLog";
 import { isHhpandaGateEnabled } from "./hhpandaGate";
 
-export const STP_GET_BASE_URL_COMMAND = "sieutamphim_get_base_url";
-export const STP_LIST_SHOWS_COMMAND = "sieutamphim_list_shows";
-export const STP_SEARCH_SHOWS_COMMAND = "sieutamphim_search_shows";
-export const STP_FETCH_SHOW_COMMAND = "sieutamphim_fetch_show";
-export const STP_FETCH_UPDATES_COMMAND = "sieutamphim_fetch_updates";
-export const STP_CACHE_COVER_COMMAND = "sieutamphim_cache_cover";
-export const STP_GET_BASE_URL_TIMEOUT_MS = 65_000;
+export const STP_LIST_SHOWS_COMMAND = "video_source_2_list_shows";
+export const STP_SEARCH_SHOWS_COMMAND = "video_source_2_search_shows";
+export const STP_FETCH_SHOW_COMMAND = "video_source_2_fetch_show";
+export const STP_FETCH_UPDATES_COMMAND = "video_source_2_fetch_updates";
+export const STP_CACHE_COVER_COMMAND = "video_source_2_cache_cover";
 export const STP_LIST_SHOWS_TIMEOUT_MS = 65_000;
 export const STP_SEARCH_SHOWS_TIMEOUT_MS = 65_000;
-export const STP_FETCH_SHOW_TIMEOUT_MS = 45_000;
+export const STP_FETCH_SHOW_TIMEOUT_MS = 65_000;
 export const STP_FETCH_UPDATES_TIMEOUT_MS = 65_000;
 export const STP_CACHE_COVER_TIMEOUT_MS = 30_000;
 
-const LOG_SOURCE = "sieutamphim";
-const SLUG_PATTERN = /^[A-Za-z0-9_-]{1,200}$/;
+const LOG_SOURCE = "video-source-2";
+const ID_PATTERN = /^[A-Za-z0-9_-]{1,200}$/;
 const EP_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 export type StpShowSummary = {
+  /** Opaque Rust-side show ID (kept under `slug` for existing UI mapping). */
   slug: string;
   title: string;
-  url?: string | undefined;
-  poster?: string | undefined;
   lastmod?: string | undefined;
-  /** Local permanent cover path from sieutamphim_cache_cover (client-side only). */
+  hasCover?: boolean | undefined;
+  /** Local permanent cover path from video_source_2_cache_cover (client-side only). */
   coverPath?: string | undefined;
 };
 
@@ -38,10 +36,10 @@ export type StpEpisode = {
 };
 
 export type StpShowDetail = {
+  /** Opaque Rust-side show ID. */
   slug: string;
   title: string;
-  url?: string | undefined;
-  poster?: string | undefined;
+  hasCover?: boolean | undefined;
   currentEp?: string | undefined;
   servers?: string[] | undefined;
   episodes: StpEpisode[];
@@ -58,6 +56,9 @@ export type StpApiErrorKind =
   | "command"
   | "parse"
   | "unknown"
+  | "unknown_show"
+  | "invalid_id_format"
+  | "registry_unavailable"
   | "cover_not_found";
 
 export class StpApiError extends Error {
@@ -92,23 +93,20 @@ function normalizeServers(raw: unknown): string[] {
 
 function normalizeSummary(raw: unknown): StpShowSummary | null {
   if (!isRecord(raw)) return null;
-  const slug = nonEmptyString(raw.slug);
+  const slug = nonEmptyString(raw.id) ?? nonEmptyString(raw.slug);
   const title = nonEmptyString(raw.title);
   if (
     slug === undefined ||
     title === undefined ||
-    !SLUG_PATTERN.test(slug)
+    !ID_PATTERN.test(slug)
   ) {
     return null;
   }
-  const url = nonEmptyString(raw.url);
-  const poster = nonEmptyString(raw.poster);
   const lastmod = nonEmptyString(raw.lastmod);
   return {
     slug,
     title,
-    ...(url !== undefined ? { url } : {}),
-    ...(poster !== undefined ? { poster } : {}),
+    hasCover: raw.hasCover === true || nonEmptyString(raw.poster) !== undefined,
     ...(lastmod !== undefined ? { lastmod } : {}),
   };
 }
@@ -153,12 +151,12 @@ function normalizeEpisode(raw: unknown): StpEpisode | null {
 
 function normalizeDetail(raw: unknown): StpShowDetail | null {
   if (!isRecord(raw)) return null;
-  const slug = nonEmptyString(raw.slug);
+  const slug = nonEmptyString(raw.id) ?? nonEmptyString(raw.slug);
   const title = nonEmptyString(raw.title);
   if (
     slug === undefined ||
     title === undefined ||
-    !SLUG_PATTERN.test(slug) ||
+    !ID_PATTERN.test(slug) ||
     !Array.isArray(raw.episodes)
   ) {
     return null;
@@ -173,15 +171,12 @@ function normalizeDetail(raw: unknown): StpShowDetail | null {
     seen.add(key);
     episodes.push(episode);
   }
-  const url = nonEmptyString(raw.url);
-  const poster = nonEmptyString(raw.poster);
   const currentEp = nonEmptyString(raw.currentEp);
   const servers = normalizeServers(raw.servers);
   return {
     slug,
     title,
-    ...(url !== undefined ? { url } : {}),
-    ...(poster !== undefined ? { poster } : {}),
+    hasCover: raw.hasCover === true || nonEmptyString(raw.poster) !== undefined,
     ...(currentEp !== undefined ? { currentEp } : {}),
     ...(servers.length > 0 ? { servers } : {}),
     episodes,
@@ -195,14 +190,38 @@ function classifyError(error: unknown): StpApiErrorKind {
   return "unknown";
 }
 
+function errorText(error: unknown): string {
+  return typeof error === "string"
+    ? error
+    : error instanceof Error
+      ? error.message
+      : "";
+}
+
+function rustErrorCode(error: unknown): string | undefined {
+  const match = /^([a-z][a-z0-9_]*)\s+\[/i.exec(errorText(error).trim());
+  return match?.[1]?.toLowerCase();
+}
+
 function isCoverNotFoundError(error: unknown): boolean {
-  const text =
-    typeof error === "string"
-      ? error
-      : error instanceof Error
-        ? error.message
-        : "";
-  return text.includes("cover_not_found");
+  return errorText(error).includes("cover_not_found");
+}
+
+function isUnknownShowIdError(error: unknown): boolean {
+  const text = errorText(error);
+  return (
+    rustErrorCode(error) === "unknown_show_id" ||
+    text.includes("unknown show id") ||
+    text.includes("unknown_show_id")
+  );
+}
+
+function isInvalidIdFormatError(error: unknown): boolean {
+  return rustErrorCode(error) === "invalid_id_format";
+}
+
+function isRegistryUnavailableError(error: unknown): boolean {
+  return rustErrorCode(error) === "registry_unavailable";
 }
 
 async function invokeWithTimeout<T>(
@@ -230,7 +249,6 @@ async function invokeWithTimeout<T>(
 
 async function runCommand<T>(
   label:
-    | "get-base-url"
     | "list-shows"
     | "fetch-updates"
     | "search-shows"
@@ -257,34 +275,51 @@ async function runCommand<T>(
       // skip captureError and let the cover queue mark the slug as skipped.
       throw new StpApiError("cover_not_found", `${command} cover not found`);
     }
+    if (isUnknownShowIdError(error)) {
+      // Keep the raw Rust diagnostic out of the UI/error log; the refresh
+      // coordinator uses this kind for one bounded catalog recovery attempt.
+      const kind = "unknown_show";
+      void captureError({
+        level: "warn",
+        source: LOG_SOURCE,
+        message: `video-source-2-${label}-failed:${kind}`,
+      });
+      throw new StpApiError(kind, `${command} failed (unknown_show)`);
+    }
+    if (isInvalidIdFormatError(error)) {
+      const kind = "invalid_id_format";
+      void captureError({
+        level: "warn",
+        source: LOG_SOURCE,
+        message: `video-source-2-${label}-failed:${kind}`,
+      });
+      throw new StpApiError(kind, `${command} failed (${kind})`);
+    }
+    if (isRegistryUnavailableError(error)) {
+      const kind = "registry_unavailable";
+      void captureError({
+        level: "warn",
+        source: LOG_SOURCE,
+        message: `video-source-2-${label}-failed:${kind}`,
+      });
+      throw new StpApiError(kind, `${command} failed (${kind})`);
+    }
     const kind = classifyError(error);
     void captureError({
       level: "warn",
       source: LOG_SOURCE,
-      message: `stp-${label}-failed:${kind}`,
+      message: `video-source-2-${label}-failed:${kind}`,
     });
     if (error instanceof StpApiError && error.kind === kind) throw error;
     throw new StpApiError(kind, `${command} failed (${kind})`);
   }
 }
 
-export function sieutamphimGetBaseUrl(baseOverride?: string): Promise<string> {
-  return runCommand(
-    "get-base-url",
-    STP_GET_BASE_URL_COMMAND,
-    { baseOverride: baseOverride ?? null },
-    STP_GET_BASE_URL_TIMEOUT_MS,
-    (raw) => nonEmptyString(raw) ?? null,
-  );
-}
-
-export function sieutamphimListShows(
-  baseOverride?: string,
-): Promise<StpShowSummary[]> {
+export function sieutamphimListShows(): Promise<StpShowSummary[]> {
   return runCommand(
     "list-shows",
     STP_LIST_SHOWS_COMMAND,
-    { baseOverride: baseOverride ?? null },
+    {},
     STP_LIST_SHOWS_TIMEOUT_MS,
     normalizeList,
   );
@@ -292,25 +327,21 @@ export function sieutamphimListShows(
 
 export function sieutamphimFetchUpdates(
   modifiedAfter?: string | null,
-  baseOverride?: string,
 ): Promise<StpUpdatesPage> {
   return runCommand(
     "fetch-updates",
     STP_FETCH_UPDATES_COMMAND,
-    { modifiedAfter: modifiedAfter ?? null, baseOverride: baseOverride ?? null },
+    { modifiedAfter: modifiedAfter ?? null },
     STP_FETCH_UPDATES_TIMEOUT_MS,
     normalizeUpdates,
   );
 }
 
-export function sieutamphimFetchShow(
-  slugOrUrl: string,
-  baseOverride?: string,
-): Promise<StpShowDetail> {
+export function sieutamphimFetchShow(showId: string): Promise<StpShowDetail> {
   return runCommand(
     "fetch-show",
     STP_FETCH_SHOW_COMMAND,
-    { slugOrUrl, baseOverride: baseOverride ?? null },
+    { showId },
     STP_FETCH_SHOW_TIMEOUT_MS,
     normalizeDetail,
   );
@@ -324,20 +355,17 @@ export function sieutamphimSearchShows(
   return runCommand(
     "search-shows",
     STP_SEARCH_SHOWS_COMMAND,
-    { query: trimmed, baseOverride: null },
+    { query: trimmed },
     STP_SEARCH_SHOWS_TIMEOUT_MS,
     normalizeList,
   );
 }
 
-export function sieutamphimCacheCover(
-  slug: string,
-  poster: string,
-): Promise<string> {
+export function sieutamphimCacheCover(id: string): Promise<string> {
   return runCommand(
     "cache-cover",
     STP_CACHE_COVER_COMMAND,
-    { slug, poster, baseOverride: null },
+    { id },
     STP_CACHE_COVER_TIMEOUT_MS,
     (raw) => nonEmptyString(raw) ?? null,
   );

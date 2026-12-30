@@ -44,8 +44,7 @@ function toSummary(row: StpShowRow): StpShowSummary {
   return {
     slug: row.slug,
     title: row.title,
-    ...(row.url !== undefined ? { url: row.url } : {}),
-    ...(row.poster !== undefined ? { poster: row.poster } : {}),
+    ...(row.hasCover !== undefined ? { hasCover: row.hasCover } : {}),
     ...(row.lastmod !== undefined ? { lastmod: row.lastmod } : {}),
     ...(row.coverPath !== undefined ? { coverPath: row.coverPath } : {}),
   };
@@ -72,7 +71,7 @@ export function searchStpShowsLocal(
   const tokens = normalizedQuery.split(" ");
   const ranked: RankedShow[] = [];
   for (const row of rows) {
-    const fields = [row.title, row.slug, row.url ?? ""]
+    const fields = [row.title, row.slug]
       .map(normalizeSearchText)
       .filter((field) => field !== "");
     let best: number | null = null;

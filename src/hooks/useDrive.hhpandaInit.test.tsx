@@ -32,6 +32,7 @@ beforeEach(() => {
   localStorage.clear();
   useDriveStore.setState({
     appRootFolder: null,
+    isHydrated: false,
     rootFolders: [],
     currentFolderId: ROOT_FOLDER_ID,
     currentFolderName: MY_DRIVE_TAB,
@@ -87,11 +88,11 @@ describe("useDrive init HHPanda root injection", () => {
       SPORTS_ROOT_ID,
     ]);
     expect(state.rootFolders[1]).toMatchObject({
-      name: "HHPanda",
+      name: "Video source 1",
       source: "hhpanda",
     });
     expect(state.rootFolders[2]).toMatchObject({
-      name: "Siêu Tầm Phim",
+      name: "Video source 2",
       source: "sieutamphim",
     });
     expect(state.appRootFolder).toBe("root-A");

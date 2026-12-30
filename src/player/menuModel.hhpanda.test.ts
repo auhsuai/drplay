@@ -83,16 +83,16 @@ beforeAll(async () => {
 });
 
 function makeHhpandaTrack(
-  sources: Array<{ sv: 1 | 2; postId: string; href: string }> = [
-    { sv: 1, postId: "101", href: "https://hhpanda.st/watch/a/tap-1-sv1.html" },
-    { sv: 2, postId: "202", href: "https://hhpanda.st/watch/a/tap-1-sv2.html" },
+  sources: Array<{ sv: 1 | 2; id: string }> = [
+    { sv: 1, id: "101" },
+    { sv: 2, id: "202" },
   ],
 ): Track {
   return {
     id: "hhpanda:show-a:tap-1",
     title: "Tập 1",
     artist: "Vietsub",
-    streamUrl: "http://127.0.0.1:45678/stream/cap-1/hh/sid-1/entry.m3u8",
+    streamUrl: "http://127.0.0.1:45678/stream/cap-1/v1/sid-1/entry.m3u8",
     source: "hhpanda",
     mimeType: "video/mp4",
     originalName: "Tập 1.mp4",
@@ -105,13 +105,13 @@ function makePlayback(
 ): HhpandaPlaybackSource {
   return {
     trackId: "hhpanda:show-a:tap-1",
-    postId: "101",
+    episodeId: "101",
     ep: "tap-1",
     sv: 1,
     quality: "1080",
     engine: "pro",
     qtype: "pro",
-    url: "http://127.0.0.1:45678/stream/cap-1/hh/sid-1/entry.m3u8",
+    url: "http://127.0.0.1:45678/stream/cap-1/v1/sid-1/entry.m3u8",
     ...overrides,
   };
 }
@@ -269,13 +269,11 @@ describe("buildHhpandaMenuSnapshot", () => {
         track: makeHhpandaTrack([
           {
             sv: 2,
-            postId: "202",
-            href: "https://hhpanda.st/watch/a/tap-1-sv2.html",
+            id: "202",
           },
           {
             sv: 1,
-            postId: "101",
-            href: "https://hhpanda.st/watch/a/tap-1-sv1.html",
+            id: "101",
           },
         ]),
         gateEnabled: true,
@@ -289,8 +287,7 @@ describe("buildHhpandaMenuSnapshot", () => {
         track: makeHhpandaTrack([
           {
             sv: 1,
-            postId: "101",
-            href: "https://hhpanda.st/watch/a/tap-1-sv1.html",
+            id: "101",
           },
         ]),
         gateEnabled: true,
@@ -315,8 +312,7 @@ describe("buildHhpandaMenuSnapshot", () => {
     const onlySv1 = makeHhpandaTrack([
       {
         sv: 1,
-        postId: "101",
-        href: "https://hhpanda.st/watch/a/tap-1-sv1.html",
+        id: "101",
       },
     ]);
     expect(
@@ -531,10 +527,10 @@ describe("runMenuEntry — HHPanda source/quality", () => {
     const ctx = makeCtx();
     await expect(
       runMenuEntry(`${MENU_PREFIXES.hhpandaSv}9`, ctx, snapshot()),
-    ).rejects.toThrow(/HHPanda source/i);
+    ).rejects.toThrow(/video source 1/i);
     await expect(
       runMenuEntry(`${MENU_PREFIXES.hhpandaQuality}720`, ctx, snapshot()),
-    ).rejects.toThrow(/HHPanda quality/i);
+    ).rejects.toThrow(/video source 1/i);
     usePlayerStore.setState({ currentTrack: makeHhpandaTrack() });
     await expect(
       runMenuEntry(`${MENU_PREFIXES.hhpandaSv}2`, ctx, snapshot()),

@@ -1,5 +1,10 @@
 import type { Table } from "dexie";
 import Dexie from "dexie";
+import {
+  migrateLegacySourceSurface,
+  repairLegacyFallbackIds,
+  repairLegacySyntheticIds,
+} from "./sourceSurfaceMigration";
 import type {
   ChapterCacheRow,
   DriveFile,
@@ -408,6 +413,33 @@ export class DriveDatabase extends Dexie {
       sportsFixtures: "[accountId+id], accountId, kickoff",
       sportsSync: "[accountId+scope], accountId",
     });
+
+    // Version 23 moves raw source URLs/hrefs/slugs out of Dexie: legacy rows
+    // are imported into the Rust source registry and rewritten to opaque IDs.
+    // No new indexes/tables are needed, so the schema map is unchanged.
+    this.version(23)
+      .stores({})
+      .upgrade(async (tx) => {
+        await migrateLegacySourceSurface(tx);
+      });
+
+    // Version 24 repairs synthetic IDs that v23 could not reach (syncState
+    // nav snapshots, localStorage queue, and any leftover visits/pins/queue
+    // references). Already-opaque IDs are left untouched.
+    this.version(24)
+      .stores({})
+      .upgrade(async (tx) => {
+        await repairLegacySyntheticIds(tx);
+      });
+
+    // Version 25 handles v23 FNV fallback ids (vs2_<16hex>) that v24 treated
+    // as already opaque. Marks affected rows/tracks unavailable and removes
+    // them from nav snapshots without deleting user data.
+    this.version(25)
+      .stores({})
+      .upgrade(async (tx) => {
+        await repairLegacyFallbackIds(tx);
+      });
 
     // Bind the public table names to the new compound-key tables so app code
     // (history.ts / favorites.ts) keeps talking to db.recentTracks etc.

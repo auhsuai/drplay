@@ -21,18 +21,17 @@ const mockedSearch = vi.mocked(sieutamphimSearchShows);
 const ACCOUNT = "me@example.com";
 
 function show(slug: string, title = slug): StpShowSummary {
-  return { slug, title, url: `/xem-phim/${slug}/` };
+  return { slug, title };
 }
 
 function cachedShow(
   overrides: Partial<StpShowRow> & Pick<StpShowRow, "slug" | "title">,
 ): StpShowRow {
-  const { slug, title, url, ...rest } = overrides;
+  const { slug, title, ...rest } = overrides;
   return {
     accountId: ACCOUNT,
     slug,
     title,
-    url: url ?? `/xem-phim/${slug}/`,
     updatedAt: 1,
     ...rest,
   };
@@ -268,7 +267,6 @@ describe("useSieutamphimSearch local-first cache search", () => {
         cachedShow({
           slug: "tham-tu-lung-danh-conan-vietsub-phu-de",
           title: "Thám Tử Lừng Danh Conan [VietSub] Phụ Đề",
-          poster: "/posters/conan.webp",
           lastmod: "2026-12-27T10:31:04Z",
           coverPath: "C:\\covers\\conan.webp",
         }),
@@ -281,8 +279,6 @@ describe("useSieutamphimSearch local-first cache search", () => {
             {
               slug: "tham-tu-lung-danh-conan-vietsub-phu-de",
               title: "Thám Tử Lừng Danh Conan [VietSub] Phụ Đề",
-              url: "/xem-phim/tham-tu-lung-danh-conan-vietsub-phu-de/",
-              poster: "/posters/conan.webp",
               lastmod: "2026-12-27T10:31:04Z",
               coverPath: "C:\\covers\\conan.webp",
             },

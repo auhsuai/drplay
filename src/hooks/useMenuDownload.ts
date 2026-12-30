@@ -303,27 +303,25 @@ export function useMenuDownload(t: TFunction) {
         let result: FileDownloadResult;
         if (isStpTrack(track)) {
           const meta = track.stp;
-          const slug = typeof meta?.slug === "string" ? meta.slug.trim() : "";
+          const showId = typeof meta?.slug === "string" ? meta.slug.trim() : "";
           const ep = typeof meta?.ep === "string" ? meta.ep.trim() : "";
-          if (slug === "" || ep === "") {
+          if (showId === "" || ep === "") {
             throw new Error("media_unavailable: missing episode metadata");
           }
           result = await invoke<FileDownloadResult>(
-            "sieutamphim_download_media",
+            "video_source_2_download_media",
             {
-              request: { downloadId, destPath, slug, ep, cooldown },
+              request: { downloadId, destPath, showId, ep, cooldown },
               onProgress: channel,
             },
           );
         } else {
-          const meta = track.hhpanda;
-          const ep = typeof meta?.ep === "string" ? meta.ep.trim() : "";
           const candidates = buildHhpandaDownloadCandidates(track);
-          if (ep === "" || candidates.length === 0) {
+          if (candidates.length === 0) {
             throw new Error("media_unavailable: missing episode metadata");
           }
-          result = await invoke<FileDownloadResult>("hhpanda_download_media", {
-            request: { downloadId, destPath, ep, candidates, cooldown },
+          result = await invoke<FileDownloadResult>("video_source_1_download_media", {
+            request: { downloadId, destPath, candidates, cooldown },
             onProgress: channel,
           });
         }

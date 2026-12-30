@@ -87,7 +87,7 @@ function hhpandaEpisodeTrack(over: Record<string, unknown> = {}) {
     hhpanda: {
       slug: "tien-nghich",
       ep: "tap-1",
-      sources: [{ sv: 1, postId: "1", href: "https://example.invalid/1" }],
+      sources: [{ sv: 1, id: "1" }],
     },
     ...over,
   });

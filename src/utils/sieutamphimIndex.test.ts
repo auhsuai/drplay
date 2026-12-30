@@ -33,8 +33,6 @@ describe("sieutamphimIndex Dexie helpers", () => {
       accountId: ACCOUNT,
       slug: "show-a",
       title: "Old A",
-      url: "/old-a",
-      poster: "/old-poster",
       coverPath: "C:\\covers\\a.webp",
       updatedAt: 1,
     });
@@ -55,19 +53,15 @@ describe("sieutamphimIndex Dexie helpers", () => {
       {
         slug: "show-a",
         title: "New A",
-        url: "/xem-phim/show-a/",
-        poster: "/posters/a.webp",
         lastmod: "2026-12-01",
       },
-      { slug: "show-b", title: "Show B", url: "/xem-phim/show-b/" },
+      { slug: "show-b", title: "Show B" },
     ]);
 
     const rows = await listStpShows(ACCOUNT);
     expect(rows.map((row) => row.slug).sort()).toEqual(["show-a", "show-b"]);
     expect(rows.find((row) => row.slug === "show-a")).toMatchObject({
       title: "New A",
-      url: "/xem-phim/show-a/",
-      poster: "/posters/a.webp",
       lastmod: "2026-12-01",
       coverPath: "C:\\covers\\a.webp",
     });
@@ -111,8 +105,6 @@ describe("sieutamphimIndex Dexie helpers", () => {
     await saveStpShow(ACCOUNT, {
       slug: "show-a",
       title: "New A",
-      url: "/xem-phim/show-a/",
-      poster: "/posters/a.webp",
       episodes: [
         {
           ep: "1",
@@ -133,8 +125,6 @@ describe("sieutamphimIndex Dexie helpers", () => {
     const show = await getStpShow(ACCOUNT, "show-a");
     expect(show).toMatchObject({
       title: "New A",
-      url: "/xem-phim/show-a/",
-      poster: "/posters/a.webp",
       coverPath: "C:\\covers\\a.webp",
     });
     const episodes = await listStpShowEpisodes(ACCOUNT, "show-a");

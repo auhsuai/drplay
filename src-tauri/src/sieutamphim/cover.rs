@@ -1,6 +1,6 @@
 //! Permanent SieuTamPhim show posters on disk (Slice S5a).
 //!
-//! Posters live under `<app_data_dir>/stp-covers/<slug>.<ext>` and are NEVER
+//! Posters live under `<app_data_dir>/v2-covers/<slug>.<ext>` and are NEVER
 //! deleted or overwritten: once a show has a poster file, every later cache
 //! call returns the existing path without touching disk or network.
 //!
@@ -73,7 +73,7 @@ impl ImageKind {
     }
 }
 
-/// Initialized from `lib.rs` `setup` with `<app_data_dir>/stp-covers`.
+/// Initialized from `lib.rs` `setup` with `<app_data_dir>/v2-covers`.
 pub fn init_stp_covers_root(root: PathBuf) {
     if STP_COVERS_ROOT.set(root).is_err() {
         log::warn!("[video-source-2] covers root already initialized");

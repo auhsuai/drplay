@@ -34,20 +34,16 @@ vi.mock("../../../utils/sieutamphimCovers", async (importOriginal) => {
 const mockedEnsure = vi.mocked(ensureStpCoverCached);
 
 const SHOW_REMOTE: StpShowSummary = {
-  slug: "conan",
+  slug: "vs2_1234567890abcdef12345678",
   title: "Thám Tử Lừng Danh Conan",
-  url: "/xem-phim/conan/",
-  poster:
-    "/wp-content/themes/sieutamphim/assets/posters/conan.webp?v=1794417039",
+  hasCover: true,
 };
 
 const SHOW_LOCAL: StpShowSummary = {
-  slug: "conan",
+  slug: "vs2_1234567890abcdef12345678",
   title: "Thám Tử Lừng Danh Conan",
-  url: "/xem-phim/conan/",
-  poster:
-    "/wp-content/themes/sieutamphim/assets/posters/conan.webp?v=1794417039",
-  coverPath: "C:\\data\\stp-covers\\conan.webp",
+  hasCover: true,
+  coverPath: "C:\\data\\stp-covers\\vs2_1234567890abcdef12345678.webp",
 };
 
 afterEach(() => {
@@ -134,10 +130,7 @@ describe("SieutamphimSearchSection covers and selection", () => {
     );
     expect(screen.queryByTestId("stp-search-cover")).toBeNull();
     expect(screen.getByTestId("stp-search-placeholder")).toBeTruthy();
-    expect(mockedEnsure).toHaveBeenCalledWith(
-      SHOW_REMOTE.slug,
-      SHOW_REMOTE.poster,
-    );
+    expect(mockedEnsure).toHaveBeenCalledWith(SHOW_REMOTE.slug);
 
     resolveCover?.("C:\\data\\stp-covers\\conan.webp");
     await waitFor(() => {

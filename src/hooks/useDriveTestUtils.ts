@@ -143,7 +143,10 @@ export const readStoredRoots = (accountId?: string): unknown => {
 };
 
 export const waitForInit = () => {
+  // isHydrated flips only in useDriveInit's finally block, after applyNavTarget
+  // has committed the restored currentFolderId. Waiting on appRootFolder alone
+  // can observe the intermediate state during the async nav-state read.
   return waitFor(() => {
-    expect(useDriveStore.getState().appRootFolder).not.toBeNull();
+    expect(useDriveStore.getState().isHydrated).toBe(true);
   });
 };

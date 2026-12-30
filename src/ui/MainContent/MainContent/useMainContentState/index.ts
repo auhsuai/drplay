@@ -184,7 +184,7 @@ export function useMainContentState({
   const handleHhpandaShowSelect = useCallback(
     (show: HhpandaShowSummary): void => {
       // Best-effort cache upsert so the show row exists before navigation; the
-      // show folder refresh still fetches hhpanda_fetch_show for its episodes.
+      // show folder refresh still fetches video_source_1_fetch_show for its episodes.
       void upsertHhpandaShowSummary(getActiveAccountId(), show).catch(() => {
         // Already logged by hhpandaIndex; navigation still proceeds.
       });
@@ -200,7 +200,7 @@ export function useMainContentState({
   const handleStpShowSelect = useCallback(
     (show: StpShowSummary): void => {
       // Best-effort cache upsert so the show row exists before navigation; the
-      // show folder refresh still fetches sieutamphim_fetch_show for episodes.
+      // show folder refresh still fetches video_source_2_fetch_show for episodes.
       void upsertStpShowSummary(getActiveAccountId(), show).catch(() => {
         // Already logged by sieutamphimIndex; navigation still proceeds.
       });

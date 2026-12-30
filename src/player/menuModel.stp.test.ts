@@ -86,7 +86,7 @@ function makeStpTrack(): Track {
     id: "stp:show-a:tap-1",
     title: "Tập 1",
     artist: "hx",
-    streamUrl: "http://127.0.0.1:45678/stream/cap-1/stp/sid-1/video.mp4",
+    streamUrl: "http://127.0.0.1:45678/stream/cap-1/v2/sid-1/video.mp4",
     source: "sieutamphim",
     mimeType: "video/mp4",
     originalName: "Tập 1.mp4",
@@ -110,7 +110,7 @@ function makePlayback(
     quality: "1080",
     engine: "hx",
     server: "hx",
-    url: "http://127.0.0.1:45678/stream/cap-1/stp/sid-1/video.mp4",
+    url: "http://127.0.0.1:45678/stream/cap-1/v2/sid-1/video.mp4",
     ...overrides,
   };
 }

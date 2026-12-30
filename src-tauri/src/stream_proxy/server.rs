@@ -18,12 +18,12 @@ use hyper::service::service_fn;
 use hyper::{header, Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 
-use super::response::{message_response, stream_response};
-use super::timing::{self, SharedTiming, TimingEnd, TimingRecord};
 use super::hhpanda::HhpandaStreamHub;
+use super::response::{message_response, stream_response};
 use super::sieutamphim::SieutamphimStreamHub;
-use super::types::{ProxyBody, ProxyContext, TelegramStreamSource};
+use super::timing::{self, SharedTiming, TimingEnd, TimingRecord};
 pub(super) use super::types::RetryPolicy;
+use super::types::{ProxyBody, ProxyContext, TelegramStreamSource};
 use super::upstream::{build_upstream_url, fetch_upstream, is_valid_file_id};
 use super::TokenSource;
 use crate::drive_resource_key::{
@@ -240,8 +240,13 @@ fn spawn_proxy_inner(
     // Bind synchronously so the port is live the moment spawn_proxy returns.
     let listener = TcpListener::bind("127.0.0.1:0")
         .map_err(|e| format!("stream proxy: failed to bind 127.0.0.1:0: {e}"))?;
-    listener.set_nonblocking(true).map_err(|e| format!("stream proxy: set_nonblocking: {e}"))?;
-    let port = listener.local_addr().map_err(|e| format!("stream proxy: local_addr: {e}"))?.port();
+    listener
+        .set_nonblocking(true)
+        .map_err(|e| format!("stream proxy: set_nonblocking: {e}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| format!("stream proxy: local_addr: {e}"))?
+        .port();
     let listener = tokio::net::TcpListener::from_std(listener)
         .map_err(|e| format!("stream proxy: register with tokio: {e}"))?;
     // Redirects are followed by hand (see fetch_upstream): automatic following
@@ -251,8 +256,13 @@ fn spawn_proxy_inner(
         .build()
         .map_err(|e| format!("stream proxy: upstream client: {e}"))?;
     let context = Arc::new(ProxyContext {
-        client, base_url: drive_base_url, capability, tokens, sink,
-        headers_timeout: upstream_headers_timeout, body_idle_timeout: upstream_body_idle_timeout,
+        client,
+        base_url: drive_base_url,
+        capability,
+        tokens,
+        sink,
+        headers_timeout: upstream_headers_timeout,
+        body_idle_timeout: upstream_body_idle_timeout,
         telegram,
         hhpanda,
         sieutamphim,
@@ -285,20 +295,26 @@ async fn accept_loop(listener: tokio::net::TcpListener, context: Arc<ProxyContex
             });
             // Errors are routine: the client may hang up, or the idle abort
             // below closes the connection on purpose.
-            if let Err(e) = http1::Builder::new().serve_connection(TokioIo::new(stream), service).await {
+            if let Err(e) = http1::Builder::new()
+                .serve_connection(TokioIo::new(stream), service)
+                .await
+            {
                 log::debug!("[stream-proxy] connection ended: {e}");
             }
         });
     }
 }
 
-async fn handle_request(request: Request<Incoming>, context: Arc<ProxyContext>) -> Response<ProxyBody> {
+async fn handle_request(
+    request: Request<Incoming>,
+    context: Arc<ProxyContext>,
+) -> Response<ProxyBody> {
     // HEAD is accepted only by the sieutamphim (`stp/`) relay route; every
     // other path keeps the GET-only contract and answers 405 exactly as before.
     let is_head = request.method() == Method::HEAD;
     let stp_head = is_head
         && request.uri().path().starts_with("/stream/")
-        && request.uri().path().contains("/stp/");
+        && request.uri().path().contains("/v2/");
     if request.method() != Method::GET && !stp_head {
         return message_response(StatusCode::METHOD_NOT_ALLOWED, "only GET is supported");
     }
@@ -321,8 +337,13 @@ async fn handle_request(request: Request<Incoming>, context: Arc<ProxyContext>) 
     if let Some(tail) = file_id.strip_prefix("vf/") {
         let range = request.headers().get(header::RANGE).cloned();
         let query = request.uri().query().map(str::to_string);
-        return super::virtual_file::handle_virtual_request(&context, tail, range, query.as_deref())
-            .await;
+        return super::virtual_file::handle_virtual_request(
+            &context,
+            tail,
+            range,
+            query.as_deref(),
+        )
+        .await;
     }
     if let Some(tail) = file_id.strip_prefix("tg/") {
         let range = request.headers().get(header::RANGE).cloned();
@@ -330,11 +351,11 @@ async fn handle_request(request: Request<Incoming>, context: Arc<ProxyContext>) 
         return super::telegram::handle_telegram_request(&context, tail, range, query.as_deref())
             .await;
     }
-    if let Some(tail) = file_id.strip_prefix("hh/") {
+    if let Some(tail) = file_id.strip_prefix("v1/") {
         let range = request.headers().get(header::RANGE).cloned();
         return super::hhpanda::handle_hhpanda_request(&context, tail, range).await;
     }
-    if let Some(tail) = file_id.strip_prefix("stp/") {
+    if let Some(tail) = file_id.strip_prefix("v2/") {
         let range = request.headers().get(header::RANGE).cloned();
         return super::sieutamphim::handle_stp_request(&context, tail, range, is_head).await;
     }
@@ -349,7 +370,11 @@ async fn handle_request(request: Request<Incoming>, context: Arc<ProxyContext>) 
         Err(()) => return message_response(StatusCode::BAD_REQUEST, "invalid resource key"),
     };
     let resource_key_header = header_value(file_id, resource_key.as_deref());
-    let range = request.headers().get(header::RANGE).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let range = request
+        .headers()
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     // Timing: t_start is here — the moment the request reached us, before the
     // token is even looked at, so the line explains the whole wait mpv sees.
     // Only file requests are timed: 405/404-path/400 answer before any work
@@ -358,7 +383,15 @@ async fn handle_request(request: Request<Incoming>, context: Arc<ProxyContext>) 
         file_id,
         range.clone(),
     )));
-    match fetch_stream(&context, file_id, range, resource_key_header.as_deref(), &timing).await {
+    match fetch_stream(
+        &context,
+        file_id,
+        range,
+        resource_key_header.as_deref(),
+        &timing,
+    )
+    .await
+    {
         Ok(response) => response,
         Err((status, message)) => {
             log::warn!("[stream-proxy] file {file_id}: responding {status}: {message}");
@@ -428,9 +461,14 @@ async fn fetch_stream(
             })?,
     };
     let url = build_upstream_url(&context.base_url, file_id)?;
-    let mut upstream =
-        fetch_upstream(context, url.clone(), Some(&token), range.as_deref(), resource_key_header)
-            .await?;
+    let mut upstream = fetch_upstream(
+        context,
+        url.clone(),
+        Some(&token),
+        range.as_deref(),
+        resource_key_header,
+    )
+    .await?;
     if upstream.response.status() == reqwest::StatusCode::UNAUTHORIZED {
         // Exactly one refresh, then one retry; a second 401 is terminal (502).
         // The failure reason is classified, never echoed (see the cold-start
@@ -447,11 +485,19 @@ async fn fetch_stream(
                     ),
                 )
             })?;
-        upstream =
-            fetch_upstream(context, url.clone(), Some(&fresh), range.as_deref(), resource_key_header)
-                .await?;
+        upstream = fetch_upstream(
+            context,
+            url.clone(),
+            Some(&fresh),
+            range.as_deref(),
+            resource_key_header,
+        )
+        .await?;
         if upstream.response.status() == reqwest::StatusCode::UNAUTHORIZED {
-            return Err((502, "upstream rejected the request again after a token refresh".to_string()));
+            return Err((
+                502,
+                "upstream rejected the request again after a token refresh".to_string(),
+            ));
         }
     }
     // Timing: upstream headers are in hand — record the hop count of the
@@ -460,7 +506,12 @@ async fn fetch_stream(
     if let Some(mut record) = timing::lock_record(timing) {
         record.note_headers(upstream.hops);
     }
-    Ok(stream_response(context, file_id, upstream.response, Arc::clone(timing)))
+    Ok(stream_response(
+        context,
+        file_id,
+        upstream.response,
+        Arc::clone(timing),
+    ))
 }
 
 /// Classify a token-refresh failure without echoing it. The error string comes

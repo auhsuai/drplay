@@ -2,6 +2,7 @@ import type { StpEpisodeRow, StpShowRow } from "../db/db";
 import type { DriveItem } from "../types";
 import { sortHhpandaEpisodeRows } from "./hhpandaMapping";
 import { stpCoverUrl } from "./sieutamphimCovers";
+import { isLegacyFallbackId } from "./sourceIds";
 import {
   STP_CAPABILITIES,
   STP_ROOT_ID,
@@ -22,6 +23,7 @@ export type StpEpisodeDisplay = {
   hasHx: boolean;
   hasKp: boolean;
   isNew: boolean;
+  unopenable?: boolean | undefined;
 };
 
 /** Natural ascending order by leading episode number (reuses the HHPanda sorter). */
@@ -53,6 +55,8 @@ export function groupStpEpisodeRows(
   }
   return sortStpEpisodeRows(unique).map((row) => {
     const title = stpEpisodeTitle(row.ep, row.label);
+    const unopenable =
+      row.unopenable === true || isLegacyFallbackId(row.showSlug);
     return {
       id: stpEpisodeId(row.showSlug, row.ep),
       slug: row.showSlug,
@@ -64,6 +68,7 @@ export function groupStpEpisodeRows(
       hasHx: row.hasHx,
       hasKp: row.hasKp,
       isNew: row.isNew === true,
+      ...(unopenable ? { unopenable: true } : {}),
     };
   });
 }
@@ -91,7 +96,6 @@ export function stpEpisodeToDriveItem(
   display: StpEpisodeDisplay,
   parentId: string,
   parentName: string,
-  poster?: string,
 ): DriveItem {
   const artist = display.servers.join(" • ");
   return {
@@ -112,11 +116,11 @@ export function stpEpisodeToDriveItem(
       originalName: display.originalName,
       parentId,
       parentName,
+      ...(display.unopenable === true ? { sourceUnavailable: true } : {}),
       stp: {
         slug: display.slug,
         ep: display.ep,
         ...(display.label !== undefined ? { label: display.label } : {}),
-        ...(poster !== undefined ? { poster } : {}),
         servers: [...display.servers],
         hasHx: display.hasHx,
         hasKp: display.hasKp,

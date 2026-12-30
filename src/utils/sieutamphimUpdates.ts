@@ -24,7 +24,7 @@ export const STP_UPDATE_STALE_MS = 5 * 60_000;
 /** Upper bound on shows fetched/upserted per cycle (keeps network cheap). */
 export const STP_UPDATES_MAX_SHOWS_PER_RUN = 50;
 
-const LOG_SOURCE = "sieutamphimUpdates";
+const LOG_SOURCE = "video-source-2-updates";
 
 export interface StpUpdateResult {
   ok: boolean;

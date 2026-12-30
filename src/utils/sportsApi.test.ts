@@ -169,7 +169,7 @@ describe("sports API", () => {
     await expectation;
   });
 
-  it("invokes sports_match_sources with matchId + footybiteUrl and normalizes sources", async () => {
+  it("invokes sports_match_sources with matchId only and normalizes sources", async () => {
     mockedInvoke.mockResolvedValue({
       matchId: "abc123",
       state: "available",
@@ -198,14 +198,10 @@ describe("sports API", () => {
         },
       ],
     });
-    const result = await sportsMatchSources(
-      "abc123",
-      "https://footybite.gd/a/b",
-    );
+    const result = await sportsMatchSources("abc123");
     expect(mockedInvoke).toHaveBeenCalledWith(SPORTS_MATCH_SOURCES_COMMAND, {
       matchId: "abc123",
-      footybiteUrl: "https://footybite.gd/a/b",
-    });
+          });
     expect(result).toEqual({
       matchId: "abc123",
       state: "available",
@@ -236,7 +232,7 @@ describe("sports API", () => {
     });
     expect(mockedInvoke).toHaveBeenLastCalledWith(
       SPORTS_MATCH_SOURCES_COMMAND,
-      { matchId: "abc123", footybiteUrl: null },
+      { matchId: "abc123" },
     );
   });
 
@@ -280,20 +276,16 @@ describe("sports API", () => {
     expect(mockedInvoke).not.toHaveBeenCalled();
   });
 
-  it("probes health with matchId + footybiteUrl and validates the response", async () => {
+  it("probes health with matchId only and validates the response", async () => {
     mockedInvoke.mockResolvedValue({
       state: "orange",
       reason: "slow_segment",
       checkedAt: "2026-12-30T00:00:00Z",
     });
-    const health = await sportsProbeHealth(
-      "abc123",
-      "https://footybite.gd/a/b",
-    );
+    const health = await sportsProbeHealth("abc123");
     expect(mockedInvoke).toHaveBeenCalledWith(SPORTS_PROBE_HEALTH_COMMAND, {
       matchId: "abc123",
-      footybiteUrl: "https://footybite.gd/a/b",
-    });
+          });
     expect(health).toEqual({
       state: "orange",
       reason: "slow_segment",
@@ -320,11 +312,11 @@ describe("sports API", () => {
           ...RAW_MATCH,
           homeTeamId: "388",
           homeTeamAbbr: "COV",
-          homeTeamLogo: "https://a.espncdn.com/i/teamlogos/soccer/500/388.png",
+          homeTeamLogoId: "sl_coventry_388_0001",
           homeTeamKind: "club",
           awayTeamId: " 337 ",
           awayTeamAbbr: "BRE",
-          awayTeamLogo: "https://a.espncdn.com/i/teamlogos/soccer/500/337.png",
+          awayTeamLogoId: "sl_brentford_337_0001",
           awayTeamKind: "national",
         },
         {
@@ -332,9 +324,9 @@ describe("sports API", () => {
           id: "bad-fields",
           homeTeamId: 123,
           homeTeamAbbr: "   ",
-          homeTeamLogo: "javascript:alert(1)",
+          homeTeamLogoId: "javascript:alert(1)",
           homeTeamKind: "alien",
-          awayTeamLogo: "http://insecure.example/logo.png",
+          awayTeamLogoId: "https://insecure.example/logo.png",
           awayTeamKind: "club",
           awayTeamId: "",
           awayTeamAbbr: 42,
@@ -351,25 +343,25 @@ describe("sports API", () => {
     expect(result.matches[0]).toMatchObject({
       homeTeamId: "388",
       homeTeamAbbr: "COV",
-      homeTeamLogo: "https://a.espncdn.com/i/teamlogos/soccer/500/388.png",
+      homeTeamLogoId: "sl_coventry_388_0001",
       homeTeamKind: "club",
       awayTeamId: "337",
       awayTeamAbbr: "BRE",
-      awayTeamLogo: "https://a.espncdn.com/i/teamlogos/soccer/500/337.png",
+      awayTeamLogoId: "sl_brentford_337_0001",
       awayTeamKind: "national",
     });
     const bad = result.matches[1];
     expect(bad?.homeTeamId).toBeUndefined();
     expect(bad?.homeTeamAbbr).toBeUndefined();
-    expect(bad?.homeTeamLogo).toBeUndefined();
+    expect(bad?.homeTeamLogoId).toBeUndefined();
     expect(bad?.homeTeamKind).toBeUndefined();
     expect(bad?.awayTeamId).toBeUndefined();
     expect(bad?.awayTeamAbbr).toBeUndefined();
-    expect(bad?.awayTeamLogo).toBeUndefined();
+    expect(bad?.awayTeamLogoId).toBeUndefined();
     expect(bad?.awayTeamKind).toBe("club");
     const legacy = result.matches[2];
-    expect(legacy?.homeTeamLogo).toBeUndefined();
-    expect(legacy?.awayTeamLogo).toBeUndefined();
+    expect(legacy?.homeTeamLogoId).toBeUndefined();
+    expect(legacy?.awayTeamLogoId).toBeUndefined();
     expect(legacy?.homeTeamKind).toBeUndefined();
   });
 });

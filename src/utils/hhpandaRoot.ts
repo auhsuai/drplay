@@ -24,7 +24,7 @@ import {
 // Hidden HHPanda virtual root: injected into the live root list only while the
 // gate is enabled, never persisted to localStorage/Drive config.
 export const HHPANDA_ROOT_ID = HHPANDA_ROOT_SOURCE;
-export const HHPANDA_ROOT_NAME = "HHPanda";
+export const HHPANDA_ROOT_NAME = "Video source 1";
 export const HHPANDA_SHOW_FOLDER_PREFIX = "hhpanda-show:";
 export const HHPANDA_EPISODE_ID_PREFIX = "hhpanda:";
 export const HHPANDA_LEGACY_ID_PREFIX = "hhpanda-";

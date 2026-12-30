@@ -10,6 +10,7 @@ mod commands;
 mod error;
 mod health;
 mod league;
+pub(crate) mod logo;
 mod merge;
 mod providers;
 mod sources;
@@ -26,6 +27,8 @@ pub(crate) use commands::{
     __tauri_command_name_sports_probe_health,
 };
 pub use commands::{sports_list_matches, sports_match_sources, sports_probe_health};
+pub use logo::init_sports_logos_root;
+pub(crate) use logo::SPORTS_LOGOS_DIR;
 pub use types::{
     SourceFailure, SportsHealth, SportsListResult, SportsMatch, SportsMatchSources,
     SportsStreamSource,

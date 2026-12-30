@@ -13,6 +13,7 @@ import {
   SPORTS_LED_LABEL_KEY,
 } from "../../../utils/sportsFormat";
 import { notifySportsHalftimeOnEnter } from "../../../utils/sportsNotification";
+import { sportsLogoUrl } from "../../../utils/sportsSources";
 import { LIST_GAP } from "./listColumnLayout";
 import { cardStateClass } from "./SongCard/songCardModel";
 import {
@@ -32,15 +33,16 @@ import {
 function TeamBadge({
   side,
   teamName,
-  logo,
+  logoId,
   kind,
 }: {
   side: "home" | "away";
   teamName: string;
-  logo: string | undefined;
+  logoId: string | undefined;
   kind: SportsTeamKind | undefined;
 }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const logo = sportsLogoUrl(logoId);
   if (logo !== undefined && logo !== failedSrc) {
     return (
       <img
@@ -78,12 +80,12 @@ function TeamBadge({
 function TeamName({
   side,
   teamName,
-  logo,
+  logoId,
   kind,
 }: {
   side: "home" | "away";
   teamName: string;
-  logo: string | undefined;
+  logoId: string | undefined;
   kind: SportsTeamKind | undefined;
 }) {
   return (
@@ -91,7 +93,7 @@ function TeamName({
       data-testid={`sports-${side}-team-group`}
       className="inline-flex items-center gap-1 min-w-0"
     >
-      <TeamBadge side={side} teamName={teamName} logo={logo} kind={kind} />
+      <TeamBadge side={side} teamName={teamName} logoId={logoId} kind={kind} />
       <span
         data-testid={`sports-${side}-team`}
         className="truncate min-w-0 transition-colors group-hover:text-brand-text"
@@ -171,7 +173,7 @@ export function SportsMatchCard({
                 <TeamName
                   side="home"
                   teamName={match.homeTeam}
-                  logo={match.homeTeamLogo}
+                  logoId={match.homeTeamLogoId}
                   kind={match.homeTeamKind}
                 />
                 <span
@@ -183,7 +185,7 @@ export function SportsMatchCard({
                 <TeamName
                   side="away"
                   teamName={match.awayTeam}
-                  logo={match.awayTeamLogo}
+                  logoId={match.awayTeamLogoId}
                   kind={match.awayTeamKind}
                 />
                 {stageText !== null && stageText !== "" ? (
@@ -203,7 +205,7 @@ export function SportsMatchCard({
                 <TeamName
                   side="home"
                   teamName={match.homeTeam}
-                  logo={match.homeTeamLogo}
+                  logoId={match.homeTeamLogoId}
                   kind={match.homeTeamKind}
                 />
                 <span className="shrink-0 transition-colors group-hover:text-brand-text">
@@ -212,7 +214,7 @@ export function SportsMatchCard({
                 <TeamName
                   side="away"
                   teamName={match.awayTeam}
-                  logo={match.awayTeamLogo}
+                  logoId={match.awayTeamLogoId}
                   kind={match.awayTeamKind}
                 />
               </span>

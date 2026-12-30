@@ -7,12 +7,11 @@ const ACCOUNT = "me@example.com";
 function row(
   overrides: Partial<StpShowRow> & Pick<StpShowRow, "slug" | "title">,
 ): StpShowRow {
-  const { slug, title, url, ...rest } = overrides;
+  const { slug, title, ...rest } = overrides;
   return {
     accountId: ACCOUNT,
     slug,
     title,
-    url: url ?? `/xem-phim/${slug}/`,
     updatedAt: 1,
     ...rest,
   };
@@ -44,22 +43,18 @@ describe("searchStpShowsLocal", () => {
     },
   );
 
-  it("matches title, slug and url fields", () => {
+  it("matches title and slug fields", () => {
     const rows = [
-      row({ slug: "phim-a", title: "Tuyệt A", url: "/xem-phim/phim-a/" }),
+      row({ slug: "phim-a", title: "Tuyệt A" }),
       row({
         slug: "bi-mat",
         title: "Other",
-        url: "/xem-phim/watch-tien/",
       }),
     ];
     expect(searchStpShowsLocal(rows, "tuyet").map((s) => s.slug)).toEqual([
       "phim-a",
     ]);
     expect(searchStpShowsLocal(rows, "bi-mat").map((s) => s.slug)).toEqual([
-      "bi-mat",
-    ]);
-    expect(searchStpShowsLocal(rows, "watch").map((s) => s.slug)).toEqual([
       "bi-mat",
     ]);
   });
@@ -98,8 +93,6 @@ describe("searchStpShowsLocal", () => {
       row({
         slug: "show-a",
         title: "Show A",
-        url: "/xem-phim/show-a/",
-        poster: "/wp-content/themes/sieutamphim/assets/posters/show-a.webp?v=1",
         lastmod: "2026-12-01T00:00:00",
         coverPath: "C:\\covers\\show-a.webp",
       }),
@@ -108,8 +101,6 @@ describe("searchStpShowsLocal", () => {
     expect(summary).toEqual({
       slug: "show-a",
       title: "Show A",
-      url: "/xem-phim/show-a/",
-      poster: "/wp-content/themes/sieutamphim/assets/posters/show-a.webp?v=1",
       lastmod: "2026-12-01T00:00:00",
       coverPath: "C:\\covers\\show-a.webp",
     });

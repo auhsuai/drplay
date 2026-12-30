@@ -194,11 +194,11 @@ function buildFixtureRow(
   // when a later refresh omits them, the already-known cached value is kept.
   const homeTeamId = match.homeTeamId ?? existing?.homeTeamId;
   const homeTeamAbbr = match.homeTeamAbbr ?? existing?.homeTeamAbbr;
-  const homeTeamLogo = match.homeTeamLogo ?? existing?.homeTeamLogo;
+  const homeTeamLogoId = match.homeTeamLogoId ?? existing?.homeTeamLogoId;
   const homeTeamKind = match.homeTeamKind ?? existing?.homeTeamKind;
   const awayTeamId = match.awayTeamId ?? existing?.awayTeamId;
   const awayTeamAbbr = match.awayTeamAbbr ?? existing?.awayTeamAbbr;
-  const awayTeamLogo = match.awayTeamLogo ?? existing?.awayTeamLogo;
+  const awayTeamLogoId = match.awayTeamLogoId ?? existing?.awayTeamLogoId;
   const awayTeamKind = match.awayTeamKind ?? existing?.awayTeamKind;
   return {
     accountId,
@@ -219,11 +219,11 @@ function buildFixtureRow(
     awayTeam: match.awayTeam,
     ...(homeTeamId !== undefined ? { homeTeamId } : {}),
     ...(homeTeamAbbr !== undefined ? { homeTeamAbbr } : {}),
-    ...(homeTeamLogo !== undefined ? { homeTeamLogo } : {}),
+    ...(homeTeamLogoId !== undefined ? { homeTeamLogoId } : {}),
     ...(homeTeamKind !== undefined ? { homeTeamKind } : {}),
     ...(awayTeamId !== undefined ? { awayTeamId } : {}),
     ...(awayTeamAbbr !== undefined ? { awayTeamAbbr } : {}),
-    ...(awayTeamLogo !== undefined ? { awayTeamLogo } : {}),
+    ...(awayTeamLogoId !== undefined ? { awayTeamLogoId } : {}),
     ...(awayTeamKind !== undefined ? { awayTeamKind } : {}),
     title: match.title,
     kickoffUtc: match.kickoffUtc,
@@ -246,9 +246,6 @@ function buildFixtureRow(
       ? { aggregateAway: match.aggregateAway }
       : {}),
     ...(match.legLabel !== undefined ? { legLabel: match.legLabel } : {}),
-    ...(match.footybiteUrl !== undefined
-      ? { footybiteUrl: match.footybiteUrl }
-      : {}),
     ...(match.headline !== undefined ? { headline: match.headline } : {}),
     sources: [...match.sources],
     ...(match.endedAtUtc !== undefined

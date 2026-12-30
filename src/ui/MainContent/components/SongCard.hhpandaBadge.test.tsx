@@ -75,7 +75,7 @@ describe("SongCard HHPanda new-episode badges", () => {
             hhpanda: {
               slug: "tien-nghich",
               ep: "tap-174",
-              sources: [{ sv: 1, postId: "59", href: "h" }],
+              sources: [{ sv: 1, id: "59" }],
               isNew: true,
             },
           },
@@ -105,7 +105,7 @@ describe("SongCard HHPanda new-episode badges", () => {
             hhpanda: {
               slug: "tien-nghich",
               ep: "tap-174",
-              sources: [{ sv: 1, postId: "59", href: "h" }],
+              sources: [{ sv: 1, id: "59" }],
             },
           },
         })}

@@ -103,8 +103,21 @@ function searchInvokeCalls(): unknown[][] {
   );
 }
 
+function opaqueId(label: string): string {
+  let a = 2166136261;
+  let b = 3735928559;
+  for (let i = 0; i < label.length; i += 1) {
+    a = Math.imul(a ^ label.charCodeAt(i), 16777619) >>> 0;
+    b = Math.imul(b ^ label.charCodeAt(i), 223092871) >>> 0;
+  }
+  return "vs2_" + (a.toString(16) + b.toString(16)).padStart(24, "0").slice(-24);
+}
 function show(slug: string, title = slug): StpShowSummary {
-  return { slug, title, url: `/xem-phim/${slug}/` };
+  return {
+    slug: opaqueId(slug),
+    title,
+    hasCover: false,
+  };
 }
 
 function deferred<T>() {
@@ -130,12 +143,11 @@ async function useRealLiveQuery(): Promise<void> {
 async function seedCachedShow(
   overrides: Partial<StpShowRow> & Pick<StpShowRow, "slug" | "title">,
 ): Promise<void> {
-  const { slug, title, url, ...rest } = overrides;
+  const { slug, title, ...rest } = overrides;
   await db.stpShows.put({
     accountId: ACCOUNT,
     slug,
     title,
-    url: url ?? `/xem-phim/${slug}/`,
     updatedAt: 1,
     ...rest,
   });
@@ -255,7 +267,6 @@ describe("MainContent SieuTamPhim online search", () => {
     await waitFor(() => {
       expect(mockedInvoke).toHaveBeenCalledWith(STP_SEARCH_SHOWS_COMMAND, {
         query: "conan",
-        baseOverride: null,
       });
     });
     await act(async () => {
@@ -265,8 +276,8 @@ describe("MainContent SieuTamPhim online search", () => {
 
     const rows = await screen.findAllByTestId("stp-search-row");
     expect(rows.map((row) => row.getAttribute("data-stp-slug"))).toEqual([
-      "b-show",
-      "a-show",
+      opaqueId("b-show"),
+      opaqueId("a-show"),
     ]);
     expect(rows[0]?.textContent).toContain("B Show");
     expect(rows[1]?.textContent).toContain("A Show");
@@ -294,21 +305,20 @@ describe("MainContent SieuTamPhim online search", () => {
 
     expect(setSearchQuery).toHaveBeenCalledWith("");
     expect(props.onOpenFolder).toHaveBeenCalledWith(
-      stpShowFolderId("conan"),
+      stpShowFolderId(opaqueId("conan")),
       "Thám Tử Conan",
       STP_ROOT_ID,
     );
     await waitFor(async () => {
-      const stored = await db.stpShows.get([ACCOUNT, "conan"]);
+      const stored = await db.stpShows.get([ACCOUNT, opaqueId("conan")]);
       expect(stored).toMatchObject({
-        slug: "conan",
+        slug: opaqueId("conan"),
         title: "Thám Tử Conan",
-        url: "/xem-phim/conan/",
       });
       expect(stored?.updatedAt).toBeGreaterThan(0);
     });
     // Show scope stays unsynced so opening the folder triggers fetch_show.
-    expect(await db.stpSync.get([ACCOUNT, "show:conan"])).toBeUndefined();
+    expect(await db.stpSync.get([ACCOUNT, `show:${opaqueId("conan")}`])).toBeUndefined();
   });
 
   it("renders STP results even when local search has no hits and hides the empty notice", async () => {
@@ -369,7 +379,6 @@ describe("MainContent SieuTamPhim online search", () => {
     expect(await screen.findByText("Other Show")).toBeTruthy();
     expect(mockedInvoke).toHaveBeenCalledWith(STP_SEARCH_SHOWS_COMMAND, {
       query: "other",
-      baseOverride: null,
     });
   });
 
@@ -464,8 +473,8 @@ describe("MainContent SieuTamPhim online search", () => {
     expect(mockedCaptureError).toHaveBeenCalledWith(
       expect.objectContaining({
         level: "warn",
-        source: "sieutamphim",
-        message: "stp-search-shows-failed:command",
+        source: "video-source-2",
+        message: "video-source-2-search-shows-failed:command",
       }),
     );
   });
@@ -509,8 +518,6 @@ describe("MainContent SieuTamPhim online search", () => {
     await seedCachedShow({
       slug: "conan",
       title: "Thám Tử Conan",
-      url: "/xem-phim/conan/",
-      poster: "/posters/conan.webp",
       coverPath,
     });
     const setSearchQuery = vi.fn();
@@ -545,7 +552,6 @@ describe("MainContent SieuTamPhim online search", () => {
       expect(stored).toMatchObject({
         slug: "conan",
         title: "Thám Tử Conan",
-        url: "/xem-phim/conan/",
         coverPath,
       });
       expect(stored?.updatedAt).toBeGreaterThan(1);

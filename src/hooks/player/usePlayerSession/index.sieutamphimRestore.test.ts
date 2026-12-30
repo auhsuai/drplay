@@ -17,18 +17,18 @@ import { __resetStpPlaybackForTests } from "../../../utils/sieutamphimPlayback";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
-const STREAM_URL = "http://127.0.0.1:45678/stream/cap-1/stp/sid-1/video.mp4";
+const STREAM_URL = "http://127.0.0.1:45678/stream/cap-1/v2/sid-1/video.mp4";
 
 function makeStpTrack(ep: string): Track {
   return {
-    id: `stp:show-a:${ep}`,
+    id: `stp:vs2_aaaaaaaaaaaaaaaaaaaaaaaa:${ep}`,
     title: `Tập ${ep}`,
     artist: "hx",
     streamUrl: "",
     source: "sieutamphim",
     originalName: `Tập ${ep}.mp4`,
     stp: {
-      slug: "show-a",
+      slug: "vs2_aaaaaaaaaaaaaaaaaaaaaaaa",
       ep,
       servers: ["hx"],
       hasHx: true,
@@ -43,7 +43,7 @@ beforeEach(() => {
   setHhpandaGateEnabled(false);
   __resetStpPlaybackForTests();
   vi.mocked(invoke).mockImplementation((command: string) => {
-    if (command === "sieutamphim_open_stream") {
+    if (command === "video_source_2_open_stream") {
       return Promise.resolve({
         url: STREAM_URL,
         engine: "hx",
@@ -127,16 +127,15 @@ describe("usePlayerSession restore — SieuTamPhim shared gate guard", () => {
       await flushMicrotasks();
     }
     expect(mockedGet).toHaveBeenCalled();
-    expect(invoke).toHaveBeenCalledWith("sieutamphim_open_stream", {
-      slug: "show-a",
+    expect(invoke).toHaveBeenCalledWith("video_source_2_open_stream", {
+      showId: "vs2_aaaaaaaaaaaaaaaaaaaaaaaa",
       ep: "1",
       server: null,
       quality: null,
-      baseOverride: null,
     });
     expect(setCurrentTrack).toHaveBeenCalledWith(
       expect.objectContaining({
-        id: "stp:show-a:1",
+        id: "stp:vs2_aaaaaaaaaaaaaaaaaaaaaaaa:1",
         streamUrl: STREAM_URL,
         restoreTime: 12,
       }),

@@ -22,7 +22,7 @@ vi.mock("../../../utils/streamPrefetcher", () => ({
 const mockedInvoke = vi.mocked(invoke);
 const mockedGetValidToken = vi.mocked(getValidToken);
 
-const STREAM_URL = "http://127.0.0.1:45678/stream/cap-1/hh/sid-1/entry.m3u8";
+const STREAM_URL = "http://127.0.0.1:45678/stream/cap-1/v1/sid-1/entry.m3u8";
 
 function makeHhpandaTrack(): Track {
   return {
@@ -38,8 +38,7 @@ function makeHhpandaTrack(): Track {
       sources: [
         {
           sv: 1,
-          postId: "101",
-          href: "https://hhpanda.st/watch/a/tap-1-sv1.html",
+          id: "101",
         },
       ],
     },
@@ -70,11 +69,8 @@ describe("resolveSessionStreamUrl — HHPanda", () => {
 
     expect(url).toBe(STREAM_URL);
     expect(mockedGetValidToken).not.toHaveBeenCalled();
-    expect(mockedInvoke).toHaveBeenCalledWith("hhpanda_open_stream", {
-      postId: "101",
-      ep: "tap-1",
-      sv: 1,
-      quality: "4k",
+    expect(mockedInvoke).toHaveBeenCalledWith("video_source_1_open_stream", {
+      episodeId: "101", quality: "4k",
     });
   });
 

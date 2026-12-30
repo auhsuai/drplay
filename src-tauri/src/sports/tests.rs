@@ -2586,13 +2586,21 @@ fn espn_parse_team_identity_logos_ids_abbr_and_kind() {
         .iter()
         .find(|m| m.home_team == "Hull City")
         .expect("merged Hull City");
+    assert_eq!(
+        hull_match.home_team_logo.as_deref(),
+        Some("https://a.espncdn.com/i/teamlogos/soccer/500/306.png")
+    );
+    assert_eq!(
+        hull_match.footybite_url.as_deref(),
+        None,
+        "ESPN fixture has no footybite page"
+    );
     let value = serde_json::to_value(hull_match).unwrap();
     assert_eq!(value["homeTeamId"], "306");
     assert_eq!(value["homeTeamAbbr"], "HUL");
-    assert_eq!(
-        value["homeTeamLogo"],
-        "https://a.espncdn.com/i/teamlogos/soccer/500/306.png"
-    );
+    assert!(value.get("homeTeamLogo").is_none());
+    assert!(value.get("awayTeamLogo").is_none());
+    assert!(value.get("footybiteUrl").is_none());
     assert_eq!(value["homeTeamKind"], "club");
     assert_eq!(value["awayTeamId"], "357");
     assert_eq!(value["awayTeamAbbr"], "LEE");

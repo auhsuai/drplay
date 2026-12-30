@@ -30,7 +30,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const mockedInvoke = vi.mocked(invoke);
 const mockedCaptureError = vi.mocked(captureError);
 
-const STREAM_URL = "http://127.0.0.1:45678/stream/cap-1/hh/sid-1/entry.m3u8";
+const STREAM_URL = "http://127.0.0.1:45678/stream/cap-1/v1/sid-1/entry.m3u8";
 
 function makeHandle(overrides: Record<string, unknown> = {}) {
   return {
@@ -44,9 +44,9 @@ function makeHandle(overrides: Record<string, unknown> = {}) {
 }
 
 function makeHhpandaTrack(
-  sources: Array<{ sv: 1 | 2; postId: string; href: string }> = [
-    { sv: 1, postId: "101", href: "https://hhpanda.st/watch/a/tap-1-sv1.html" },
-    { sv: 2, postId: "202", href: "https://hhpanda.st/watch/a/tap-1-sv2.html" },
+  sources: Array<{ sv: 1 | 2; id: string }> = [
+    { sv: 1, id: "101" },
+    { sv: 2, id: "202" },
   ],
   overrides: Partial<Track> = {},
 ): Track {
@@ -108,14 +108,11 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
     const source = await resolveHhpandaPlaybackSource(makeHhpandaTrack());
 
     expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
-      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
+      { episodeId: "101", quality: "4k" },
     ]);
     expect(source).toMatchObject({
       trackId: "hhpanda:show-a:tap-1",
-      postId: "101",
-      ep: "tap-1",
-      sv: 1,
-      quality: "4k",
+      episodeId: "101", quality: "4k",
       engine: "pro",
       qtype: "vip4kv2",
       url: STREAM_URL,
@@ -130,15 +127,14 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
     const track = makeHhpandaTrack([
       {
         sv: 2,
-        postId: "202",
-        href: "https://hhpanda.st/watch/a/tap-1-sv2.html",
+        id: "202",
       },
     ]);
 
     const source = await resolveHhpandaPlaybackSource(track);
 
     expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
-      { postId: "202", ep: "tap-1", sv: 2, quality: "4k" },
+      { episodeId: "202", quality: "4k" },
     ]);
     expect(source.sv).toBe(2);
   });
@@ -163,16 +159,16 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
     expect(source.quality).toBe("1080");
     expect(source.qtype).toBe("pro");
     expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
-      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
-      { postId: "101", ep: "tap-1", sv: 1, quality: "1080" },
+      { episodeId: "101", quality: "4k" },
+      { episodeId: "101", quality: "1080" },
     ]);
   });
 
   it("falls back to sv2 after both qualities fail for sv1", async () => {
     mockedInvoke.mockImplementation((command: string, args) => {
       if (command === HHPANDA_OPEN_STREAM_COMMAND) {
-        const payload = args as { sv: number };
-        if (payload.sv === 1) {
+        const payload = args as { episodeId: string };
+        if (payload.episodeId === "101") {
           return Promise.reject(
             new Error("quality_unavailable [resolve]: no playable source"),
           );
@@ -188,9 +184,9 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
     expect(source.engine).toBe("vip4kv2");
     expect(source.quality).toBe("4k");
     expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
-      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
-      { postId: "101", ep: "tap-1", sv: 1, quality: "1080" },
-      { postId: "202", ep: "tap-1", sv: 2, quality: "4k" },
+      { episodeId: "101", quality: "4k" },
+      { episodeId: "101", quality: "1080" },
+      { episodeId: "202", quality: "4k" },
     ]);
   });
 
@@ -204,10 +200,10 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
     ).rejects.toMatchObject({ rustCode: "quality_unavailable" });
 
     expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
-      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
-      { postId: "101", ep: "tap-1", sv: 1, quality: "1080" },
-      { postId: "202", ep: "tap-1", sv: 2, quality: "4k" },
-      { postId: "202", ep: "tap-1", sv: 2, quality: "1080" },
+      { episodeId: "101", quality: "4k" },
+      { episodeId: "101", quality: "1080" },
+      { episodeId: "202", quality: "4k" },
+      { episodeId: "202", quality: "1080" },
     ]);
   });
 
@@ -227,7 +223,7 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
     });
 
     expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
-      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
+      { episodeId: "101", quality: "4k" },
     ]);
     expect(getCurrentHhpandaPlayback()).toBeNull();
   });
@@ -239,7 +235,7 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
           getCurrentHhpandaPlayback() === null
             ? makeHandle()
             : makeHandle({
-                url: "http://127.0.0.1:45678/stream/cap-1/hh/sid-2/entry.m3u8",
+                url: "http://127.0.0.1:45678/stream/cap-1/v1/sid-2/entry.m3u8",
                 sv: 2,
                 engine: "tiktik",
               }),
@@ -256,10 +252,7 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
     expect(next.quality).toBe("auto");
     const openCalls = invokeCalls(HHPANDA_OPEN_STREAM_COMMAND);
     expect(openCalls[openCalls.length - 1]).toEqual({
-      postId: "202",
-      ep: "tap-1",
-      sv: 2,
-      quality: "auto",
+      episodeId: "202", quality: "auto",
     });
     expect(invokeCalls(HHPANDA_CLOSE_STREAM_COMMAND)).toEqual([
       { url: STREAM_URL },
@@ -305,8 +298,8 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
     expect(source.url).toBe(STREAM_URL);
     expect(invokeCalls(HHPANDA_PROXY_START_COMMAND)).toEqual([{}]);
     expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
-      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
-      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
+      { episodeId: "101", quality: "4k" },
+      { episodeId: "101", quality: "4k" },
     ]);
   });
 
@@ -348,8 +341,7 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
     const onlySv1 = makeHhpandaTrack([
       {
         sv: 1,
-        postId: "101",
-        href: "https://hhpanda.st/watch/a/tap-1-sv1.html",
+        id: "101",
       },
     ]);
     await expect(
@@ -377,7 +369,7 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
     const source = await resolveHhpandaPlaybackSource(makeHhpandaTrack());
 
     expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
-      { postId: "202", ep: "tap-1", sv: 2, quality: "1080" },
+      { episodeId: "202", quality: "1080" },
     ]);
     expect(source).toMatchObject({ sv: 2, quality: "1080" });
   });
@@ -389,13 +381,11 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
       [
         {
           sv: 1,
-          postId: "101",
-          href: "https://hhpanda.st/watch/b/tap-1-sv1.html",
+          id: "101",
         },
         {
           sv: 2,
-          postId: "202",
-          href: "https://hhpanda.st/watch/b/tap-1-sv2.html",
+          id: "202",
         },
       ],
       {
@@ -406,13 +396,11 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
           sources: [
             {
               sv: 1,
-              postId: "101",
-              href: "https://hhpanda.st/watch/b/tap-1-sv1.html",
+              id: "101",
             },
             {
               sv: 2,
-              postId: "202",
-              href: "https://hhpanda.st/watch/b/tap-1-sv2.html",
+              id: "202",
             },
           ],
         },
@@ -422,7 +410,7 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
     await resolveHhpandaPlaybackSource(otherShow);
 
     expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
-      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
+      { episodeId: "101", quality: "4k" },
     ]);
   });
 
@@ -445,8 +433,8 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
 
     expect(source).toMatchObject({ sv: 1, quality: "1080" });
     expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
-      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
-      { postId: "101", ep: "tap-1", sv: 1, quality: "1080" },
+      { episodeId: "101", quality: "4k" },
+      { episodeId: "101", quality: "1080" },
     ]);
     const logged = JSON.stringify(mockedCaptureError.mock.calls);
     expect(logged).toContain("hhpanda-preference-fallback");
@@ -456,8 +444,8 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
     setHhpandaPreference("show-a", { sv: 2, quality: "1080" });
     mockedInvoke.mockImplementation((command: string, args) => {
       if (command === HHPANDA_OPEN_STREAM_COMMAND) {
-        const payload = args as { sv: number; quality: string };
-        if (payload.sv === 2) {
+        const payload = args as { episodeId: string; quality: string };
+        if (payload.episodeId === "202") {
           return Promise.reject(
             new Error("quality_unavailable [resolve]: no playable source"),
           );
@@ -471,9 +459,9 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
 
     expect(source).toMatchObject({ sv: 1, quality: "1080" });
     expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
-      { postId: "202", ep: "tap-1", sv: 2, quality: "1080" },
-      { postId: "202", ep: "tap-1", sv: 2, quality: "4k" },
-      { postId: "101", ep: "tap-1", sv: 1, quality: "1080" },
+      { episodeId: "202", quality: "1080" },
+      { episodeId: "202", quality: "4k" },
+      { episodeId: "101", quality: "1080" },
     ]);
   });
 
@@ -487,7 +475,7 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
     });
 
     expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
-      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
+      { episodeId: "101", quality: "4k" },
     ]);
   });
 
@@ -511,10 +499,7 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
 
     expect(source).toMatchObject({ sv: 2, quality: "1080" });
     expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)[0]).toEqual({
-      postId: "202",
-      ep: "tap-1",
-      sv: 2,
-      quality: "1080",
+      episodeId: "202", quality: "1080",
     });
   });
 });

@@ -22,22 +22,22 @@ function HhpandaSearchRow({
     url: string;
     attempts: number;
   }>({ url: "", attempts: 0 });
-  const thumbnail = show.thumbnail?.trim() ?? "";
+  const hasCover = show.hasCover === true;
 
   useEffect(() => {
     if (initialCoverPath !== "") return;
-    if (thumbnail === "") return;
+    if (!hasCover) return;
     let alive = true;
-    void ensureHhpandaCoverCached(show.slug, thumbnail).then((path) => {
+    void ensureHhpandaCoverCached(show.slug).then((path) => {
       if (alive && path !== null && path.trim() !== "") setCoverPath(path);
     });
     return () => {
       alive = false;
     };
-  }, [initialCoverPath, show.slug, thumbnail]);
+  }, [hasCover, initialCoverPath, show.slug]);
 
   const localUrl = coverPath !== "" ? buildHhpandaCoverUrl(coverPath) : null;
-  const baseSrc = localUrl ?? (thumbnail !== "" ? thumbnail : null);
+  const baseSrc = localUrl;
   const failedAttempts =
     baseSrc !== null && failedCover.url === baseSrc ? failedCover.attempts : 0;
   const src =

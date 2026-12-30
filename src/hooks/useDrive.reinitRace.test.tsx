@@ -14,6 +14,7 @@ beforeEach(() => {
   localStorage.clear();
   useDriveStore.setState({
     appRootFolder: null,
+    isHydrated: false,
     rootFolders: [],
     currentFolderId: ROOT_FOLDER_ID,
     currentFolderName: MY_DRIVE_TAB,

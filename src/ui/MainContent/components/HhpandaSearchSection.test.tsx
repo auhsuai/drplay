@@ -34,18 +34,14 @@ vi.mock("../../../utils/hhpandaCovers", async (importOriginal) => {
 const mockedEnsure = vi.mocked(ensureHhpandaCoverCached);
 
 const SHOW_REMOTE: HhpandaShowSummary = {
-  slug: "van-tuong-chi-vuong",
+  slug: "vs1_1234567890abcdef12345678",
   title: "Van Tuong Chi Vuong",
-  url: "https://hhpanda.st/van-tuong-chi-vuong",
-  thumbnail:
-    "https://hhpanda.st/wp-content/uploads/2026/12/Van-Tuong-Chi-Vuong.jpg",
+  hasCover: true,
 };
 
 const SHOW_LOCAL: HhpandaShowSummary = {
   slug: "tien-nghich",
   title: "Tien Nghich",
-  url: "https://hhpanda.st/tien-nghich",
-  thumbnail: "https://hhpanda.st/wp-content/uploads/tien-nghich.jpg",
   coverPath: "C:\\data\\hhpanda-covers\\tien-nghich.jpg",
 };
 
@@ -69,7 +65,7 @@ describe("HhpandaSearchSection covers", () => {
     expect(mockedEnsure).not.toHaveBeenCalled();
   });
 
-  it("caches a remote thumbnail in the background and switches to the local file", async () => {
+  it("caches the cover in the background and switches to the local file", async () => {
     let resolveCover: ((value: string | null) => void) | undefined;
     mockedEnsure.mockImplementation(
       () =>
@@ -83,12 +79,8 @@ describe("HhpandaSearchSection covers", () => {
         onSelect={() => {}}
       />,
     );
-    const img = screen.getByTestId("hhpanda-search-cover");
-    expect(img.getAttribute("src")).toBe(SHOW_REMOTE.thumbnail);
-    expect(mockedEnsure).toHaveBeenCalledWith(
-      SHOW_REMOTE.slug,
-      SHOW_REMOTE.thumbnail,
-    );
+    expect(screen.queryByTestId("hhpanda-search-cover")).toBeNull();
+    expect(mockedEnsure).toHaveBeenCalledWith(SHOW_REMOTE.slug);
 
     resolveCover?.("C:\\data\\hhpanda-covers\\van-tuong-chi-vuong.jpg");
     await waitFor(() => {

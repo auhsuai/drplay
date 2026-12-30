@@ -55,8 +55,8 @@ import {
   switchHhpandaPlayback,
 } from "./hhpandaPlaybackSwitch";
 
-const STREAM_A = "http://127.0.0.1:45678/stream/cap-1/hh/sid-1/entry.m3u8";
-const STREAM_B = "http://127.0.0.1:45678/stream/cap-1/hh/sid-2/entry.m3u8";
+const STREAM_A = "http://127.0.0.1:45678/stream/cap-1/v1/sid-1/entry.m3u8";
+const STREAM_B = "http://127.0.0.1:45678/stream/cap-1/v1/sid-2/entry.m3u8";
 const TRACK_ID = "hhpanda:show-a:tap-1";
 
 function makeTrack(overrides: Partial<Track> = {}): Track {
@@ -74,13 +74,11 @@ function makeTrack(overrides: Partial<Track> = {}): Track {
       sources: [
         {
           sv: 1,
-          postId: "101",
-          href: "https://hhpanda.st/watch/a/tap-1-sv1.html",
+          id: "101",
         },
         {
           sv: 2,
-          postId: "202",
-          href: "https://hhpanda.st/watch/a/tap-1-sv2.html",
+          id: "202",
         },
       ],
     },
@@ -93,7 +91,7 @@ function makePlayback(
 ): HhpandaPlaybackSource {
   return {
     trackId: TRACK_ID,
-    postId: "101",
+    episodeId: "101",
     ep: "tap-1",
     sv: 1,
     quality: "1080",
@@ -173,7 +171,7 @@ describe("switchHhpandaPlayback", () => {
 
   it("switches while playing: updates streamUrl + queues, reloads at time-pos, keeps playing", async () => {
     const next = makePlayback({
-      postId: "202",
+      episodeId: "202",
       sv: 2,
       quality: "4k",
       engine: "vip4kv2",
@@ -271,8 +269,6 @@ describe("switchHhpandaPlayback", () => {
     const next = makePlayback({
       sv: 2,
       quality: "1080",
-      postId: "202",
-      url: STREAM_B,
     });
     mocks.switchHhpandaSource.mockResolvedValue(next);
 
@@ -310,7 +306,6 @@ describe("switchHhpandaPlayback", () => {
       sv: 2,
       quality: "4k",
       qtype: "vip4kv2",
-      url: STREAM_B,
     });
     mocks.switchHhpandaSource.mockResolvedValue(next);
 

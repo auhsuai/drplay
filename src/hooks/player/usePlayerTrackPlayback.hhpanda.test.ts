@@ -112,13 +112,13 @@ const mockedRecordPlay = vi.mocked(recordPlay);
 const mockedShowErrorToast = vi.mocked(showErrorToast);
 const mockedCaptureError = vi.mocked(captureError);
 
-const STREAM_A = "http://127.0.0.1:45678/stream/cap-1/hh/sid-a/entry.m3u8";
-const STREAM_B = "http://127.0.0.1:45678/stream/cap-1/hh/sid-b/entry.m3u8";
+const STREAM_A = "http://127.0.0.1:45678/stream/cap-1/v1/sid-a/entry.m3u8";
+const STREAM_B = "http://127.0.0.1:45678/stream/cap-1/v1/sid-b/entry.m3u8";
 
 function makeHhpandaTrack(
   ep: string,
-  sources: Array<{ sv: 1 | 2; postId: string; href: string }> = [
-    { sv: 1, postId: "101", href: `https://hhpanda.st/watch/a/${ep}-sv1.html` },
+  sources: Array<{ sv: 1 | 2; id: string }> = [
+    { sv: 1, id: "101" },
   ],
   overrides: Partial<Track> = {},
 ): Track {
@@ -165,7 +165,7 @@ beforeEach(() => {
   vi.mocked(getValidToken).mockResolvedValue("test-token");
   vi.mocked(getWatchResumeStart).mockResolvedValue(undefined);
   invokeMock.mockImplementation((command: string) => {
-    if (command === "hhpanda_open_stream") {
+    if (command === "video_source_1_open_stream") {
       return Promise.resolve({
         url: STREAM_A,
         engine: "pro",
@@ -205,8 +205,8 @@ describe("usePlayerTrackPlayback — HHPanda tracks", () => {
     });
 
     expect(mockedGetValidToken).not.toHaveBeenCalled();
-    expect(invokeCalls("hhpanda_open_stream")).toEqual([
-      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
+    expect(invokeCalls("video_source_1_open_stream")).toEqual([
+      { episodeId: "101", quality: "4k" },
     ]);
     const state = usePlayerStore.getState();
     expect(state.currentTrack).toMatchObject({
@@ -245,8 +245,7 @@ describe("usePlayerTrackPlayback — HHPanda tracks", () => {
     const track = makeHhpandaTrack("tap-2", [
       {
         sv: 2,
-        postId: "202",
-        href: "https://hhpanda.st/watch/a/tap-2-sv2.html",
+        id: "202",
       },
     ]);
 
@@ -254,8 +253,8 @@ describe("usePlayerTrackPlayback — HHPanda tracks", () => {
       await result.current.handlePlayTrack(track, [track]);
     });
 
-    expect(invokeCalls("hhpanda_open_stream")).toEqual([
-      { postId: "202", ep: "tap-2", sv: 2, quality: "4k" },
+    expect(invokeCalls("video_source_1_open_stream")).toEqual([
+      { episodeId: "202", quality: "4k" },
     ]);
     expect(usePlayerStore.getState().currentTrack?.streamUrl).toBe(STREAM_B);
     expect(audioMock.playTrack).toHaveBeenCalledTimes(1);
@@ -264,7 +263,7 @@ describe("usePlayerTrackPlayback — HHPanda tracks", () => {
   it("falls back to 1080 when 4K is unavailable", async () => {
     setHhpandaGateEnabled(true);
     invokeMock.mockImplementation((command: string, args) => {
-      if (command === "hhpanda_open_stream") {
+      if (command === "video_source_1_open_stream") {
         const payload = args as { quality: string };
         if (payload.quality === "4k") {
           return Promise.reject(
@@ -287,9 +286,9 @@ describe("usePlayerTrackPlayback — HHPanda tracks", () => {
       await result.current.handlePlayTrack(track, [track]);
     });
 
-    expect(invokeCalls("hhpanda_open_stream")).toEqual([
-      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
-      { postId: "101", ep: "tap-1", sv: 1, quality: "1080" },
+    expect(invokeCalls("video_source_1_open_stream")).toEqual([
+      { episodeId: "101", quality: "4k" },
+      { episodeId: "101", quality: "1080" },
     ]);
     expect(usePlayerStore.getState().currentTrack?.streamUrl).toBe(STREAM_A);
     expect(getCurrentHhpandaPlayback()?.quality).toBe("1080");
@@ -327,7 +326,7 @@ describe("usePlayerTrackPlayback — HHPanda tracks", () => {
       await result.current.handlePlayTrack(track, [track]);
     });
 
-    expect(invokeCalls("hhpanda_open_stream")).toEqual([]);
+    expect(invokeCalls("video_source_1_open_stream")).toEqual([]);
     expect(mockedGetValidToken).not.toHaveBeenCalled();
     expect(mockedShowErrorToast).toHaveBeenCalledWith(
       "hhpanda.playback.gate_disabled",
@@ -353,7 +352,7 @@ describe("usePlayerTrackPlayback — HHPanda tracks", () => {
       await result.current.handlePlayTrack(track, [track]);
     });
 
-    expect(invokeCalls("hhpanda_open_stream")).toEqual([]);
+    expect(invokeCalls("video_source_1_open_stream")).toEqual([]);
     expect(mockedShowErrorToast).toHaveBeenCalledWith(
       "hhpanda.playback.unavailable",
     );
@@ -369,7 +368,7 @@ describe("usePlayerTrackPlayback — HHPanda tracks", () => {
         proxyStarted = true;
         return Promise.resolve({ port: 45678, capability: "cap-1" });
       }
-      if (command === "hhpanda_open_stream") {
+      if (command === "video_source_1_open_stream") {
         if (!proxyStarted) {
           return Promise.reject(new Error("stream proxy is not started"));
         }
@@ -397,7 +396,7 @@ describe("usePlayerTrackPlayback — HHPanda tracks", () => {
   it("closes the previous HHPanda session when switching episodes", async () => {
     setHhpandaGateEnabled(true);
     invokeMock.mockImplementation((command: string) => {
-      if (command === "hhpanda_open_stream") {
+      if (command === "video_source_1_open_stream") {
         const isSecond = usePlayerStore.getState().currentTrack !== null;
         return Promise.resolve({
           url: isSecond ? STREAM_B : STREAM_A,
@@ -413,8 +412,7 @@ describe("usePlayerTrackPlayback — HHPanda tracks", () => {
     const trackB = makeHhpandaTrack("tap-2", [
       {
         sv: 1,
-        postId: "102",
-        href: "https://hhpanda.st/watch/a/tap-2-sv1.html",
+        id: "102",
       },
     ]);
 
@@ -426,7 +424,7 @@ describe("usePlayerTrackPlayback — HHPanda tracks", () => {
     });
 
     expect(usePlayerStore.getState().currentTrack?.streamUrl).toBe(STREAM_B);
-    expect(invokeCalls("hhpanda_close_stream")).toEqual([{ url: STREAM_A }]);
+    expect(invokeCalls("video_source_1_close_stream")).toEqual([{ url: STREAM_A }]);
     expect(audioMock.playTrack).toHaveBeenCalledTimes(2);
     expect(mockedRecordPlay).toHaveBeenCalledTimes(2);
   });
@@ -445,7 +443,7 @@ describe("usePlayerTrackPlayback — HHPanda tracks", () => {
       window.dispatchEvent(new Event(PLAYER_STOP_EVENT));
     });
 
-    expect(invokeCalls("hhpanda_close_stream")).toEqual([{ url: STREAM_A }]);
+    expect(invokeCalls("video_source_1_close_stream")).toEqual([{ url: STREAM_A }]);
     expect(getCurrentHhpandaPlayback()).toBeNull();
   });
 });

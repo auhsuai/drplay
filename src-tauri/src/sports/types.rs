@@ -41,8 +41,11 @@ pub struct SportsMatch {
     pub home_team_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_team_abbr: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing)]
     pub home_team_logo: Option<String>,
+    /// Opaque token for the local protocol image route (never a source URL).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_team_logo_id: Option<String>,
     /// `club` | `national` (only when the provider data makes it unambiguous).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_team_kind: Option<String>,
@@ -50,8 +53,10 @@ pub struct SportsMatch {
     pub away_team_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub away_team_abbr: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing)]
     pub away_team_logo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away_team_logo_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub away_team_kind: Option<String>,
     pub title: String,
@@ -85,7 +90,7 @@ pub struct SportsMatch {
     /// ESPN `competitions[0].leg.displayValue`, e.g. `1st Leg` / `2nd Leg`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leg_label: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing)]
     pub footybite_url: Option<String>,
     /// Source headline when a provider supplies one (ESPN recap/preview only);
     /// never fabricated and not an official "big match" tag.

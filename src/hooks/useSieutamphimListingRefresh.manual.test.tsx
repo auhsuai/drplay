@@ -26,17 +26,16 @@ function show(slug: string, lastmod = "2026-12-28T11:18:42+00:00") {
   return {
     slug,
     title: slug,
-    url: `/xem-phim/${slug}/`,
     lastmod,
   };
 }
 
+const SHOW_ID = "vs2_aaaaaaaaaaaaaaaaaaaaaaaa";
+
 function detail(ep: string) {
   return {
-    slug: "show-a",
+    slug: SHOW_ID,
     title: "Show A",
-    url: "/xem-phim/show-a/",
-    poster: "/posters/show-a.webp",
     episodes: [
       {
         ep,
@@ -79,17 +78,16 @@ describe("useSieutamphimListingRefresh manual refresh", () => {
     let releaseList: (value: unknown) => void = () => {};
     let listCalls = 0;
     mockedInvoke.mockImplementation((command: string, args?: unknown) => {
-      if (command === "sieutamphim_list_shows") {
+      if (command === "video_source_2_list_shows") {
         listCalls += 1;
         if (listCalls === 1) return Promise.resolve([show("a")]);
         return new Promise((resolve) => {
           releaseList = resolve;
         });
       }
-      if (command === "sieutamphim_fetch_updates") {
+      if (command === "video_source_2_fetch_updates") {
         expect(args).toEqual({
           modifiedAfter: "2026-12-27T00:00:00+00:00",
-          baseOverride: null,
         });
         return Promise.resolve({
           shows: [],
@@ -125,7 +123,7 @@ describe("useSieutamphimListingRefresh manual refresh", () => {
     ).toEqual(["a", "b"]);
     expect(
       mockedInvoke.mock.calls.some(
-        ([cmd]) => cmd === "sieutamphim_fetch_updates",
+        ([cmd]) => cmd === "video_source_2_fetch_updates",
       ),
     ).toBe(true);
     view.unmount();
@@ -136,7 +134,6 @@ describe("useSieutamphimListingRefresh manual refresh", () => {
       accountId: ACCOUNT,
       slug: "kept",
       title: "Kept",
-      url: "/xem-phim/kept/",
       updatedAt: 1,
     });
     await db.stpSync.put({
@@ -166,7 +163,7 @@ describe("useSieutamphimListingRefresh manual refresh", () => {
     // List failed, so the incremental step was skipped.
     expect(
       mockedInvoke.mock.calls.some(
-        ([cmd]) => cmd === "sieutamphim_fetch_updates",
+        ([cmd]) => cmd === "video_source_2_fetch_updates",
       ),
     ).toBe(false);
     view.unmount();
@@ -176,7 +173,7 @@ describe("useSieutamphimListingRefresh manual refresh", () => {
     let showCalls = 0;
     let releaseSecond: (value: unknown) => void = () => {};
     mockedInvoke.mockImplementation((command: string) => {
-      if (command !== "sieutamphim_fetch_show") {
+      if (command !== "video_source_2_fetch_show") {
         return Promise.reject(new Error(`unexpected command ${command}`));
       }
       showCalls += 1;
@@ -190,7 +187,7 @@ describe("useSieutamphimListingRefresh manual refresh", () => {
     });
 
     const view = renderHook(() =>
-      useSieutamphimListingRefresh(stpShowFolderId("show-a")),
+      useSieutamphimListingRefresh(stpShowFolderId(SHOW_ID)),
     );
     await waitFor(() => {
       expect(view.result.current.loading).toBe(false);
@@ -211,7 +208,7 @@ describe("useSieutamphimListingRefresh manual refresh", () => {
     });
     expect(showCalls).toBe(2);
     expect(
-      (await listStpShowEpisodes(ACCOUNT, "show-a")).map((row) => row.ep),
+      (await listStpShowEpisodes(ACCOUNT, SHOW_ID)).map((row) => row.ep),
     ).toEqual(["2"]);
 
     act(() => {
@@ -223,7 +220,7 @@ describe("useSieutamphimListingRefresh manual refresh", () => {
     expect(view.result.current.refreshing).toBe(false);
     expect(showCalls).toBe(3);
     expect(
-      (await listStpShowEpisodes(ACCOUNT, "show-a")).map((row) => row.ep),
+      (await listStpShowEpisodes(ACCOUNT, SHOW_ID)).map((row) => row.ep),
     ).toEqual(["2"]);
     view.unmount();
   });

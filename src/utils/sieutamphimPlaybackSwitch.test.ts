@@ -55,8 +55,8 @@ import {
   switchStpPlayback,
 } from "./sieutamphimPlaybackSwitch";
 
-const STREAM_A = "http://127.0.0.1:45678/stream/cap-1/stp/sid-1/video.mp4";
-const STREAM_B = "http://127.0.0.1:45678/stream/cap-1/stp/sid-2/video.mp4";
+const STREAM_A = "http://127.0.0.1:45678/stream/cap-1/v2/sid-1/video.mp4";
+const STREAM_B = "http://127.0.0.1:45678/stream/cap-1/v2/sid-2/video.mp4";
 const TRACK_ID = "stp:show-a:tap-1";
 
 function makeTrack(overrides: Partial<Track> = {}): Track {
@@ -196,7 +196,7 @@ describe("switchStpPlayback", () => {
       engine: "kp",
       server: "kp",
       quality: "1080",
-      url: "http://127.0.0.1:45678/stream/cap-1/stp/sid-kp/entry.m3u8",
+      url: "http://127.0.0.1:45678/stream/cap-1/v2/sid-kp/entry.m3u8",
     });
     mocks.switchStpSource.mockResolvedValue(next);
 
@@ -224,7 +224,7 @@ describe("switchStpPlayback", () => {
       engine: "kp",
       server: "kp",
       quality: "1080",
-      url: "http://127.0.0.1:45678/stream/cap-1/stp/sid-kp/entry.m3u8",
+      url: "http://127.0.0.1:45678/stream/cap-1/v2/sid-kp/entry.m3u8",
     });
     mocks.getCurrentStpPlayback.mockReturnValue(current);
 
@@ -256,6 +256,8 @@ describe("switchStpPlayback", () => {
     );
     const logged = JSON.stringify(mocks.captureError.mock.calls);
     expect(logged).toContain("quality_unavailable");
+    expect(logged).toContain("video-source-2-switch-failed");
+    expect(logged).not.toContain("stp-");
     expect(logged).not.toContain("secret.example");
     expect(isStpSwitchBusy()).toBe(false);
 

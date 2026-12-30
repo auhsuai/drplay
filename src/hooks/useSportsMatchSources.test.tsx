@@ -50,10 +50,10 @@ afterEach(() => {
 });
 
 describe("useSportsMatchSources", () => {
-  it("invokes sports_match_sources with matchId + footybiteUrl and exposes data", async () => {
+  it("invokes sports_match_sources with matchId only and exposes data", async () => {
     mockedInvoke.mockResolvedValue(payload("m1"));
     const view = renderHook(() =>
-      useSportsMatchSources("m1", "https://footybite.gd/a/b", true),
+      useSportsMatchSources("m1", true),
     );
     expect(view.result.current.active).toBe(true);
     expect(view.result.current.loading).toBe(true);
@@ -62,7 +62,6 @@ describe("useSportsMatchSources", () => {
     });
     expect(mockedInvoke).toHaveBeenCalledWith(SPORTS_MATCH_SOURCES_COMMAND, {
       matchId: "m1",
-      footybiteUrl: "https://footybite.gd/a/b",
     });
     expect(view.result.current.data?.sources[0]?.name).toBe("Alpha");
     expect(view.result.current.error).toBe(false);
@@ -72,14 +71,14 @@ describe("useSportsMatchSources", () => {
   it("never invokes while the gate is off, inactive or ineligible", () => {
     setHhpandaGateEnabled(false);
     const gateOff = renderHook(() =>
-      useSportsMatchSources("m1", undefined, true),
+      useSportsMatchSources("m1", true),
     );
     expect(gateOff.result.current.active).toBe(false);
     gateOff.unmount();
 
     setHhpandaGateEnabled(true);
     const ineligible = renderHook(() =>
-      useSportsMatchSources("m1", undefined, false),
+      useSportsMatchSources("m1", false),
     );
     expect(ineligible.result.current.active).toBe(false);
     expect(ineligible.result.current.loading).toBe(false);
@@ -90,7 +89,7 @@ describe("useSportsMatchSources", () => {
   it("keeps the cached sources when refresh fails and recovers on retry", async () => {
     mockedInvoke.mockResolvedValueOnce(payload("m1"));
     const first = renderHook(() =>
-      useSportsMatchSources("m1", undefined, true),
+      useSportsMatchSources("m1", true),
     );
     await waitFor(() => {
       expect(first.result.current.data?.matchId).toBe("m1");
@@ -99,7 +98,7 @@ describe("useSportsMatchSources", () => {
 
     mockedInvoke.mockRejectedValueOnce("sports_match_sources failed");
     const second = renderHook(() =>
-      useSportsMatchSources("m1", undefined, true),
+      useSportsMatchSources("m1", true),
     );
     expect(second.result.current.data?.matchId).toBe("m1");
     await waitFor(() => {
@@ -128,7 +127,7 @@ describe("useSportsMatchSources", () => {
         }),
     );
     const view = renderHook(() =>
-      useSportsMatchSources("m1", undefined, true),
+      useSportsMatchSources("m1", true),
     );
     expect(mockedInvoke).toHaveBeenCalledTimes(1);
     act(() => {
@@ -153,7 +152,7 @@ describe("useSportsMatchSources", () => {
     mockedInvoke.mockResolvedValue(payload("m1"));
     const view = renderHook(
       ({ matchId }: { matchId: string }) =>
-        useSportsMatchSources(matchId, undefined, true),
+        useSportsMatchSources(matchId, true),
       { initialProps: { matchId: "m1" } },
     );
     await act(async () => {
@@ -168,7 +167,6 @@ describe("useSportsMatchSources", () => {
     expect(mockedInvoke).toHaveBeenCalledTimes(2);
     expect(mockedInvoke).toHaveBeenLastCalledWith(SPORTS_MATCH_SOURCES_COMMAND, {
       matchId: "m1",
-      footybiteUrl: null,
     });
 
     mockedInvoke.mockResolvedValue(payload("m2"));
@@ -181,7 +179,6 @@ describe("useSportsMatchSources", () => {
     expect(mockedInvoke).toHaveBeenCalledTimes(3);
     expect(mockedInvoke).toHaveBeenLastCalledWith(SPORTS_MATCH_SOURCES_COMMAND, {
       matchId: "m2",
-      footybiteUrl: null,
     });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60_000);
@@ -189,7 +186,6 @@ describe("useSportsMatchSources", () => {
     expect(mockedInvoke).toHaveBeenCalledTimes(4);
     expect(mockedInvoke).toHaveBeenLastCalledWith(SPORTS_MATCH_SOURCES_COMMAND, {
       matchId: "m2",
-      footybiteUrl: null,
     });
 
     view.unmount();
@@ -203,7 +199,7 @@ describe("useSportsMatchSources", () => {
     vi.useFakeTimers();
     mockedInvoke.mockReturnValue(new Promise(() => {}));
     const view = renderHook(() =>
-      useSportsMatchSources("m1", undefined, true),
+      useSportsMatchSources("m1", true),
     );
     expect(view.result.current.loading).toBe(true);
     await act(async () => {

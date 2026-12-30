@@ -22,11 +22,12 @@ pub(crate) use engine::wait_cooldown;
 pub(crate) use throttle::{CooldownTracker, MediaThrottle, SleepFn, ThrottleConfig};
 
 #[allow(unused_imports)]
-pub use commands::{hhpanda_download_media, sieutamphim_download_media};
+pub use commands::{video_source_1_download_media, video_source_2_download_media};
 
 // `#[tauri::command]` generates wrapper/name macros in `commands`; re-export
 // them here so `generate_handler![media_download::<command>]` resolves the path.
 pub(crate) use commands::{
-    __cmd__hhpanda_download_media, __cmd__sieutamphim_download_media,
-    __tauri_command_name_hhpanda_download_media, __tauri_command_name_sieutamphim_download_media,
+    __cmd__video_source_1_download_media, __cmd__video_source_2_download_media,
+    __tauri_command_name_video_source_1_download_media,
+    __tauri_command_name_video_source_2_download_media,
 };

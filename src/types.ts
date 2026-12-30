@@ -36,8 +36,8 @@ export type TrackTelegramManifest = {
 /** One episode audio/server choice (sv1 Vietsub, sv2 Thuyết Minh). */
 export type TrackHhpandaSource = {
   sv: 1 | 2;
-  postId: string;
-  href: string;
+  /** Opaque Rust-side episode/source ID. */
+  id: string;
 };
 
 /** HHPanda episode metadata carried onto the synthetic Track (Slices 4/5). */
@@ -52,10 +52,10 @@ export type TrackHhpandaMeta = {
 
 /** SieuTamPhim episode metadata carried onto the synthetic Track (Slice S3+). */
 export type TrackStpMeta = {
+  /** Opaque Rust-side show ID. */
   slug: string;
   ep: string;
   label?: string | undefined;
-  poster?: string | undefined;
   servers: string[];
   hasHx: boolean;
   hasKp: boolean;
@@ -122,6 +122,8 @@ export type Track = {
   hhpanda?: TrackHhpandaMeta | undefined;
   /** Present on virtual SieuTamPhim episode items (Slice S3+). */
   stp?: TrackStpMeta | undefined;
+  /** Legacy record could not be mapped to a Rust registry ID. */
+  sourceUnavailable?: boolean | undefined;
   restoreTime?: number;
   restoreDuration?: number;
   parentId?: string;
@@ -175,7 +177,7 @@ export type DriveItem = {
   hhpandaNewCount?: number | undefined;
   /** Count of unseen new SieuTamPhim episodes on a show folder row (badge only). */
   stpNewCount?: number | undefined;
-  /** Local cover URL for show folders (drplay protocol `/hhpanda-cover` or `/stp-cover`). */
+  /** Local cover URL for show folders (drplay protocol `/v1-cover` or `/v2-cover`). */
   coverUrl?: string | undefined;
   /** Sports root flat match row (display-only; rendered by SportsMatchCard). */
   sportsMatch?: SportsFixtureRow | undefined;

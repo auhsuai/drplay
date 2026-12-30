@@ -24,10 +24,14 @@ function resolveTarget(
   return null;
 }
 
+type RefreshFailureReason = "unopenable" | "open_failed" | null;
+
 export interface StpListingRefreshState {
   active: boolean;
   loading: boolean;
   error: boolean;
+  unopenable?: boolean | undefined;
+  openFailed?: boolean | undefined;
   refreshing: boolean;
   retry: () => void;
   /** Manual refresh: bypasses the TTL (root also runs the incremental update). */
@@ -57,13 +61,14 @@ export function useSieutamphimListingRefresh(
     key: string | null;
     loading: boolean;
     error: boolean;
-  }>({ key: null, loading: false, error: false });
+    reason: RefreshFailureReason;
+  }>({ key: null, loading: false, error: false, reason: null });
 
   useEffect(() => {
     if (target === null || targetKey === null) return;
     let alive = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the effect is the refresh trigger (same skeleton contract as other listing hooks)
-    setState({ key: targetKey, loading: true, error: false });
+    setState({ key: targetKey, loading: true, error: false, reason: null });
     const work =
       target.kind === "shows"
         ? ensureStpShowsFresh(accountId, { force: attempt > 0 })
@@ -72,7 +77,12 @@ export function useSieutamphimListingRefresh(
           });
     void work.then((result) => {
       if (!alive) return;
-      setState({ key: targetKey, loading: false, error: !result.ok });
+      setState({
+        key: targetKey,
+        loading: false,
+        error: !result.ok,
+        reason: result.reason ?? null,
+      });
     });
     return () => {
       alive = false;
@@ -83,17 +93,23 @@ export function useSieutamphimListingRefresh(
     key: string | null;
     refreshing: boolean;
     error: boolean;
-  }>({ key: null, refreshing: false, error: false });
+    reason: RefreshFailureReason;
+  }>({ key: null, refreshing: false, error: false, reason: null });
 
   const retry = useCallback(() => {
-    setManual({ key: null, refreshing: false, error: false });
+    setManual({
+      key: null,
+      refreshing: false,
+      error: false,
+      reason: null,
+    });
     setAttempt((value) => value + 1);
   }, []);
 
   const refreshNow = useCallback(() => {
     if (target === null || targetKey === null) return;
     const key = targetKey;
-    setManual({ key, refreshing: true, error: false });
+    setManual({ key, refreshing: true, error: false, reason: null });
     const work =
       target.kind === "shows"
         ? (async () => {
@@ -110,19 +126,36 @@ export function useSieutamphimListingRefresh(
         : ensureStpShowFresh(accountId, target.slug, { force: true });
     void work
       .then((result) => {
-        setManual({ key, refreshing: false, error: !result.ok });
+        setManual({
+          key,
+          refreshing: false,
+          error: !result.ok,
+          reason: result.reason ?? null,
+        });
       })
       .catch(() => {
-        setManual({ key, refreshing: false, error: true });
+        setManual({
+          key,
+          refreshing: false,
+          error: true,
+          reason: null,
+        });
       });
   }, [accountId, target, targetKey]);
 
   const sameKey = state.key === targetKey;
   const manualSame = manual.key === targetKey;
+  const reason = manualSame
+    ? manual.reason
+    : sameKey
+      ? state.reason
+      : null;
   return {
     active: target !== null,
     loading: target !== null && (!sameKey || state.loading),
     error: manualSame ? manual.error : sameKey && state.error,
+    unopenable: reason === "unopenable",
+    openFailed: reason === "open_failed",
     refreshing: target !== null && manualSame && manual.refreshing,
     retry,
     refreshNow,

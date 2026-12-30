@@ -11,6 +11,7 @@ import { clearRestoreResume } from "./player/restoreResume";
 import { setHhpandaGateEnabled } from "../utils/hhpandaGate";
 import { __resetStpPlaybackForTests } from "../utils/sieutamphimPlayback";
 import { showErrorToast } from "../utils/simpleToast";
+import { captureError } from "../utils/errorLog";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -94,18 +95,18 @@ vi.mock("./useMediaControls", () => ({
   useMediaControls: vi.fn(),
 }));
 
-const STREAM_URL = "http://127.0.0.1:45678/stream/cap-1/stp/sid-1/video.mp4";
+const STREAM_URL = "http://127.0.0.1:45678/stream/cap-1/v2/sid-1/video.mp4";
 
 function makeStpTrack(): Track {
   return {
-    id: "stp:show-a:tap-1",
+    id: "stp:vs2_aaaaaaaaaaaaaaaaaaaaaaaa:tap-1",
     title: "Tập 1",
     artist: "hx",
     streamUrl: "",
     source: "sieutamphim",
     originalName: "Tập 1.mp4",
     stp: {
-      slug: "show-a",
+      slug: "vs2_aaaaaaaaaaaaaaaaaaaaaaaa",
       ep: "tap-1",
       servers: ["hx"],
       hasHx: true,
@@ -122,7 +123,7 @@ beforeEach(() => {
   clearRestoreResume();
   setHhpandaGateEnabled(true);
   vi.mocked(invoke).mockImplementation((command: string) => {
-    if (command === "sieutamphim_open_stream") {
+    if (command === "video_source_2_open_stream") {
       return Promise.resolve({
         url: STREAM_URL,
         engine: "hx",
@@ -160,17 +161,16 @@ describe("usePlayer — SieuTamPhim resume without a Google token", () => {
     });
 
     expect(getValidToken).not.toHaveBeenCalled();
-    expect(invoke).toHaveBeenCalledWith("sieutamphim_open_stream", {
-      slug: "show-a",
+    expect(invoke).toHaveBeenCalledWith("video_source_2_open_stream", {
+      showId: "vs2_aaaaaaaaaaaaaaaaaaaaaaaa",
       ep: "tap-1",
       server: null,
       quality: null,
-      baseOverride: null,
     });
     expect(usePlayerStore.getState().currentTrack?.streamUrl).toBe(STREAM_URL);
     expect(audioMock.playTrack).toHaveBeenCalledWith(
       expect.objectContaining({
-        id: "stp:show-a:tap-1",
+        id: "stp:vs2_aaaaaaaaaaaaaaaaaaaaaaaa:tap-1",
         streamUrl: STREAM_URL,
       }),
       undefined,
@@ -195,5 +195,32 @@ describe("usePlayer — SieuTamPhim resume without a Google token", () => {
     expect(usePlayerStore.getState().currentTrack?.streamUrl).toBe("");
     expect(usePlayerStore.getState().isDownloading).toBe(false);
     expect(audioMock.playTrack).not.toHaveBeenCalled();
+  });
+
+  it("blocks legacy fallback tracks with a friendly toast and neutral resume-fail log", async () => {
+    const fallback = makeStpTrack();
+    fallback.stp = {
+      slug: "vs2_0123456789abcdef",
+      ep: "tap-1",
+      servers: ["hx"],
+      hasHx: true,
+      hasKp: false,
+    };
+    usePlayerStore.setState({
+      currentTrack: fallback,
+      isPlaying: false,
+    });
+    const { result } = renderHook(() => usePlayer(null));
+
+    await act(async () => {
+      await result.current.handleTogglePlay();
+    });
+
+    expect(invoke).not.toHaveBeenCalled();
+    expect(showErrorToast).toHaveBeenCalledWith("stp.playback.unavailable");
+    const logged = JSON.stringify(vi.mocked(captureError).mock.calls);
+    expect(logged).toContain("video-source-2-resume-fail: source_unavailable");
+    expect(logged).not.toContain("stp-");
+    expect(logged).not.toContain("invalid_input");
   });
 });

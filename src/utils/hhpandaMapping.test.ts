@@ -19,8 +19,7 @@ function episodeRow(
     showSlug: "tien-nghich",
     ep,
     sv,
-    postId: sv === 1 ? "59" : "60",
-    href: `https://hhpanda.st/watch-tien-nghich/${ep}-sv${String(sv)}.html`,
+    sourceId: `src-${ep}-${String(sv)}`,
     label: `Tập ${ep.replace("tap-", "")}`,
     updatedAt: 1,
     ...overrides,
@@ -47,13 +46,11 @@ describe("hhpanda episode grouping and mapping", () => {
     expect(first?.sources).toEqual([
       {
         sv: 1,
-        postId: "59",
-        href: "https://hhpanda.st/watch-tien-nghich/tap-173-sv1.html",
+        id: "src-tap-173-1",
       },
       {
         sv: 2,
-        postId: "60",
-        href: "https://hhpanda.st/watch-tien-nghich/tap-173-sv2.html",
+        id: "src-tap-173-2",
       },
     ]);
     const second = groups[1];
@@ -178,8 +175,6 @@ describe("hhpanda episode grouping and mapping", () => {
       accountId: "me@example.com",
       slug: "tien-nghich",
       title: "Tiên Nghịch",
-      url: "https://hhpanda.st/tien-nghich",
-      postId: 17625,
       modified: "2026-10-04T17:09:34",
       updatedAt: 1,
     };
@@ -210,14 +205,12 @@ describe("hhpanda episode grouping and mapping", () => {
       accountId: "me@example.com",
       slug: "tien-nghich",
       title: "Tiên Nghịch",
-      url: "https://hhpanda.st/tien-nghich",
-      thumbnail: "https://hhpanda.st/wp-content/uploads/x.jpg",
       coverPath: "C:\\data\\hhpanda-covers\\tien-nghich.jpg",
       updatedAt: 1,
     };
     const item = hhpandaShowToDriveItem(row);
     expect(item.coverUrl).toBe(
-      `drplay://localhost/hhpanda-cover?path=${encodeURIComponent("C:\\data\\hhpanda-covers\\tien-nghich.jpg")}`,
+      `drplay://localhost/v1-cover?path=${encodeURIComponent("C:\\data\\hhpanda-covers\\tien-nghich.jpg")}`,
     );
     expect(
       hhpandaShowToDriveItem({ ...row, coverPath: "   " }).coverUrl,

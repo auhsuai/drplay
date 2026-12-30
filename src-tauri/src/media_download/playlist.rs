@@ -294,18 +294,18 @@ pub(crate) fn encrypt_aes128_cbc_pkcs7(key: &[u8], iv: &[u8; 16], plaintext: &[u
 mod tests {
     use super::*;
 
-    const BASE: &str = "http://127.0.0.1:4567/stream/cap/hh/sid/entry.m3u8";
+    const BASE: &str = "http://127.0.0.1:4567/stream/cap/v1/sid/entry.m3u8";
 
     #[test]
     fn parses_plain_ts_playlist_and_resolves_relative_segment_paths() {
-        let text = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:4.0,\n/stream/cap/hh/sid/seg/0\n#EXTINF:4.0,\n/stream/cap/hh/sid/seg/1\n#EXT-X-ENDLIST\n";
+        let text = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:4.0,\n/stream/cap/v1/sid/seg/0\n#EXTINF:4.0,\n/stream/cap/v1/sid/seg/1\n#EXT-X-ENDLIST\n";
         let plan = parse_hls_playlist(text, BASE).expect("parse");
         assert_eq!(plan.media_sequence, 7);
         assert_eq!(
             plan.segments,
             vec![
-                "http://127.0.0.1:4567/stream/cap/hh/sid/seg/0",
-                "http://127.0.0.1:4567/stream/cap/hh/sid/seg/1",
+                "http://127.0.0.1:4567/stream/cap/v1/sid/seg/0",
+                "http://127.0.0.1:4567/stream/cap/v1/sid/seg/1",
             ]
         );
         assert!(plan.key.is_none());
@@ -315,15 +315,15 @@ mod tests {
 
     #[test]
     fn parses_key_and_map_tags_with_quoted_uris() {
-        let text = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-KEY:METHOD=AES-128,URI=\"/stream/cap/hh/sid/key/0\",IV=0x000102030405060708090A0B0C0D0E0F\n#EXT-X-MAP:URI=\"/stream/cap/hh/sid/map/1\"\n#EXTINF:4.0,\nseg0.m4s\n#EXTINF:4.0,\nseg1.m4s\n#EXT-X-ENDLIST\n";
+        let text = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-KEY:METHOD=AES-128,URI=\"/stream/cap/v1/sid/key/0\",IV=0x000102030405060708090A0B0C0D0E0F\n#EXT-X-MAP:URI=\"/stream/cap/v1/sid/map/1\"\n#EXTINF:4.0,\nseg0.m4s\n#EXTINF:4.0,\nseg1.m4s\n#EXT-X-ENDLIST\n";
         let plan = parse_hls_playlist(text, BASE).expect("parse");
         assert!(plan.is_fmp4());
         assert_eq!(
             plan.map.as_deref(),
-            Some("http://127.0.0.1:4567/stream/cap/hh/sid/map/1")
+            Some("http://127.0.0.1:4567/stream/cap/v1/sid/map/1")
         );
         let key = plan.key.expect("key");
-        assert_eq!(key.uri, "http://127.0.0.1:4567/stream/cap/hh/sid/key/0");
+        assert_eq!(key.uri, "http://127.0.0.1:4567/stream/cap/v1/sid/key/0");
         assert_eq!(
             key.iv,
             Some([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
@@ -331,8 +331,8 @@ mod tests {
         assert_eq!(
             plan.segments,
             vec![
-                "http://127.0.0.1:4567/stream/cap/hh/sid/seg0.m4s",
-                "http://127.0.0.1:4567/stream/cap/hh/sid/seg1.m4s",
+                "http://127.0.0.1:4567/stream/cap/v1/sid/seg0.m4s",
+                "http://127.0.0.1:4567/stream/cap/v1/sid/seg1.m4s",
             ]
         );
     }

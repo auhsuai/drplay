@@ -5,39 +5,39 @@ use tauri::Manager;
 #[cfg(test)]
 use std::path::{Path, PathBuf};
 
-pub mod protocol;
-pub mod log_redaction;
-mod thumbnail;
 mod auth;
-mod tray;
+pub mod log_redaction;
 mod memory;
-mod token_store;
 #[cfg(windows)]
 mod mpv;
+pub mod protocol;
+mod thumbnail;
+mod token_store;
+mod tray;
 // In-process libmpv engine (S1 migration slice): the default engine; the
 // legacy sidecar is opt-in (DRPLAY_PLAYER_ENGINE=legacy) or the silent
 // fallback when libmpv cannot start.
 #[cfg(windows)]
-mod player;
-#[cfg(windows)]
-mod media_controls;
-#[cfg(windows)]
 mod composition_host;
 #[cfg(windows)]
-mod video_host;
-mod window_backdrop;
-#[cfg(windows)]
 mod context_menu;
-#[cfg(windows)]
-mod webview_keys;
-mod pip_window;
-mod pip_window_aspect;
-mod stream_proxy;
-mod path_scope;
 mod drive_resource_key;
 mod file_download;
+#[cfg(windows)]
+mod media_controls;
 mod media_download;
+mod path_scope;
+mod pip_window;
+mod pip_window_aspect;
+#[cfg(windows)]
+mod player;
+mod stream_proxy;
 mod telegram;
+#[cfg(windows)]
+mod video_host;
+#[cfg(windows)]
+mod webview_keys;
+mod window_backdrop;
 // Resumable upload engine (P1) + its Tauri commands (P2). The module stays
 // `pub` (like `protocol`): the commands are reached through it by path, and the
 // engine's `pub` API (chunk-size range, error slugs) is its own contract.
@@ -47,6 +47,7 @@ pub mod file_upload;
 // purpose — it parses bytes, so it has nothing to say about the OS.
 mod chapters;
 mod hhpanda_gate;
+pub mod source_registry;
 // HHPanda (hhpanda.st) pure-HTTP resolver (Slice 1: search/show/resolve).
 pub mod hhpanda;
 // sieutamphim pure-HTTP resolver (Slice S1: base_url/show/list/resolve hx+kp).
@@ -64,18 +65,24 @@ mod playback_runtime;
 
 use auth::{login_google_native, refresh_google_token};
 use memory::{apply_window_activity, WindowActivityEvent};
-use path_scope::validate_download_path;
-#[cfg(test)]
-use path_scope::path_starts_with_ci;
 #[cfg(windows)]
 use mpv::{
     mpv_command, mpv_engine_status, mpv_get_property, mpv_kill_sync_best_effort, mpv_shutdown,
     mpv_spawn,
 };
+#[cfg(test)]
+use path_scope::path_starts_with_ci;
+use path_scope::validate_download_path;
 use protocol::cover::{clear_local_cache, clear_thumbnail_dir, get_cache_info};
-use tray::{setup_tray, set_tray_labels, update_minimize_to_tray, IS_QUITTING, MINIMIZE_TO_TRAY, restore_main_window};
+use tray::{
+    restore_main_window, set_tray_labels, setup_tray, update_minimize_to_tray, IS_QUITTING,
+    MINIMIZE_TO_TRAY,
+};
 #[cfg(windows)]
-use video_host::{video_host_acquire, video_host_first_frame_presented, video_host_set_rect, video_host_set_visible};
+use video_host::{
+    video_host_acquire, video_host_first_frame_presented, video_host_set_rect,
+    video_host_set_visible,
+};
 
 #[cfg(windows)]
 use context_menu::show_context_menu;
@@ -138,11 +145,9 @@ async fn video_surface_retarget_to_pip_cmd(
     let hwnd = pip_window_hwnd(&app)?;
     // The retarget waits for an acknowledged switch on the render thread;
     // keep that blocking work off the Tauri UI/main thread.
-    tauri::async_runtime::spawn_blocking(move || {
-        crate::player::video_surface_retarget(hwnd, "pip")
-    })
-    .await
-    .map_err(|join_error| format!("pip retarget task failed: {join_error}"))?
+    tauri::async_runtime::spawn_blocking(move || crate::player::video_surface_retarget(hwnd, "pip"))
+        .await
+        .map_err(|join_error| format!("pip retarget task failed: {join_error}"))?
 }
 
 #[cfg(windows)]
@@ -169,7 +174,9 @@ fn register_download_path(app: tauri::AppHandle, path: String) -> Result<(), Str
     use tauri_plugin_fs::FsExt;
     let canonical = validate_download_path(&path)?;
     if !canonical.is_dir() {
-        return Err(format!("cannot extend fs scope: download path must be a directory: \"{path}\""));
+        return Err(format!(
+            "cannot extend fs scope: download path must be a directory: \"{path}\""
+        ));
     }
     // The fs scope only steers the fs plugin; the Rust download commands write
     // through std/tokio fs, so they need the root itself. Keeping the canonical
@@ -237,11 +244,10 @@ pub fn run() {
     // Single-instance guard MUST be registered before anything else so a second
     // launch never spins up its own session/player/tray. It restores the main
     // window of the already-running instance and exits the second one.
-    let builder = tauri::Builder::default().plugin(
-        tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+    let builder =
+        tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             restore_main_window(app);
-        }),
-    );
+        }));
     let app_result = protocol::register(builder)
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -368,6 +374,8 @@ pub fn run() {
                     // are never touched by cache cleanup / GC.
                     hhpanda::init_hhpanda_covers_root(data_dir.join("hhpanda-covers"));
                     sieutamphim::init_stp_covers_root(data_dir.join("stp-covers"));
+                    sports::init_sports_logos_root(data_dir.join(sports::SPORTS_LOGOS_DIR));
+                    source_registry::init(data_dir.join("source-registry.json"));
                     app.manage(telegram::TelegramState::init(
                         app.handle().clone(),
                         data_dir.join("telegram"),
@@ -468,8 +476,8 @@ pub fn run() {
             file_download::cancel_file_download,
             file_download::file_download_free_space,
             file_download::ensure_download_directory,
-            media_download::hhpanda_download_media,
-            media_download::sieutamphim_download_media,
+            media_download::video_source_1_download_media,
+            media_download::video_source_2_download_media,
             file_upload::commands::start_file_upload,
             file_upload::commands::pause_upload,
             file_upload::commands::resume_upload,
@@ -485,27 +493,25 @@ pub fn run() {
             token_store::set_refresh_token,
             token_store::get_refresh_token,
             token_store::delete_refresh_token,
-            hhpanda_gate::verify_hhpanda_gate_key,
-            hhpanda::hhpanda_search_shows,
-            hhpanda::hhpanda_list_shows,
-            hhpanda::hhpanda_fetch_updates,
-            hhpanda::hhpanda_fetch_show,
-            hhpanda::hhpanda_cache_cover,
-            hhpanda::hhpanda_resolve_stream,
-            sieutamphim::sieutamphim_get_base_url,
-            sieutamphim::sieutamphim_list_shows,
-            sieutamphim::sieutamphim_fetch_updates,
-            sieutamphim::sieutamphim_search_shows,
-            sieutamphim::sieutamphim_cache_cover,
-            sieutamphim::sieutamphim_fetch_show,
-            sieutamphim::sieutamphim_resolve_stream,
+            hhpanda_gate::verify_source_gate_key,
+            source_registry::source_migrate_legacy,
+            hhpanda::video_source_1_search_shows,
+            hhpanda::video_source_1_list_shows,
+            hhpanda::video_source_1_fetch_updates,
+            hhpanda::video_source_1_fetch_show,
+            hhpanda::video_source_1_cache_cover,
+            sieutamphim::video_source_2_list_shows,
+            sieutamphim::video_source_2_fetch_updates,
+            sieutamphim::video_source_2_search_shows,
+            sieutamphim::video_source_2_cache_cover,
+            sieutamphim::video_source_2_fetch_show,
             sports::sports_list_matches,
             sports::sports_probe_health,
             sports::sports_match_sources,
-            stream_proxy::hhpanda_open_stream,
-            stream_proxy::hhpanda_close_stream,
-            stream_proxy::sieutamphim_open_stream,
-            stream_proxy::sieutamphim_close_stream,
+            stream_proxy::video_source_1_open_stream,
+            stream_proxy::video_source_1_close_stream,
+            stream_proxy::video_source_2_open_stream,
+            stream_proxy::video_source_2_close_stream,
             stream_proxy::stream_proxy_start,
             stream_proxy::stream_proxy_clear_token,
             // Embedded chapter metadata: reads the chapter list of the track
@@ -612,46 +618,46 @@ pub fn run() {
     };
 
     app.run(|app_handle, event| match event {
-            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
-                IS_QUITTING.store(true, Ordering::SeqCst);
-                // Belt-and-suspenders next to the Job Object guarantee: signal
-                // mpv now (sync; cannot await mpv_shutdown here) so the child
-                // is gone within ~ms on graceful quit. Abrupt deaths that skip
-                // this handler entirely are still covered by KILL_ON_JOB_CLOSE.
-                #[cfg(windows)]
-                mpv_kill_sync_best_effort(app_handle);
-                // Drop the native keyboard handlers while the WebViews still
-                // exist; the controllers release them on teardown anyway, but
-                // an explicit unsubscribe keeps one owner of each registration.
-                #[cfg(windows)]
-                webview_keys::uninstall_all(app_handle);
-                // Phase 3 S2 exit order (load-bearing):
-                // 1. On the UI thread: stop accepting new video attaches and
-                //    remove the render video visual from the UI host's
-                //    `slide_parent` + commit. The render thread's pipeline
-                //    drop then sees the host closed and does not marshal into
-                //    this UI thread while it is blocked joining that thread.
-                #[cfg(windows)]
-                composition_host::detach_video_for_exit();
-                // 2. In-process engine counterpart: ordered destroy (event
-                //    thread join + render thread join -> pipeline/detach
-                //    drops + mpv_destroy). No-op when no engine was spawned.
-                #[cfg(windows)]
-                player::teardown_for_exit();
-                // The video host is OUR child window, not mpv's, so nothing
-                // else reclaims it: destroying it here is what keeps a
-                // painting surface from outliving the app. A no-op when no host
-                // was ever acquired (audio-only session).
-                #[cfg(windows)]
-                video_host::destroy();
-                // 3. Only after the render thread is gone: detach the
-                //    UI-thread DirectComposition host tree (SetRoot null +
-                //    commit) and drop the host COM objects, before the
-                //    webview/process teardown.
-                #[cfg(windows)]
-                composition_host::teardown_host();
-            }
-            _ => {}
+        tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
+            IS_QUITTING.store(true, Ordering::SeqCst);
+            // Belt-and-suspenders next to the Job Object guarantee: signal
+            // mpv now (sync; cannot await mpv_shutdown here) so the child
+            // is gone within ~ms on graceful quit. Abrupt deaths that skip
+            // this handler entirely are still covered by KILL_ON_JOB_CLOSE.
+            #[cfg(windows)]
+            mpv_kill_sync_best_effort(app_handle);
+            // Drop the native keyboard handlers while the WebViews still
+            // exist; the controllers release them on teardown anyway, but
+            // an explicit unsubscribe keeps one owner of each registration.
+            #[cfg(windows)]
+            webview_keys::uninstall_all(app_handle);
+            // Phase 3 S2 exit order (load-bearing):
+            // 1. On the UI thread: stop accepting new video attaches and
+            //    remove the render video visual from the UI host's
+            //    `slide_parent` + commit. The render thread's pipeline
+            //    drop then sees the host closed and does not marshal into
+            //    this UI thread while it is blocked joining that thread.
+            #[cfg(windows)]
+            composition_host::detach_video_for_exit();
+            // 2. In-process engine counterpart: ordered destroy (event
+            //    thread join + render thread join -> pipeline/detach
+            //    drops + mpv_destroy). No-op when no engine was spawned.
+            #[cfg(windows)]
+            player::teardown_for_exit();
+            // The video host is OUR child window, not mpv's, so nothing
+            // else reclaims it: destroying it here is what keeps a
+            // painting surface from outliving the app. A no-op when no host
+            // was ever acquired (audio-only session).
+            #[cfg(windows)]
+            video_host::destroy();
+            // 3. Only after the render thread is gone: detach the
+            //    UI-thread DirectComposition host tree (SetRoot null +
+            //    commit) and drop the host COM objects, before the
+            //    webview/process teardown.
+            #[cfg(windows)]
+            composition_host::teardown_host();
+        }
+        _ => {}
     });
 }
 

@@ -13,8 +13,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HhpandaDownloadCandidate {
-    pub post_id: String,
-    pub sv: u8,
+    pub episode_id: String,
     pub quality: String,
 }
 
@@ -33,7 +32,6 @@ pub struct HhpandaDownloadRequest {
     pub download_id: String,
     /// Destination base path (the command picks `.ts` / `.mp4` / `.partNN.mp4`).
     pub dest_path: String,
-    pub ep: String,
     pub candidates: Vec<HhpandaDownloadCandidate>,
     /// Missing/invalid falls back to the default random 20–40s cooldown.
     #[serde(default)]
@@ -46,7 +44,7 @@ pub struct StpDownloadRequest {
     pub download_id: String,
     /// Destination base path (the command picks `.mp4` / `.ts`).
     pub dest_path: String,
-    pub slug: String,
+    pub show_id: String,
     pub ep: String,
     /// `None` lets the Rust resolver pick the best server (hx → kp fallback).
     #[serde(default)]

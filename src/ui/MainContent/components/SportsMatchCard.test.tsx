@@ -25,6 +25,7 @@ import { SPORTS_SORT_KEY } from "../../../utils/storageKeys";
 import { __resetSportsNotificationForTests } from "../../../utils/sportsNotification";
 import { setHhpandaGateEnabled } from "../../../utils/hhpandaGate";
 import { formatSportsLocalDateTime } from "../../../utils/sportsFormat";
+import { sportsLogoUrl } from "../../../utils/sportsSources";
 import { SportsMatchCard } from "./SportsMatchCard";
 
 const NOW = new Date(2027, 0, 1, 12, 0, 0).getTime();
@@ -471,8 +472,9 @@ describe("SportsMatchCard score/metadata", () => {
   });
 });
 
-const ESPN_SOCCER = "https://a.espncdn.com/i/teamlogos/soccer/500";
-const ESPN_COUNTRIES = "https://a.espncdn.com/i/teamlogos/countries/500";
+function logoId(kind: "soccer" | "countries", id: string): string {
+  return `sl_${kind}_${id}_team`;
+}
 
 function clubIdentity(overrides: Partial<SportsFixtureRow> = {}): SportsFixtureRow {
   return row({
@@ -481,11 +483,11 @@ function clubIdentity(overrides: Partial<SportsFixtureRow> = {}): SportsFixtureR
     title: "Coventry City vs Brentford",
     homeTeamId: "388",
     homeTeamAbbr: "COV",
-    homeTeamLogo: `${ESPN_SOCCER}/388.png`,
+    homeTeamLogoId: logoId("soccer", "388"),
     homeTeamKind: "club",
     awayTeamId: "337",
     awayTeamAbbr: "BRE",
-    awayTeamLogo: `${ESPN_SOCCER}/337.png`,
+    awayTeamLogoId: logoId("soccer", "337"),
     awayTeamKind: "club",
     ...overrides,
   });
@@ -532,11 +534,11 @@ describe("SportsMatchCard inline team badges/flags", () => {
     assertHomeThenAway(["home", "away"]);
     const badges = screen.getAllByTestId("sports-team-badge");
     expect(badges).toHaveLength(2);
-    expect(badges[0]?.getAttribute("src")).toBe(`${ESPN_SOCCER}/388.png`);
+    expect(badges[0]?.getAttribute("src")).toBe(sportsLogoUrl(logoId("soccer", "388")));
     expect(badges[0]?.getAttribute("alt")).toBe("Coventry City");
     expect(badges[0]?.getAttribute("title")).toBe("Coventry City");
     expect(badges[0]?.getAttribute("data-team-kind")).toBe("club");
-    expect(badges[1]?.getAttribute("src")).toBe(`${ESPN_SOCCER}/337.png`);
+    expect(badges[1]?.getAttribute("src")).toBe(sportsLogoUrl(logoId("soccer", "337")));
     expect(badges[1]?.getAttribute("alt")).toBe("Brentford");
     expect(badges[1]?.getAttribute("title")).toBe("Brentford");
     expect(badges[1]?.getAttribute("data-team-kind")).toBe("club");
@@ -594,10 +596,10 @@ describe("SportsMatchCard inline team badges/flags", () => {
             awayTeam: item.away,
             title: `${item.home} vs ${item.away}`,
             homeTeamId: item.homeId,
-            homeTeamLogo: `${ESPN_SOCCER}/${item.homeId}.png`,
+            homeTeamLogoId: logoId("soccer", item.homeId),
             homeTeamKind: "club",
             awayTeamId: item.awayId,
-            awayTeamLogo: `${ESPN_SOCCER}/${item.awayId}.png`,
+            awayTeamLogoId: logoId("soccer", item.awayId),
             awayTeamKind: "club",
           })}
         />,
@@ -609,8 +611,8 @@ describe("SportsMatchCard inline team badges/flags", () => {
         item.away,
       ]);
       expect(badges.map((b) => b.getAttribute("src"))).toEqual([
-        `${ESPN_SOCCER}/${item.homeId}.png`,
-        `${ESPN_SOCCER}/${item.awayId}.png`,
+        sportsLogoUrl(logoId("soccer", item.homeId)),
+        sportsLogoUrl(logoId("soccer", item.awayId)),
       ]);
       expect(screen.getByTestId("sports-title").textContent).toBe(
         `${item.home} vs ${item.away}`,
@@ -631,10 +633,10 @@ describe("SportsMatchCard inline team badges/flags", () => {
           title: "Hull City vs Leeds United",
           homeTeamId: "306",
           homeTeamAbbr: "HUL",
-          homeTeamLogo: `${ESPN_SOCCER}/306.png`,
+          homeTeamLogoId: logoId("soccer", "306"),
           awayTeamId: "357",
           awayTeamAbbr: "LEE",
-          awayTeamLogo: `${ESPN_SOCCER}/357.png`,
+          awayTeamLogoId: logoId("soccer", "357"),
           scoreHome: 0,
           scoreAway: 5,
           headline: "Leeds thrash Hull to go fourth as Calvert-Lewin scores again",
@@ -673,11 +675,11 @@ describe("SportsMatchCard inline team badges/flags", () => {
           leagueName: "International Friendly",
           homeTeamId: "2664",
           homeTeamAbbr: "SUR",
-          homeTeamLogo: `${ESPN_COUNTRIES}/sur.png`,
+          homeTeamLogoId: logoId("countries", "sur"),
           homeTeamKind: "national",
           awayTeamId: "6686",
           awayTeamAbbr: "SWZ",
-          awayTeamLogo: `${ESPN_COUNTRIES}/swz.png`,
+          awayTeamLogoId: logoId("countries", "swz"),
           awayTeamKind: "national",
         })}
       />,
@@ -686,8 +688,8 @@ describe("SportsMatchCard inline team badges/flags", () => {
     const badges = screen.getAllByTestId("sports-team-badge");
     expect(badges.map((b) => b.getAttribute("alt"))).toEqual(["Suriname", "Eswatini"]);
     expect(badges.map((b) => b.getAttribute("src"))).toEqual([
-      `${ESPN_COUNTRIES}/sur.png`,
-      `${ESPN_COUNTRIES}/swz.png`,
+      sportsLogoUrl(logoId("countries", "sur")),
+      sportsLogoUrl(logoId("countries", "swz")),
     ]);
     expect(badges.map((b) => b.getAttribute("data-team-kind"))).toEqual([
       "national",
@@ -705,9 +707,9 @@ describe("SportsMatchCard inline team badges/flags", () => {
           homeTeam: "Romania",
           awayTeam: "Coventry City",
           title: "Romania vs Coventry City",
-          homeTeamLogo: `${ESPN_COUNTRIES}/rom.png`,
+          homeTeamLogoId: logoId("countries", "rom"),
           homeTeamKind: "national",
-          awayTeamLogo: `${ESPN_SOCCER}/388.png`,
+          awayTeamLogoId: logoId("soccer", "388"),
           awayTeamKind: "club",
         })}
       />,
@@ -725,7 +727,7 @@ describe("SportsMatchCard inline team badges/flags", () => {
       <SportsMatchCard
         match={clubIdentity({
           awayTeam: "Brentford",
-          awayTeamLogo: undefined,
+          awayTeamLogoId: undefined,
           awayTeamKind: undefined,
         })}
       />,
@@ -771,8 +773,8 @@ describe("SportsMatchCard inline team badges/flags", () => {
     render(
       <SportsMatchCard
         match={clubIdentity({
-          homeTeamLogo: undefined,
-          awayTeamLogo: undefined,
+          homeTeamLogoId: undefined,
+          awayTeamLogoId: undefined,
           homeTeamKind: undefined,
           awayTeamKind: "national",
         })}
@@ -836,7 +838,7 @@ describe("SportsMatchCard inline team badges/flags", () => {
       expect(after).toHaveLength(2);
       expect(after[0]).toBe(before[0]);
       expect(after[1]).toBe(before[1]);
-      expect(after[0]?.getAttribute("src")).toBe(`${ESPN_SOCCER}/388.png`);
+      expect(after[0]?.getAttribute("src")).toBe(sportsLogoUrl(logoId("soccer", "388")));
       expect(screen.queryByTestId("sports-competition-tile")).toBeNull();
       unmount();
     }

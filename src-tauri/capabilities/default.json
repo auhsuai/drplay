@@ -30,11 +30,7 @@
       "identifier": "fs:allow-write-file",
       "allow": [{ "path": "$DOWNLOAD/**" }]
     },
-    "fs:allow-read-file",
-    "fs:allow-read-dir",
     "fs:allow-stat",
-    "fs:allow-open",
-    "fs:allow-read",
     "clipboard-manager:allow-write-text"
   ]
 }

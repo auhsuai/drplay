@@ -378,20 +378,20 @@ export async function runMenuEntry(
     const segment = id.slice(MENU_PREFIXES.hhpandaSv.length);
     const sv = Number(segment);
     if (sv !== 1 && sv !== 2) {
-      throw new Error(`Invalid HHPanda source: ${segment}`);
+      throw new Error(`Invalid video source 1 source: ${segment}`);
     }
     const track = usePlayerStore.getState().currentTrack;
-    if (track === null) throw new Error("No current track for HHPanda switch");
+    if (track === null) throw new Error("No current track for video source 1 switch");
     await switchHhpandaPlayback(track, { sv });
     return;
   }
   if (id.startsWith(MENU_PREFIXES.hhpandaQuality)) {
     const segment = id.slice(MENU_PREFIXES.hhpandaQuality.length);
     if (segment !== "1080" && segment !== "4k") {
-      throw new Error(`Invalid HHPanda quality: ${segment}`);
+      throw new Error(`Invalid video source 1 quality: ${segment}`);
     }
     const track = usePlayerStore.getState().currentTrack;
-    if (track === null) throw new Error("No current track for HHPanda switch");
+    if (track === null) throw new Error("No current track for video source 1 switch");
     await switchHhpandaPlayback(track, { quality: segment });
     return;
   }

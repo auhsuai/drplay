@@ -2,11 +2,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { captureError } from "./errorLog";
 import { isHhpandaGateEnabled } from "./hhpandaGate";
 
-export const HHPANDA_LIST_SHOWS_COMMAND = "hhpanda_list_shows";
-export const HHPANDA_FETCH_UPDATES_COMMAND = "hhpanda_fetch_updates";
-export const HHPANDA_FETCH_SHOW_COMMAND = "hhpanda_fetch_show";
-export const HHPANDA_SEARCH_SHOWS_COMMAND = "hhpanda_search_shows";
-export const HHPANDA_CACHE_COVER_COMMAND = "hhpanda_cache_cover";
+export const HHPANDA_LIST_SHOWS_COMMAND = "video_source_1_list_shows";
+export const HHPANDA_FETCH_UPDATES_COMMAND = "video_source_1_fetch_updates";
+export const HHPANDA_FETCH_SHOW_COMMAND = "video_source_1_fetch_show";
+export const HHPANDA_SEARCH_SHOWS_COMMAND = "video_source_1_search_shows";
+export const HHPANDA_CACHE_COVER_COMMAND = "video_source_1_cache_cover";
 export const HHPANDA_LIST_SHOWS_TIMEOUT_MS = 45_000;
 export const HHPANDA_FETCH_UPDATES_TIMEOUT_MS = 45_000;
 export const HHPANDA_FETCH_SHOW_TIMEOUT_MS = 25_000;
@@ -14,35 +14,33 @@ export const HHPANDA_SEARCH_SHOWS_TIMEOUT_MS = 15_000;
 export const HHPANDA_CACHE_COVER_TIMEOUT_MS = 30_000;
 
 const LOG_SOURCE = "hhpanda";
-const SLUG_PATTERN = /^[A-Za-z0-9_-]{1,200}$/;
+const ID_PATTERN = /^[A-Za-z0-9_-]{1,200}$/;
 const EP_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 export type HhpandaShowSummary = {
+  /** Opaque Rust-side show ID (kept under `slug` for existing UI mapping). */
   slug: string;
   title: string;
-  url: string;
-  postId?: number | undefined;
-  thumbnail?: string | undefined;
   enName?: string | undefined;
   modified?: string | undefined;
-  /** Local permanent cover path from hhpanda_cache_cover (client-side only). */
+  hasCover?: boolean | undefined;
+  /** Local permanent cover path from video_source_1_cache_cover (client-side only). */
   coverPath?: string | undefined;
 };
 
 export type HhpandaEpisode = {
-  postId: string;
+  /** Opaque Rust-side episode/source ID. */
+  id: string;
   ep: string;
   sv: 1 | 2;
-  href: string;
   label?: string | undefined;
 };
 
 export type HhpandaShowDetail = {
+  /** Opaque Rust-side show ID. */
   slug: string;
   title: string;
-  url: string;
-  postId?: string | undefined;
-  thumbnail?: string | undefined;
+  hasCover?: boolean | undefined;
   episodes: HhpandaEpisode[];
 };
 
@@ -81,32 +79,22 @@ function nonEmptyString(value: unknown): string | undefined {
 
 function normalizeSummary(raw: unknown): HhpandaShowSummary | null {
   if (!isRecord(raw)) return null;
-  const slug = nonEmptyString(raw.slug);
+  // Prefer the opaque `id`; tolerate the legacy slug shape for old fixtures.
+  const slug = nonEmptyString(raw.id) ?? nonEmptyString(raw.slug);
   const title = nonEmptyString(raw.title);
-  const url = nonEmptyString(raw.url);
   if (
     slug === undefined ||
     title === undefined ||
-    url === undefined ||
-    !SLUG_PATTERN.test(slug)
+    !ID_PATTERN.test(slug)
   ) {
     return null;
   }
-  const postId =
-    typeof raw.postId === "number" &&
-    Number.isInteger(raw.postId) &&
-    raw.postId > 0
-      ? raw.postId
-      : undefined;
-  const thumbnail = nonEmptyString(raw.thumbnail);
   const enName = nonEmptyString(raw.enName);
   const modified = nonEmptyString(raw.modified);
   return {
     slug,
     title,
-    url,
-    ...(postId !== undefined ? { postId } : {}),
-    ...(thumbnail !== undefined ? { thumbnail } : {}),
+    hasCover: raw.hasCover === true || nonEmptyString(raw.thumbnail) !== undefined,
     ...(enName !== undefined ? { enName } : {}),
     ...(modified !== undefined ? { modified } : {}),
   };
@@ -138,14 +126,13 @@ function normalizeUpdatesPage(raw: unknown): HhpandaUpdatesPage | null {
 
 function normalizeEpisode(raw: unknown): HhpandaEpisode | null {
   if (!isRecord(raw)) return null;
-  const postId = nonEmptyString(raw.postId);
+  const id = nonEmptyString(raw.id) ?? nonEmptyString(raw.postId);
   const ep = nonEmptyString(raw.ep);
   const sv = raw.sv;
-  const href = nonEmptyString(raw.href);
   if (
-    postId === undefined ||
+    id === undefined ||
     ep === undefined ||
-    href === undefined ||
+    !ID_PATTERN.test(id) ||
     !EP_PATTERN.test(ep) ||
     (sv !== 1 && sv !== 2)
   ) {
@@ -153,24 +140,21 @@ function normalizeEpisode(raw: unknown): HhpandaEpisode | null {
   }
   const label = nonEmptyString(raw.label);
   return {
-    postId,
+    id,
     ep,
     sv,
-    href,
     ...(label !== undefined ? { label } : {}),
   };
 }
 
 function normalizeDetail(raw: unknown): HhpandaShowDetail | null {
   if (!isRecord(raw)) return null;
-  const slug = nonEmptyString(raw.slug);
+  const slug = nonEmptyString(raw.id) ?? nonEmptyString(raw.slug);
   const title = nonEmptyString(raw.title);
-  const url = nonEmptyString(raw.url);
   if (
     slug === undefined ||
     title === undefined ||
-    url === undefined ||
-    !SLUG_PATTERN.test(slug) ||
+    !ID_PATTERN.test(slug) ||
     !Array.isArray(raw.episodes)
   ) {
     return null;
@@ -185,14 +169,10 @@ function normalizeDetail(raw: unknown): HhpandaShowDetail | null {
     seen.add(key);
     episodes.push(episode);
   }
-  const postId = nonEmptyString(raw.postId);
-  const thumbnail = nonEmptyString(raw.thumbnail);
   return {
     slug,
     title,
-    url,
-    ...(postId !== undefined ? { postId } : {}),
-    ...(thumbnail !== undefined ? { thumbnail } : {}),
+    hasCover: raw.hasCover === true || nonEmptyString(raw.thumbnail) !== undefined,
     episodes,
   };
 }
@@ -298,13 +278,11 @@ export function hhpandaFetchUpdates(
   );
 }
 
-export function hhpandaFetchShow(
-  slugOrUrl: string,
-): Promise<HhpandaShowDetail> {
+export function hhpandaFetchShow(showId: string): Promise<HhpandaShowDetail> {
   return runCommand(
     "fetch-show",
     HHPANDA_FETCH_SHOW_COMMAND,
-    { slugOrUrl },
+    { showId },
     HHPANDA_FETCH_SHOW_TIMEOUT_MS,
     normalizeDetail,
   );
@@ -314,11 +292,11 @@ function normalizeCoverPath(raw: unknown): string | null {
   return nonEmptyString(raw) ?? null;
 }
 
-export function hhpandaCacheCover(slug: string, url: string): Promise<string> {
+export function hhpandaCacheCover(id: string): Promise<string> {
   return runCommand(
     "cache-cover",
     HHPANDA_CACHE_COVER_COMMAND,
-    { slug, url },
+    { id },
     HHPANDA_CACHE_COVER_TIMEOUT_MS,
     normalizeCoverPath,
   );

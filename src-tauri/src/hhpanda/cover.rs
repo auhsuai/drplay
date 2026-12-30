@@ -1,6 +1,6 @@
 //! Permanent HHPanda show covers on disk.
 //!
-//! Covers live under `<app_data_dir>/hhpanda-covers/<slug>.<ext>` and are
+//! Covers live under `<app_data_dir>/v1-covers/<slug>.<ext>` and are
 //! NEVER deleted or overwritten: once a show has a cover file, every later
 //! cache call returns the existing path without touching disk or network.
 //! (Unlike the app's `covers` cache under app_cache_dir, which the GC and
@@ -81,7 +81,7 @@ impl ImageKind {
     }
 }
 
-/// Initialized from `lib.rs` `setup` with `<app_data_dir>/hhpanda-covers`.
+/// Initialized from `lib.rs` `setup` with `<app_data_dir>/v1-covers`.
 pub fn init_hhpanda_covers_root(root: PathBuf) {
     if HHPANDA_COVERS_ROOT.set(root).is_err() {
         log::warn!("[video-source-1] covers root already initialized");

@@ -17,26 +17,26 @@
 // `pub(crate)` so the mpv module's real-sidecar measurement harness
 // (src/mpv/video_lifecycle.rs) can start the REAL proxy and drive a real mpv
 // against it, instead of a second re-implementation of the same server.
-pub(crate) mod server;
-mod types;
-mod upstream;
+mod hhpanda;
 mod response;
+pub(crate) mod server;
+mod sieutamphim;
 mod telegram;
 mod timing;
+mod types;
+mod upstream;
 mod virtual_file;
-mod hhpanda;
-mod sieutamphim;
 
 pub use hhpanda::HhpandaStreamHandle;
 pub(crate) use hhpanda::HhpandaStreamHub;
-pub use sieutamphim::StpStreamHandle;
 pub(crate) use sieutamphim::SieutamphimStreamHub;
+pub use sieutamphim::StpStreamHandle;
 
 // The credential policy for one upstream hop is shared with the download
 // transport (src/file_download.rs): both follow redirects manually, and both
 // must send the Bearer token only to the origin the URL was configured with.
-pub(crate) use upstream::{plan_redirect_hop, HopPlan};
 pub(crate) use types::TelegramStreamSource;
+pub(crate) use upstream::{plan_redirect_hop, HopPlan};
 
 use std::future::Future;
 use std::pin::Pin;
@@ -92,8 +92,10 @@ pub(crate) trait TokenSource: Send + Sync + 'static {
     fn current(&self) -> Option<String>;
     /// Mint an access token. `force=true` skips the cached value (used after a
     /// 401 so a just-rejected token is never reused without a refresh).
-    fn refresh(self: Arc<Self>, force: bool)
-        -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>;
+    fn refresh(
+        self: Arc<Self>,
+        force: bool,
+    ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>;
 }
 
 /// Production token source: reads the refresh token from the OS credential
@@ -166,9 +168,10 @@ impl TokenSource for DriveTokenSource {
         self.cached.lock().ok().and_then(|guard| guard.clone())
     }
 
-    fn refresh(self: Arc<Self>, force: bool)
-        -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>
-    {
+    fn refresh(
+        self: Arc<Self>,
+        force: bool,
+    ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> {
         Box::pin(async move {
             // Observation point for the 401 stampede: callers invoke
             // `refresh(true)` the moment they see a 401, so a generation read
@@ -208,19 +211,27 @@ impl TokenSource for DriveTokenSource {
                         let read = Arc::clone(read);
                         tauri::async_runtime::spawn_blocking(move || read()).await
                     }
-                    None => tauri::async_runtime::spawn_blocking(crate::token_store::get_refresh_token).await,
+                    None => {
+                        tauri::async_runtime::spawn_blocking(crate::token_store::get_refresh_token)
+                            .await
+                    }
                 }
             })
             .await
             .map_err(|_elapsed| {
-                format!("token vault read timed out after {:?}", self.vault_read_timeout)
+                format!(
+                    "token vault read timed out after {:?}",
+                    self.vault_read_timeout
+                )
             })?;
             let refresh_token = match stored {
                 Ok(Ok(Some(token))) => token,
                 Ok(Ok(None)) => return Err("not signed in: no refresh token stored".to_string()),
                 Ok(Err(vault_error)) => return Err(vault_error),
                 Err(join_error) => {
-                    return Err(format!("reading the refresh token from the OS vault failed: {join_error}"))
+                    return Err(format!(
+                        "reading the refresh token from the OS vault failed: {join_error}"
+                    ))
                 }
             };
             let minted: MintFuture = match &self.mint {
@@ -233,7 +244,9 @@ impl TokenSource for DriveTokenSource {
             // timeout is ever removed or misconfigured.
             let payload = tokio::time::timeout(self.refresh_timeout, minted)
                 .await
-                .map_err(|_elapsed| format!("token refresh timed out after {:?}", self.refresh_timeout))??;
+                .map_err(|_elapsed| {
+                    format!("token refresh timed out after {:?}", self.refresh_timeout)
+                })??;
             let access_token = payload["access_token"]
                 .as_str()
                 .ok_or_else(|| "token refresh response is missing access_token".to_string())?
@@ -258,7 +271,9 @@ impl TokenSource for DriveTokenSource {
                 match stored {
                     Ok(Ok(Ok(()))) => {}
                     Ok(Ok(Err(store_error))) => {
-                        log::warn!("[stream-proxy] failed to persist rotated refresh token: {store_error}");
+                        log::warn!(
+                            "[stream-proxy] failed to persist rotated refresh token: {store_error}"
+                        );
                     }
                     Ok(Err(join_error)) => {
                         log::warn!("[stream-proxy] persisting the rotated refresh token failed: {join_error}");
@@ -349,15 +364,18 @@ pub async fn stream_proxy_start(app: tauri::AppHandle) -> Result<StreamProxyInfo
     use tauri::Emitter;
     let event_app = app.clone();
     let sink: server::ErrorSink = Arc::new(move |file_id, status| {
-        let _ = event_app.emit("stream-proxy-error", json!({ "fileId": file_id, "status": status }));
+        let _ = event_app.emit(
+            "stream-proxy-error",
+            json!({ "fileId": file_id, "status": status }),
+        );
     });
     let telegram = app
         .try_state::<crate::telegram::TelegramState>()
         .and_then(|state| state.stream_proxy_source());
-    let hhpanda = HhpandaStreamHub::new()
-        .map_err(|error| crate::log_redaction::redact_text(&error))?;
-    let sieutamphim = SieutamphimStreamHub::new()
-        .map_err(|error| crate::log_redaction::redact_text(&error))?;
+    let hhpanda =
+        HhpandaStreamHub::new().map_err(|error| crate::log_redaction::redact_text(&error))?;
+    let sieutamphim =
+        SieutamphimStreamHub::new().map_err(|error| crate::log_redaction::redact_text(&error))?;
     let port = server::spawn_proxy_with_telegram_and_relays(
         sink,
         DRIVE_BASE_URL.to_string(),
@@ -402,19 +420,21 @@ pub fn stream_proxy_clear_token(app: tauri::AppHandle) -> Result<(), String> {
 /// episode, server variant, quality — never a raw URL from JS), registers a
 /// relay session in the running proxy and returns the localhost handle for mpv.
 #[tauri::command]
-pub async fn hhpanda_open_stream(
+pub async fn video_source_1_open_stream(
     app: tauri::AppHandle,
-    post_id: String,
-    ep: String,
-    sv: u8,
+    episode_id: String,
     quality: String,
 ) -> Result<HhpandaStreamHandle, String> {
-    let resolved = crate::hhpanda::resolve_stream(&post_id, &ep, sv, &quality)
-        .await
-        .map_err(|error| {
-            log::warn!("[video-source-1] open_stream playback failed: {error}");
-            crate::log_redaction::redact_text(&error.to_string())
-        })?;
+    let Some(episode) = crate::source_registry::hhpanda_episode(&episode_id) else {
+        return Err("invalid_input [episode_id] unknown episode id".to_string());
+    };
+    let resolved =
+        crate::hhpanda::resolve_stream(&episode.post_id, &episode.ep, episode.sv, &quality)
+            .await
+            .map_err(|error| {
+                log::warn!("[video-source-1] open_stream playback failed: {error}");
+                crate::log_redaction::redact_text(&error.to_string())
+            })?;
     let state = proxy_state(&app);
     let (port, capability, hub) = {
         let guard = lock_state(&state)?;
@@ -432,9 +452,9 @@ pub async fn hhpanda_open_stream(
 }
 
 /// Releases the relay session identified by a handle URL returned from
-/// `hhpanda_open_stream`. Returns `true` when a session was removed.
+/// `video_source_1_open_stream`. Returns `true` when a session was removed.
 #[tauri::command]
-pub fn hhpanda_close_stream(app: tauri::AppHandle, url: String) -> Result<bool, String> {
+pub fn video_source_1_close_stream(app: tauri::AppHandle, url: String) -> Result<bool, String> {
     let Some(sid) = hhpanda_session_id_from_url(&url) else {
         return Ok(false);
     };
@@ -494,9 +514,9 @@ pub(crate) async fn open_sieutamphim_resolved_stream(
         .map_err(|error| crate::log_redaction::redact_text(&error))
 }
 
-/// Extracts `{sid}` from `http://127.0.0.1:{port}/stream/{capability}/hh/{sid}/...`.
+/// Extracts `{sid}` from `http://127.0.0.1:{port}/stream/{capability}/v1/{sid}/...`.
 fn hhpanda_session_id_from_url(url: &str) -> Option<&str> {
-    let (_, tail) = url.split_once("/hh/")?;
+    let (_, tail) = url.split_once("/v1/")?;
     let sid = tail.split('/').next()?;
     if sid.is_empty() {
         None
@@ -505,25 +525,44 @@ fn hhpanda_session_id_from_url(url: &str) -> Option<&str> {
     }
 }
 
+pub(crate) fn lookup_stp_show_for_open_stream(
+    show_id: &str,
+    ep: &str,
+) -> Result<crate::source_registry::ShowRecord, String> {
+    let show = match crate::sieutamphim::lookup_stp_show(show_id) {
+        Ok(show) => show,
+        Err(error) => {
+            log::warn!("[video-source-2] open_stream rejected: {error}");
+            return Err(error.to_string());
+        }
+    };
+    if ep.trim().is_empty() {
+        let error = "invalid_input [ep]: missing episode".to_string();
+        log::warn!("[video-source-2] open_stream rejected: {error}");
+        return Err(error);
+    }
+    Ok(show)
+}
+
 /// Resolves a sieutamphim stream server-side (validated input: slug, episode,
 /// optional server/quality/base override — never a raw URL from JS), registers
 /// a relay session in the running proxy and returns the localhost handle for
 /// mpv. Works for both `hx` (virtual MP4) and `kp` (rewritten HLS).
 #[tauri::command]
-pub async fn sieutamphim_open_stream(
+pub async fn video_source_2_open_stream(
     app: tauri::AppHandle,
-    slug: String,
+    show_id: String,
     ep: String,
     server: Option<String>,
     quality: Option<String>,
-    base_override: Option<String>,
 ) -> Result<StpStreamHandle, String> {
+    let show = lookup_stp_show_for_open_stream(&show_id, &ep)?;
     let resolved = crate::sieutamphim::resolve_stream(
-        &slug,
+        &show.slug,
         &ep,
         server.as_deref(),
         quality.as_deref(),
-        base_override.as_deref(),
+        None,
     )
     .await
     .map_err(|error| {
@@ -552,9 +591,9 @@ pub async fn sieutamphim_open_stream(
 }
 
 /// Releases the relay session identified by a handle URL returned from
-/// `sieutamphim_open_stream`. Idempotent: `true` when a session was removed.
+/// `video_source_2_open_stream`. Idempotent: `true` when a session was removed.
 #[tauri::command]
-pub fn sieutamphim_close_stream(app: tauri::AppHandle, url: String) -> Result<bool, String> {
+pub fn video_source_2_close_stream(app: tauri::AppHandle, url: String) -> Result<bool, String> {
     let Some(sid) = sieutamphim_session_id_from_url(&url) else {
         return Ok(false);
     };
@@ -566,9 +605,9 @@ pub fn sieutamphim_close_stream(app: tauri::AppHandle, url: String) -> Result<bo
     Ok(started.sieutamphim.close_session(sid))
 }
 
-/// Extracts `{sid}` from `http://127.0.0.1:{port}/stream/{capability}/stp/{sid}/...`.
+/// Extracts `{sid}` from `http://127.0.0.1:{port}/stream/{capability}/v2/{sid}/...`.
 fn sieutamphim_session_id_from_url(url: &str) -> Option<&str> {
-    let (_, tail) = url.split_once("/stp/")?;
+    let (_, tail) = url.split_once("/v2/")?;
     let sid = tail.split('/').next()?;
     if sid.is_empty() {
         None

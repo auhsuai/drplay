@@ -3,7 +3,7 @@ import { buildTrackProxyStreamUrl } from "./index";
 import type { Track } from "../../types";
 
 const STP_STREAM_URL =
-  "http://127.0.0.1:45678/stream/cap-1/stp/sid-1/video.mp4";
+  "http://127.0.0.1:45678/stream/cap-1/v2/sid-1/video.mp4";
 
 function stpTrack(overrides: Partial<Track> = {}): Track {
   return {

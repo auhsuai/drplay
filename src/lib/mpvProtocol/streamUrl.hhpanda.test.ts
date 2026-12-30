@@ -3,7 +3,7 @@ import { buildTrackProxyStreamUrl } from "./index";
 import type { Track } from "../../types";
 
 const HHPANDA_STREAM_URL =
-  "http://127.0.0.1:45678/stream/cap-1/hh/sid-1/entry.m3u8";
+  "http://127.0.0.1:45678/stream/cap-1/v1/sid-1/entry.m3u8";
 
 function hhpandaTrack(overrides: Partial<Track> = {}): Track {
   return {
@@ -19,8 +19,7 @@ function hhpandaTrack(overrides: Partial<Track> = {}): Track {
       sources: [
         {
           sv: 1,
-          postId: "101",
-          href: "https://hhpanda.st/watch/a/tap-1-sv1.html",
+          id: "101",
         },
       ],
     },

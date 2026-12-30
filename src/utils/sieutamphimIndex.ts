@@ -7,7 +7,7 @@ import type {
 import { captureError } from "./errorLog";
 import type { StpShowDetail, StpShowSummary } from "./sieutamphimApi";
 
-const SOURCE = "sieutamphimIndex";
+const SOURCE = "video-source-2-index";
 export const STP_SHOWS_SCOPE = "shows";
 export const STP_UPDATES_SCOPE = "updates";
 
@@ -100,8 +100,7 @@ export async function saveStpShows(
           accountId,
           slug: show.slug,
           title: show.title,
-          ...(show.url !== undefined ? { url: show.url } : {}),
-          ...(show.poster !== undefined ? { poster: show.poster } : {}),
+          ...(show.hasCover !== undefined ? { hasCover: show.hasCover } : {}),
           ...(show.lastmod !== undefined ? { lastmod: show.lastmod } : {}),
           ...(coverPath !== undefined ? { coverPath } : {}),
           updatedAt: now,
@@ -128,6 +127,37 @@ export async function saveStpShows(
   }
 }
 
+/**
+ * Marks one show and its cached episodes unavailable after a deterministic
+ * lookup/recovery failure. Keeps the rows (no user data deletion) so a later
+ * successful refresh can replace them with a fresh canonical catalog entry.
+ */
+export async function markStpShowUnopenable(
+  accountId: string,
+  showSlug: string,
+): Promise<void> {
+  const now = Date.now();
+  try {
+    await db.transaction("rw", db.stpShows, db.stpEpisodes, async () => {
+      const show = await db.stpShows.get([accountId, showSlug]);
+      if (show !== undefined && show.unopenable !== true) {
+        await db.stpShows.put({ ...show, unopenable: true, updatedAt: now });
+      }
+      const episodes = await db.stpEpisodes
+        .where("[accountId+showSlug]")
+        .equals([accountId, showSlug])
+        .toArray();
+      const changed = episodes
+        .filter((row) => row.unopenable !== true)
+        .map((row) => ({ ...row, unopenable: true }));
+      if (changed.length > 0) await db.stpEpisodes.bulkPut(changed);
+    });
+  } catch (err: unknown) {
+    logFailure("mark-show-unopenable-failed", err);
+    throw toError(err);
+  }
+}
+
 export async function clearStpEpisodes(
   accountId: string,
   showSlug: string,
@@ -146,7 +176,7 @@ export async function clearStpEpisodes(
 /**
  * Best-effort cache upsert for a show picked from search. Writes only the show
  * row (no sync marker, no episodes) so opening the show folder still triggers
- * sieutamphim_fetch_show to fill its episodes. Preserves an existing coverPath.
+ * video_source_2_fetch_show to fill its episodes. Preserves an existing coverPath.
  */
 export async function upsertStpShowSummary(
   accountId: string,
@@ -156,16 +186,14 @@ export async function upsertStpShowSummary(
   try {
     await db.transaction("rw", db.stpShows, async () => {
       const existing = await db.stpShows.get([accountId, summary.slug]);
-      const url = existing?.url ?? summary.url;
-      const poster = existing?.poster ?? summary.poster;
+      const hasCover = existing?.hasCover ?? summary.hasCover;
       const lastmod = existing?.lastmod ?? summary.lastmod;
       const coverPath = existing?.coverPath ?? summary.coverPath;
       const showRow: StpShowRow = {
         accountId,
         slug: summary.slug,
         title: summary.title,
-        ...(url !== undefined ? { url } : {}),
-        ...(poster !== undefined ? { poster } : {}),
+        ...(hasCover !== undefined ? { hasCover } : {}),
         ...(lastmod !== undefined ? { lastmod } : {}),
         ...(coverPath !== undefined ? { coverPath } : {}),
         updatedAt: now,
@@ -242,16 +270,15 @@ export async function applyStpShowUpdate(
         );
         const knownShow = existingRows.length > 0;
 
-        const url = summary.url ?? detail.url ?? existingShow?.url;
-        const poster = summary.poster ?? detail.poster ?? existingShow?.poster;
+        const hasCover =
+          summary.hasCover ?? detail.hasCover ?? existingShow?.hasCover;
         const lastmod = summary.lastmod ?? existingShow?.lastmod;
         const coverPath = existingShow?.coverPath;
         const showRow: StpShowRow = {
           accountId,
           slug: detail.slug,
           title: summary.title || detail.title,
-          ...(url !== undefined ? { url } : {}),
-          ...(poster !== undefined ? { poster } : {}),
+          ...(hasCover !== undefined ? { hasCover } : {}),
           ...(lastmod !== undefined ? { lastmod } : {}),
           ...(coverPath !== undefined ? { coverPath } : {}),
           updatedAt: now,
@@ -409,16 +436,14 @@ export async function saveStpShow(
       db.stpSync,
       async () => {
         const existing = await db.stpShows.get([accountId, detail.slug]);
-        const url = detail.url ?? existing?.url;
-        const poster = detail.poster ?? existing?.poster;
+        const hasCover = detail.hasCover ?? existing?.hasCover;
         const lastmod = existing?.lastmod;
         const coverPath = existing?.coverPath;
         const showRow: StpShowRow = {
           accountId,
           slug: detail.slug,
           title: detail.title,
-          ...(url !== undefined ? { url } : {}),
-          ...(poster !== undefined ? { poster } : {}),
+          ...(hasCover !== undefined ? { hasCover } : {}),
           ...(lastmod !== undefined ? { lastmod } : {}),
           ...(coverPath !== undefined ? { coverPath } : {}),
           updatedAt: now,

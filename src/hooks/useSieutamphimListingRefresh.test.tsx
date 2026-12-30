@@ -62,8 +62,7 @@ describe("useSieutamphimListingRefresh", () => {
       expect(view.result.current.loading).toBe(false);
     });
     expect(mockedInvoke).toHaveBeenCalledTimes(1);
-    expect(mockedInvoke).toHaveBeenCalledWith("sieutamphim_list_shows", {
-      baseOverride: null,
+    expect(mockedInvoke).toHaveBeenCalledWith("video_source_2_list_shows", {
     });
     expect(view.result.current.error).toBe(false);
     expect((await listStpShows(ACCOUNT)).map((row) => row.slug)).toEqual(["a"]);
@@ -127,10 +126,114 @@ describe("useSieutamphimListingRefresh", () => {
     view.unmount();
   });
 
+  it("does not call fetch_show for an unopenable show and reports it clearly", async () => {
+    setHhpandaGateEnabled(true);
+    const showId = "vs2_1234567890abcdef12345678";
+    await db.stpShows.put({
+      accountId: ACCOUNT,
+      slug: showId,
+      title: "Show B",
+      unopenable: true,
+      updatedAt: 1,
+    });
+    const view = renderHook(() =>
+      useSieutamphimListingRefresh(stpShowFolderId(showId)),
+    );
+    await waitFor(() => {
+      expect(view.result.current.loading).toBe(false);
+    });
+    expect(view.result.current.unopenable).toBe(true);
+    expect(mockedInvoke).not.toHaveBeenCalled();
+    expect(await db.stpShows.get([ACCOUNT, showId])).toMatchObject({
+      title: "Show B",
+      unopenable: true,
+    });
+    view.unmount();
+  });
+
+  it("recovers an unknown opaque show id once via list_shows then retries fetch_show", async () => {
+    setHhpandaGateEnabled(true);
+    const showId = "vs2_1234567890abcdef12345678";
+    mockedInvoke.mockImplementation((command: string) => {
+      if (command === "video_source_2_fetch_show") {
+        if (
+          mockedInvoke.mock.calls.filter(([name]) => name === command).length ===
+          1
+        ) {
+          return Promise.reject(
+            new Error("invalid_input [show_id]: unknown show id"),
+          );
+        }
+        return Promise.resolve({
+          id: showId,
+          title: "Show B",
+          episodes: [
+            {
+              ep: "1",
+              servers: ["hx"],
+              hasHx: true,
+              hasKp: false,
+            },
+          ],
+        });
+      }
+      if (command === "video_source_2_list_shows") {
+        return Promise.resolve([{ id: showId, title: "Show B" }]);
+      }
+      return Promise.reject(new Error(`unexpected ${command}`));
+    });
+    const view = renderHook(() =>
+      useSieutamphimListingRefresh(stpShowFolderId(showId)),
+    );
+    await waitFor(() => {
+      expect(view.result.current.loading).toBe(false);
+    });
+    expect(view.result.current.error).toBe(false);
+    expect(view.result.current.openFailed).toBe(false);
+    expect(
+      mockedInvoke.mock.calls.map(([command]) => command),
+    ).toEqual([
+      "video_source_2_fetch_show",
+      "video_source_2_list_shows",
+      "video_source_2_fetch_show",
+    ]);
+    expect(await db.stpShows.get([ACCOUNT, showId])).toMatchObject({
+      title: "Show B",
+    });
+    view.unmount();
+  });
+
+  it("reports openFailed after a failed recovery retry without looping", async () => {
+    setHhpandaGateEnabled(true);
+    const showId = "vs2_1234567890abcdef12345678";
+    mockedInvoke.mockImplementation((command: string) => {
+      if (command === "video_source_2_fetch_show") {
+        return Promise.reject(
+          new Error("invalid_input [show_id]: unknown show id"),
+        );
+      }
+      if (command === "video_source_2_list_shows") {
+        return Promise.resolve([{ id: showId, title: "Show B" }]);
+      }
+      return Promise.reject(new Error(`unexpected ${command}`));
+    });
+    const view = renderHook(() =>
+      useSieutamphimListingRefresh(stpShowFolderId(showId)),
+    );
+    await waitFor(() => {
+      expect(view.result.current.loading).toBe(false);
+    });
+    expect(view.result.current.error).toBe(true);
+    expect(view.result.current.openFailed).toBe(true);
+    expect(mockedInvoke).toHaveBeenCalledTimes(3);
+    view.unmount();
+  });
+
   it("manual refresh bypasses the TTL and refreshes a show folder via fetch_show", async () => {
     setHhpandaGateEnabled(true);
+    const showId = "vs2_aaaaaaaaaaaaaaaaaaaaaaaa";
     mockedInvoke.mockResolvedValue({
-      slug: "show-a",
+      slug: showId,
       title: "Show A",
       url: "/xem-phim/show-a/",
       episodes: [
@@ -138,18 +241,17 @@ describe("useSieutamphimListingRefresh", () => {
       ],
     });
     const view = renderHook(() =>
-      useSieutamphimListingRefresh(stpShowFolderId("show-a")),
+      useSieutamphimListingRefresh(stpShowFolderId(showId)),
     );
     await waitFor(() => {
       expect(view.result.current.loading).toBe(false);
     });
-    expect(mockedInvoke).toHaveBeenCalledWith("sieutamphim_fetch_show", {
-      slugOrUrl: "show-a",
-      baseOverride: null,
+    expect(mockedInvoke).toHaveBeenCalledWith("video_source_2_fetch_show", {
+      showId,
     });
 
     mockedInvoke.mockResolvedValueOnce({
-      slug: "show-a",
+      slug: showId,
       title: "Show A",
       url: "/xem-phim/show-a/",
       episodes: [
@@ -163,7 +265,7 @@ describe("useSieutamphimListingRefresh", () => {
       expect(view.result.current.refreshing).toBe(false);
     });
     expect(mockedInvoke).toHaveBeenCalledTimes(2);
-    expect(await db.stpEpisodes.where("[accountId+showSlug]").equals([ACCOUNT, "show-a"]).toArray()).toHaveLength(1);
+    expect(await db.stpEpisodes.where("[accountId+showSlug]").equals([ACCOUNT, showId]).toArray()).toHaveLength(1);
     view.unmount();
   });
 });

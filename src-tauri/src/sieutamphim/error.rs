@@ -9,6 +9,9 @@ use std::fmt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ErrorCode {
     InvalidInput,
+    InvalidIdFormat,
+    UnknownShowId,
+    RegistryUnavailable,
     Network,
     BaseUrlUnavailable,
     ShowFetchFailed,
@@ -28,6 +31,9 @@ impl ErrorCode {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::InvalidInput => "invalid_input",
+            Self::InvalidIdFormat => "invalid_id_format",
+            Self::UnknownShowId => "unknown_show_id",
+            Self::RegistryUnavailable => "registry_unavailable",
             Self::Network => "network_error",
             Self::BaseUrlUnavailable => "base_url_unavailable",
             Self::ShowFetchFailed => "show_fetch_failed",

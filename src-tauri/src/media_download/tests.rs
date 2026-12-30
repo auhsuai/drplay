@@ -700,12 +700,12 @@ async fn download_hls_cleans_up_when_a_segment_fails() {
 async fn download_parts_saves_each_part_as_a_complete_mp4_file() {
     let dir = TestDir::new();
     let server = MockServer::start(route_handler(vec![
-        ("/stream/cap/stp/sid/part/0", MockReply::ok(b"P0".to_vec())),
+        ("/stream/cap/v2/sid/part/0", MockReply::ok(b"P0".to_vec())),
         (
-            "/stream/cap/stp/sid/part/1",
+            "/stream/cap/v2/sid/part/1",
             MockReply::ok(b"P1-bytes".to_vec()),
         ),
-        ("/stream/cap/stp/sid/part/2", MockReply::ok(b"P2".to_vec())),
+        ("/stream/cap/v2/sid/part/2", MockReply::ok(b"P2".to_vec())),
     ]));
     let (id, control) = fresh_control("parts-ok");
     let (sleep, _) = recording_sleep();
@@ -718,7 +718,7 @@ async fn download_parts_saves_each_part_as_a_complete_mp4_file() {
         Arc::new(Mutex::new(Vec::new())),
     );
 
-    let outcome = download_parts(&mut ctx, &server.url("/stream/cap/stp/sid/entry.m3u8"), 3)
+    let outcome = download_parts(&mut ctx, &server.url("/stream/cap/v2/sid/entry.m3u8"), 3)
         .await
         .expect("parts download");
     assert_eq!(outcome.path, dir.file("Episode.part01.mp4"));
@@ -746,9 +746,9 @@ async fn download_parts_saves_each_part_as_a_complete_mp4_file() {
     assert_eq!(
         server.paths(),
         vec![
-            "/stream/cap/stp/sid/part/0",
-            "/stream/cap/stp/sid/part/1",
-            "/stream/cap/stp/sid/part/2",
+            "/stream/cap/v2/sid/part/0",
+            "/stream/cap/v2/sid/part/1",
+            "/stream/cap/v2/sid/part/2",
         ]
     );
     assert_eq!(server.max_in_flight(), 1);
@@ -1100,8 +1100,7 @@ fn download_requests_deserialize_optional_cooldown() {
     let hhpanda_without: HhpandaDownloadRequest = serde_json::from_value(serde_json::json!({
         "downloadId": "d1",
         "destPath": "C:/tmp/episode",
-        "ep": "tap-1",
-        "candidates": [{ "postId": "p1", "sv": 1, "quality": "4k" }]
+        "candidates": [{ "episodeId": "ve1_1234567890abcdef12345678", "quality": "4k" }]
     }))
     .expect("hhpanda request without cooldown parses");
     assert_eq!(hhpanda_without.cooldown, None);
@@ -1109,7 +1108,6 @@ fn download_requests_deserialize_optional_cooldown() {
     let hhpanda_with: HhpandaDownloadRequest = serde_json::from_value(serde_json::json!({
         "downloadId": "d1",
         "destPath": "C:/tmp/episode",
-        "ep": "tap-1",
         "candidates": [],
         "cooldown": { "minSecs": 12.5, "maxSecs": 30.5 }
     }))
@@ -1125,7 +1123,7 @@ fn download_requests_deserialize_optional_cooldown() {
     let stp_without: StpDownloadRequest = serde_json::from_value(serde_json::json!({
         "downloadId": "d2",
         "destPath": "C:/tmp/episode",
-        "slug": "conan",
+        "showId": "vs2_1234567890abcdef12345678",
         "ep": "tap-5"
     }))
     .expect("stp request without cooldown parses");
@@ -1134,7 +1132,7 @@ fn download_requests_deserialize_optional_cooldown() {
     let stp_with: StpDownloadRequest = serde_json::from_value(serde_json::json!({
         "downloadId": "d2",
         "destPath": "C:/tmp/episode",
-        "slug": "conan",
+        "showId": "vs2_1234567890abcdef12345678",
         "ep": "tap-5",
         "cooldown": { "minSecs": 0, "maxSecs": 0 }
     }))
@@ -1177,26 +1175,52 @@ fn dummy_resolved(sv: u8, title: &str) -> HhpandaResolveResult {
 
 #[tokio::test]
 async fn resolve_hhpanda_first_falls_back_in_candidate_order() {
+    let show_id = crate::source_registry::register_hhpanda_show(
+        "test-show",
+        "https://example.invalid/test-show",
+        None,
+    );
+    let ep1 = crate::source_registry::register_hhpanda_episode(
+        &show_id,
+        "test-show",
+        "1",
+        "tap-1",
+        1,
+        "https://example.invalid/1",
+    );
+    let ep2 = crate::source_registry::register_hhpanda_episode(
+        &show_id,
+        "test-show",
+        "2",
+        "tap-1",
+        1,
+        "https://example.invalid/2",
+    );
+    let ep3 = crate::source_registry::register_hhpanda_episode(
+        &show_id,
+        "test-show",
+        "3",
+        "tap-1",
+        2,
+        "https://example.invalid/3",
+    );
     let candidates = vec![
         HhpandaDownloadCandidate {
-            post_id: "1".to_string(),
-            sv: 1,
+            episode_id: ep1,
             quality: "4k".to_string(),
         },
         HhpandaDownloadCandidate {
-            post_id: "2".to_string(),
-            sv: 1,
+            episode_id: ep2,
             quality: "1080".to_string(),
         },
         HhpandaDownloadCandidate {
-            post_id: "3".to_string(),
-            sv: 2,
+            episode_id: ep3,
             quality: "4k".to_string(),
         },
     ];
     let seen = Arc::new(Mutex::new(Vec::new()));
     let seen_ref = Arc::clone(&seen);
-    let resolved = resolve_hhpanda_first("tap-1", &candidates, move |post_id, ep, sv, quality| {
+    let resolved = resolve_hhpanda_first(&candidates, move |post_id, ep, sv, quality| {
         let seen_ref = Arc::clone(&seen_ref);
         async move {
             seen_ref
@@ -1223,14 +1247,14 @@ async fn resolve_hhpanda_first_falls_back_in_candidate_order() {
         ]
     );
 
-    let error = resolve_hhpanda_first("tap-1", &candidates, |_post_id, _ep, _sv, _quality| async {
+    let error = resolve_hhpanda_first(&candidates, |_post_id, _ep, _sv, _quality| async {
         Err("quality_unavailable [resolve]: missing".to_string())
     })
     .await
     .expect_err("all candidates fail");
     assert_eq!(error.code, "media_unavailable");
 
-    let error = resolve_hhpanda_first("tap-1", &[], |_post_id, _ep, _sv, _quality| async {
+    let error = resolve_hhpanda_first(&[], |_post_id, _ep, _sv, _quality| async {
         panic!("must not be called without candidates")
     })
     .await

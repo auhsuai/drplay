@@ -38,7 +38,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 const mockedInvoke = vi.mocked(invoke);
-const STREAM_URL = "http://127.0.0.1:45678/stream/cap-1/hh/sid-1/entry.m3u8";
+const STREAM_URL = "http://127.0.0.1:45678/stream/cap-1/v1/sid-1/entry.m3u8";
 const TRACK: Track = {
   id: "hhpanda:show-a:tap-1",
   title: "Tập 1",
@@ -51,8 +51,8 @@ const TRACK: Track = {
     slug: "show-a",
     ep: "tap-1",
     sources: [
-      { sv: 1, postId: "101", href: "https://hhpanda.st/a/tap-1-sv1.html" },
-      { sv: 2, postId: "202", href: "https://hhpanda.st/a/tap-1-sv2.html" },
+      { sv: 1, id: "101" },
+      { sv: 2, id: "202" },
     ],
   },
 };
@@ -69,7 +69,7 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", worker.fetch);
   __setSyncWorkerUrlForTests(WORKER);
   mockedInvoke.mockImplementation((command: string, args?: unknown) => {
-    if (command === "hhpanda_open_stream") {
+    if (command === "video_source_1_open_stream") {
       const payload = args as { sv: number };
       return Promise.resolve({
         url: STREAM_URL,
@@ -163,11 +163,8 @@ describe("HHPanda preferences cloud sync (settings document)", () => {
     const source = await resolveHhpandaPlaybackSource(TRACK);
 
     expect(source).toMatchObject({ sv: 2, quality: "1080" });
-    expect(mockedInvoke).toHaveBeenCalledWith("hhpanda_open_stream", {
-      postId: "202",
-      ep: "tap-1",
-      sv: 2,
-      quality: "1080",
+    expect(mockedInvoke).toHaveBeenCalledWith("video_source_1_open_stream", {
+      episodeId: "202", quality: "1080",
     });
   });
 });

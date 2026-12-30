@@ -204,7 +204,7 @@ async fn start_proxy(hub: Arc<HhpandaStreamHub>, retry: RetryPolicy) -> u16 {
 }
 
 fn sid_from_url(url: &str) -> String {
-    let (_, tail) = url.split_once("/hh/").expect("handle url has /hh/");
+    let (_, tail) = url.split_once("/v1/").expect("handle url has /v1/");
     tail.split('/').next().expect("sid segment").to_string()
 }
 
@@ -231,7 +231,7 @@ async fn hhpanda_relay_entry_rewrites_master_to_local_media_playlist() {
     let sid = sid_from_url(&handle.url);
     assert_eq!(
         handle.url,
-        format!("http://127.0.0.1:{port}/stream/{CAPABILITY}/hh/{sid}/entry.m3u8")
+        format!("http://127.0.0.1:{port}/stream/{CAPABILITY}/v1/{sid}/entry.m3u8")
     );
     assert_eq!(handle.engine, "mse");
     assert_eq!(handle.qtype, "pro");
@@ -246,7 +246,7 @@ async fn hhpanda_relay_entry_rewrites_master_to_local_media_playlist() {
     assert!(value.get("url").is_some());
     assert!(value.get("engine").is_some());
 
-    let path = format!("/stream/{CAPABILITY}/hh/{sid}/entry.m3u8");
+    let path = format!("/stream/{CAPABILITY}/v1/{sid}/entry.m3u8");
     let response = get(port, &path, None).await;
     assert_eq!(response.status(), 200);
     assert_eq!(
@@ -259,8 +259,8 @@ async fn hhpanda_relay_entry_rewrites_master_to_local_media_playlist() {
     assert!(body.contains("#EXTINF:10.000000"));
     assert!(body.contains("#EXTINF:3.160000"));
     assert!(body.contains("#EXT-X-ENDLIST"));
-    assert!(body.contains(&format!("/stream/{CAPABILITY}/hh/{sid}/seg/0")));
-    assert!(body.contains(&format!("/stream/{CAPABILITY}/hh/{sid}/seg/1")));
+    assert!(body.contains(&format!("/stream/{CAPABILITY}/v1/{sid}/seg/0")));
+    assert!(body.contains(&format!("/stream/{CAPABILITY}/v1/{sid}/seg/1")));
     assert!(!body.contains("127.0.0.1"));
     assert!(!body.contains("http://"));
     assert!(!body.contains("https://"));
@@ -290,7 +290,7 @@ async fn hhpanda_relay_segment_forwards_range_and_forces_mp2t() {
     let resolved = mse_result(&format!("http://127.0.0.1:{}/sPAHIrPz", mock.port));
     let handle = hub.open_stream(&resolved, port, CAPABILITY).expect("open");
     let sid = sid_from_url(&handle.url);
-    let seg_path = format!("/stream/{CAPABILITY}/hh/{sid}/seg/0");
+    let seg_path = format!("/stream/{CAPABILITY}/v1/{sid}/seg/0");
 
     let ranged = get(port, &seg_path, Some("bytes=0-3")).await;
     assert_eq!(ranged.status(), 206);
@@ -326,7 +326,7 @@ async fn hhpanda_relay_upstream_404_maps_to_502_without_retry() {
     let resolved = mse_result(&format!("http://127.0.0.1:{}/sPAHIrPz", mock.port));
     let handle = hub.open_stream(&resolved, port, CAPABILITY).expect("open");
     let sid = sid_from_url(&handle.url);
-    let response = get(port, &format!("/stream/{CAPABILITY}/hh/{sid}/seg/0"), None).await;
+    let response = get(port, &format!("/stream/{CAPABILITY}/v1/{sid}/seg/0"), None).await;
     assert_eq!(response.status(), 502);
     assert_eq!(mock.hit_count(), 1, "4xx must not be retried");
 }
@@ -349,7 +349,7 @@ async fn hhpanda_relay_upstream_5xx_retries_then_succeeds() {
     let resolved = mse_result(&format!("http://127.0.0.1:{}/sPAHIrPz", mock.port));
     let handle = hub.open_stream(&resolved, port, CAPABILITY).expect("open");
     let sid = sid_from_url(&handle.url);
-    let response = get(port, &format!("/stream/{CAPABILITY}/hh/{sid}/seg/0"), None).await;
+    let response = get(port, &format!("/stream/{CAPABILITY}/v1/{sid}/seg/0"), None).await;
     assert_eq!(response.status(), 200);
     assert_eq!(
         response.headers().get("content-type").unwrap(),
@@ -373,21 +373,21 @@ async fn hhpanda_relay_unknown_capability_and_unknown_session_are_404() {
 
     let wrong_cap = get(
         port,
-        &format!("/stream/wrong-cap/hh/{sid}/entry.m3u8"),
+        &format!("/stream/wrong-cap/v1/{sid}/entry.m3u8"),
         None,
     )
     .await;
     assert_eq!(wrong_cap.status(), 404);
     let unknown_sid = get(
         port,
-        &format!("/stream/{CAPABILITY}/hh/does-not-exist/entry.m3u8"),
+        &format!("/stream/{CAPABILITY}/v1/does-not-exist/entry.m3u8"),
         None,
     )
     .await;
     assert_eq!(unknown_sid.status(), 404);
-    let wrong_kind = get(port, &format!("/stream/{CAPABILITY}/hh/{sid}/seg/0"), None).await;
+    let wrong_kind = get(port, &format!("/stream/{CAPABILITY}/v1/{sid}/seg/0"), None).await;
     assert_eq!(wrong_kind.status(), 200, "seg 0 exists in this fixture");
-    let out_of_range = get(port, &format!("/stream/{CAPABILITY}/hh/{sid}/seg/99"), None).await;
+    let out_of_range = get(port, &format!("/stream/{CAPABILITY}/v1/{sid}/seg/99"), None).await;
     assert_eq!(out_of_range.status(), 404);
 }
 
@@ -399,7 +399,7 @@ async fn hhpanda_relay_expired_session_is_404() {
     let resolved = mse_result(&format!("http://127.0.0.1:{}/sPAHIrPz", mock.port));
     let handle = hub.open_stream(&resolved, port, CAPABILITY).expect("open");
     let sid = sid_from_url(&handle.url);
-    let path = format!("/stream/{CAPABILITY}/hh/{sid}/entry.m3u8");
+    let path = format!("/stream/{CAPABILITY}/v1/{sid}/entry.m3u8");
     assert_eq!(get(port, &path, None).await.status(), 200);
     tokio::time::sleep(Duration::from_millis(80)).await;
     assert_eq!(get(port, &path, None).await.status(), 404);
@@ -416,7 +416,7 @@ async fn hhpanda_relay_session_map_is_bounded() {
     let third = hub.open_stream(&resolved, port, CAPABILITY).expect("open3");
     let path_of = |handle: &HhpandaStreamHandle| {
         format!(
-            "/stream/{CAPABILITY}/hh/{}/entry.m3u8",
+            "/stream/{CAPABILITY}/v1/{}/entry.m3u8",
             sid_from_url(&handle.url)
         )
     };
@@ -451,7 +451,7 @@ async fn hhpanda_relay_rewrites_key_and_map_uri_attributes() {
     let sid = sid_from_url(&handle.url);
     let entry = get(
         port,
-        &format!("/stream/{CAPABILITY}/hh/{sid}/entry.m3u8"),
+        &format!("/stream/{CAPABILITY}/v1/{sid}/entry.m3u8"),
         None,
     )
     .await
@@ -459,16 +459,16 @@ async fn hhpanda_relay_rewrites_key_and_map_uri_attributes() {
     .await
     .unwrap();
     assert!(entry.contains(&format!(
-        "#EXT-X-KEY:METHOD=AES-128,URI=\"/stream/{CAPABILITY}/hh/{sid}/key/0\""
+        "#EXT-X-KEY:METHOD=AES-128,URI=\"/stream/{CAPABILITY}/v1/{sid}/key/0\""
     )));
     assert!(entry.contains(&format!(
-        "#EXT-X-MAP:URI=\"/stream/{CAPABILITY}/hh/{sid}/map/1\""
+        "#EXT-X-MAP:URI=\"/stream/{CAPABILITY}/v1/{sid}/map/1\""
     )));
-    assert!(entry.contains(&format!("/stream/{CAPABILITY}/hh/{sid}/seg/2")));
+    assert!(entry.contains(&format!("/stream/{CAPABILITY}/v1/{sid}/seg/2")));
     assert!(!entry.contains("127.0.0.1"));
     assert!(!entry.contains("aes.key"));
 
-    let key_response = get(port, &format!("/stream/{CAPABILITY}/hh/{sid}/key/0"), None).await;
+    let key_response = get(port, &format!("/stream/{CAPABILITY}/v1/{sid}/key/0"), None).await;
     assert_eq!(key_response.status(), 200);
     assert_eq!(
         key_response.headers().get("content-type").unwrap(),
@@ -476,7 +476,7 @@ async fn hhpanda_relay_rewrites_key_and_map_uri_attributes() {
     );
     assert_eq!(key_response.bytes().await.unwrap().as_ref(), &[1, 2, 3, 4]);
 
-    let map_response = get(port, &format!("/stream/{CAPABILITY}/hh/{sid}/map/1"), None).await;
+    let map_response = get(port, &format!("/stream/{CAPABILITY}/v1/{sid}/map/1"), None).await;
     assert_eq!(map_response.status(), 200);
     assert_eq!(
         map_response.headers().get("content-type").unwrap(),
@@ -484,7 +484,7 @@ async fn hhpanda_relay_rewrites_key_and_map_uri_attributes() {
     );
     assert_eq!(map_response.bytes().await.unwrap().as_ref(), &[0, 0, 0, 24]);
 
-    let seg_response = get(port, &format!("/stream/{CAPABILITY}/hh/{sid}/seg/2"), None).await;
+    let seg_response = get(port, &format!("/stream/{CAPABILITY}/v1/{sid}/seg/2"), None).await;
     assert_eq!(seg_response.status(), 200);
     assert_eq!(
         seg_response.headers().get("content-type").unwrap(),
@@ -532,7 +532,7 @@ async fn hhpanda_relay_parts_m3u_proxies_range_and_content_type() {
 
     let entry_response = get(
         port,
-        &format!("/stream/{CAPABILITY}/hh/{sid}/entry.m3u8"),
+        &format!("/stream/{CAPABILITY}/v1/{sid}/entry.m3u8"),
         None,
     )
     .await;
@@ -543,14 +543,14 @@ async fn hhpanda_relay_parts_m3u_proxies_range_and_content_type() {
     );
     let entry = entry_response.text().await.unwrap();
     assert!(entry.starts_with("#EXTM3U"));
-    assert!(entry.contains(&format!("/stream/{CAPABILITY}/hh/{sid}/part/0")));
-    assert!(entry.contains(&format!("/stream/{CAPABILITY}/hh/{sid}/part/1")));
+    assert!(entry.contains(&format!("/stream/{CAPABILITY}/v1/{sid}/part/0")));
+    assert!(entry.contains(&format!("/stream/{CAPABILITY}/v1/{sid}/part/1")));
     assert!(!entry.contains("127.0.0.1"));
     assert!(!entry.contains("http://"));
 
     let part = get(
         port,
-        &format!("/stream/{CAPABILITY}/hh/{sid}/part/1"),
+        &format!("/stream/{CAPABILITY}/v1/{sid}/part/1"),
         Some("bytes=2-5"),
     )
     .await;
@@ -632,7 +632,7 @@ async fn hhpanda_relay_resolver_rejects_invalid_input_before_network() {
 #[tokio::test]
 #[ignore = "hits live hhpanda.st and media CDN"]
 async fn hhpanda_relay_live_tien_nghich_173_streams_hls_and_parts() {
-    let detail = crate::hhpanda::hhpanda_fetch_show("tien-nghich".to_string())
+    let detail = crate::hhpanda::resolve::fetch_show("tien-nghich")
         .await
         .expect("live fetch show");
     let post_id = detail.post_id.clone().expect("post id");
@@ -694,7 +694,7 @@ async fn hhpanda_relay_live_tien_nghich_173_streams_hls_and_parts() {
             .find(|line| !line.is_empty() && !line.starts_with('#'))
             .expect("first segment line");
         assert!(
-            first_seg.starts_with(&format!("/stream/live-capability/hh/")),
+            first_seg.starts_with(&format!("/stream/live-capability/v1/")),
             "segment line not local: {first_seg}"
         );
         let seg_url = format!("http://127.0.0.1:{port}{first_seg}");

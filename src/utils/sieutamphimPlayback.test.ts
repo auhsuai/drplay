@@ -26,8 +26,8 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const mockedInvoke = vi.mocked(invoke);
 const mockedCaptureError = vi.mocked(captureError);
 
-const STREAM_A = "http://127.0.0.1:45678/stream/cap-1/stp/sid-a/video.mp4";
-const STREAM_B = "http://127.0.0.1:45678/stream/cap-1/stp/sid-b/video.mp4";
+const STREAM_A = "http://127.0.0.1:45678/stream/cap-1/v2/sid-a/video.mp4";
+const STREAM_B = "http://127.0.0.1:45678/stream/cap-1/v2/sid-b/video.mp4";
 
 function makeHandle(overrides: Record<string, unknown> = {}) {
   return {
@@ -42,7 +42,7 @@ function makeHandle(overrides: Record<string, unknown> = {}) {
 
 function makeStpTrack(overrides: Partial<Track> = {}): Track {
   return {
-    id: "stp:show-a:tap-1",
+    id: "stp:vs2_aaaaaaaaaaaaaaaaaaaaaaaa:tap-1",
     title: "Tập 1",
     artist: "hx",
     streamUrl: "",
@@ -50,7 +50,7 @@ function makeStpTrack(overrides: Partial<Track> = {}): Track {
     mimeType: "video/mp4",
     originalName: "Tập 1.mp4",
     stp: {
-      slug: "show-a",
+      slug: "vs2_aaaaaaaaaaaaaaaaaaaaaaaa",
       ep: "tap-1",
       servers: ["hx"],
       hasHx: true,
@@ -102,16 +102,15 @@ describe("sieutamphimPlayback — resolveStpPlaybackSource", () => {
 
     expect(invokeCalls(STP_OPEN_STREAM_COMMAND)).toEqual([
       {
-        slug: "show-a",
+        showId: "vs2_aaaaaaaaaaaaaaaaaaaaaaaa",
         ep: "tap-1",
         server: null,
         quality: null,
-        baseOverride: null,
       },
     ]);
     expect(source).toEqual({
-      trackId: "stp:show-a:tap-1",
-      slug: "show-a",
+      trackId: "stp:vs2_aaaaaaaaaaaaaaaaaaaaaaaa:tap-1",
+      slug: "vs2_aaaaaaaaaaaaaaaaaaaaaaaa",
       ep: "tap-1",
       quality: "1080",
       engine: "hx",
@@ -136,11 +135,10 @@ describe("sieutamphimPlayback — resolveStpPlaybackSource", () => {
 
     expect(invokeCalls(STP_OPEN_STREAM_COMMAND)).toEqual([
       {
-        slug: "show-a",
+        showId: "vs2_aaaaaaaaaaaaaaaaaaaaaaaa",
         ep: "tap-1",
         server: "hx",
         quality: "720",
-        baseOverride: null,
       },
     ]);
     expect(source.quality).toBe("720");
@@ -148,7 +146,7 @@ describe("sieutamphimPlayback — resolveStpPlaybackSource", () => {
 
   it("reports kp sessions as 1080p and keeps the kp engine/server", async () => {
     mockedInvoke.mockResolvedValue({
-      url: "http://127.0.0.1:45678/stream/cap-1/stp/sid-kp/entry.m3u8",
+      url: "http://127.0.0.1:45678/stream/cap-1/v2/sid-kp/entry.m3u8",
       engine: "kp",
       server: "kp",
       title: "Tập 1",
@@ -163,7 +161,7 @@ describe("sieutamphimPlayback — resolveStpPlaybackSource", () => {
       engine: "kp",
       server: "kp",
       quality: "1080",
-      url: "http://127.0.0.1:45678/stream/cap-1/stp/sid-kp/entry.m3u8",
+      url: "http://127.0.0.1:45678/stream/cap-1/v2/sid-kp/entry.m3u8",
     });
   });
 
@@ -174,11 +172,10 @@ describe("sieutamphimPlayback — resolveStpPlaybackSource", () => {
     });
     expect(invokeCalls(STP_OPEN_STREAM_COMMAND)).toEqual([
       {
-        slug: "show-a",
+        showId: "vs2_aaaaaaaaaaaaaaaaaaaaaaaa",
         ep: "tap-1",
         server: null,
         quality: null,
-        baseOverride: null,
       },
     ]);
     expect(source.quality).toBe("720");
@@ -208,7 +205,7 @@ describe("sieutamphimPlayback — resolveStpPlaybackSource", () => {
     );
   });
 
-  it("rejects malformed handles (non-local or missing /stp/ route or bad engine)", async () => {
+  it("rejects malformed handles (non-local or missing /v2/ route or bad engine)", async () => {
     mockedInvoke.mockResolvedValue(
       makeHandle({ url: "http://evil.example/x" }),
     );
@@ -218,7 +215,7 @@ describe("sieutamphimPlayback — resolveStpPlaybackSource", () => {
 
     mockedInvoke.mockResolvedValue(
       makeHandle({
-        url: "http://127.0.0.1:45678/stream/cap-1/hh/sid/entry.m3u8",
+        url: "http://127.0.0.1:45678/stream/cap-1/v1/sid/entry.m3u8",
       }),
     );
     await expect(
@@ -254,18 +251,16 @@ describe("sieutamphimPlayback — resolveStpPlaybackSource", () => {
     expect(invokeCalls(STP_PROXY_START_COMMAND)).toEqual([{}]);
     expect(invokeCalls(STP_OPEN_STREAM_COMMAND)).toEqual([
       {
-        slug: "show-a",
+        showId: "vs2_aaaaaaaaaaaaaaaaaaaaaaaa",
         ep: "tap-1",
         server: null,
         quality: null,
-        baseOverride: null,
       },
       {
-        slug: "show-a",
+        showId: "vs2_aaaaaaaaaaaaaaaaaaaaaaaa",
         ep: "tap-1",
         server: null,
         quality: null,
-        baseOverride: null,
       },
     ]);
   });
@@ -414,6 +409,9 @@ describe("sieutamphimPlayback — resolveStpPlaybackSource", () => {
       ["parse_failed [episode]: x", "stp.playback.playback_failed"],
       ["internal_error [internal]: x", "stp.playback.playback_failed"],
       ["invalid_input [quality]: x", "stp.playback.playback_failed"],
+      ["invalid_id_format [show_id]: x", "stp.playback.unavailable"],
+      ["unknown_show_id [show_id]: x", "stp.playback.unavailable"],
+      ["registry_unavailable [registry]: x", "stp.playback.unavailable"],
     ];
     for (const [message, key] of cases) {
       __resetStpPlaybackForTests();
@@ -429,12 +427,39 @@ describe("sieutamphimPlayback — resolveStpPlaybackSource", () => {
       expect(caught).toBeInstanceOf(StpPlaybackError);
       expect(stpPlaybackMessageKey(caught)).toBe(key);
       const logged = JSON.stringify(mockedCaptureError.mock.calls);
-      expect(logged).toContain(message.split(" ")[0]);
+      const code = message.split(" ")[0] ?? "";
+      expect(logged).toContain(
+        `video-source-2-open-stream-failed:${code}`,
+      );
+      expect(logged).not.toContain("stp-");
       expect(logged).not.toContain("[hx]");
       expect(logged).not.toContain("[resolve]");
       expect(logged).not.toContain("[base]");
       expect(logged).not.toContain("[embed]");
     }
+  });
+
+  it("rejects legacy fallback show ids and sourceUnavailable tracks before invoking Rust", async () => {
+    const fallback = makeStpTrack();
+    fallback.stp = {
+      slug: "vs2_0123456789abcdef",
+      ep: "tap-1",
+      servers: ["hx"],
+      hasHx: true,
+      hasKp: false,
+    };
+    await expect(resolveStpPlaybackSource(fallback)).rejects.toMatchObject({
+      kind: "source_unavailable",
+    });
+    const unavailable = makeStpTrack({ sourceUnavailable: true });
+    await expect(resolveStpPlaybackSource(unavailable)).rejects.toMatchObject({
+      kind: "source_unavailable",
+    });
+    expect(mockedInvoke).not.toHaveBeenCalled();
+    expect(stpPlaybackMessageKey(new StpPlaybackError("source_unavailable"))).toBe(
+      "stp.playback.unavailable",
+    );
+    expect(mockedCaptureError).not.toHaveBeenCalled();
   });
 });
 
@@ -462,11 +487,10 @@ describe("sieutamphimPlayback — switch, close, release", () => {
     expect(next).toMatchObject({ quality: "720", url: STREAM_B });
     const openCalls = invokeCalls(STP_OPEN_STREAM_COMMAND);
     expect(openCalls[openCalls.length - 1]).toEqual({
-      slug: "show-a",
+      showId: "vs2_aaaaaaaaaaaaaaaaaaaaaaaa",
       ep: "tap-1",
       server: null,
       quality: "720",
-      baseOverride: null,
     });
     expect(invokeCalls(STP_CLOSE_STREAM_COMMAND)).toEqual([{ url: STREAM_A }]);
     expect(getCurrentStpPlayback()?.url).toBe(STREAM_B);
@@ -491,7 +515,10 @@ describe("sieutamphimPlayback — switch, close, release", () => {
     expect(invokeCalls(STP_CLOSE_STREAM_COMMAND)).toEqual([]);
     expect(getCurrentStpPlayback()?.url).toBe(STREAM_A);
     const logged = JSON.stringify(mockedCaptureError.mock.calls);
-    expect(logged).toContain("quality_unavailable");
+    expect(logged).toContain(
+      "video-source-2-open-stream-failed:quality_unavailable",
+    );
+    expect(logged).not.toContain("stp-");
     expect(logged).not.toContain("secret.example");
   });
 
@@ -514,11 +541,11 @@ describe("sieutamphimPlayback — switch, close, release", () => {
     expect(invokeCalls(STP_CLOSE_STREAM_COMMAND)).toEqual([]);
     expect(getCurrentStpPlayback()).not.toBeNull();
 
-    releaseStpPlayback("stp:show-a:tap-1");
+    releaseStpPlayback("stp:vs2_aaaaaaaaaaaaaaaaaaaaaaaa:tap-1");
     expect(invokeCalls(STP_CLOSE_STREAM_COMMAND)).toEqual([{ url: STREAM_A }]);
     expect(getCurrentStpPlayback()).toBeNull();
 
-    releaseStpPlayback("stp:show-a:tap-1");
+    releaseStpPlayback("stp:vs2_aaaaaaaaaaaaaaaaaaaaaaaa:tap-1");
     expect(invokeCalls(STP_CLOSE_STREAM_COMMAND)).toEqual([{ url: STREAM_A }]);
   });
 

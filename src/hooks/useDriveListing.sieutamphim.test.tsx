@@ -35,7 +35,6 @@ function showRow(
     accountId: ACCOUNT,
     slug,
     title: slug,
-    url: `/xem-phim/${slug}/`,
     lastmod: "2026-12-01T00:00:00",
     updatedAt: 1,
     ...overrides,
@@ -113,7 +112,7 @@ describe("useDriveListing sieutamphim virtual root", () => {
       (item) => item.id === STP_ROOT_ID,
     );
     expect(stp).toMatchObject({
-      title: "Siêu Tầm Phim",
+      title: "Video source 2",
       isFolder: true,
       sourceKind: "sieutamphim",
       parentId: VIRTUAL_ROOT_ID,
@@ -384,12 +383,12 @@ describe("useDriveListing sieutamphim virtual root", () => {
     await db.stpShows.bulkPut([
       showRow("da-co", {
         title: "Da Co",
-        poster: "/wp-content/themes/sieutamphim/assets/posters/da-co.webp",
+        hasCover: true,
         coverPath: cachedPath,
       }),
       showRow("can-tai", {
         title: "Can Tai",
-        poster: "/wp-content/themes/sieutamphim/assets/posters/can-tai.webp",
+        hasCover: true,
       }),
       showRow("khong-anh", { title: "Khong Anh" }),
     ]);
@@ -422,15 +421,13 @@ describe("useDriveListing sieutamphim virtual root", () => {
         (item) => item.id === stpShowFolderId("khong-anh"),
       )?.coverUrl,
     ).toBeUndefined();
-    expect(mockedInvoke).toHaveBeenCalledWith("sieutamphim_cache_cover", {
-      slug: "can-tai",
-      poster: "/wp-content/themes/sieutamphim/assets/posters/can-tai.webp",
-      baseOverride: null,
+    expect(mockedInvoke).toHaveBeenCalledWith("video_source_2_cache_cover", {
+      id: "can-tai",
     });
     expect(
       mockedInvoke.mock.calls.filter(
         (call) =>
-          (call[1] as { slug?: string } | undefined)?.slug === "da-co",
+          (call[1] as { id?: string } | undefined)?.id === "da-co",
       ),
     ).toHaveLength(0);
     expect((await getStpShow(ACCOUNT, "can-tai"))?.coverPath).toBe(freshPath);
@@ -442,7 +439,7 @@ describe("useDriveListing sieutamphim virtual root", () => {
     await db.stpShows.put(
       showRow("show-a", {
         title: "Show A",
-        poster: "/wp-content/themes/sieutamphim/assets/posters/show-a.webp",
+        hasCover: true,
       }),
     );
     await db.stpEpisodes.put(episodeRow("1"));
@@ -469,10 +466,8 @@ describe("useDriveListing sieutamphim virtual root", () => {
     await waitFor(async () => {
       expect((await getStpShow(ACCOUNT, "show-a"))?.coverPath).toBe(freshPath);
     });
-    expect(mockedInvoke).toHaveBeenCalledWith("sieutamphim_cache_cover", {
-      slug: "show-a",
-      poster: "/wp-content/themes/sieutamphim/assets/posters/show-a.webp",
-      baseOverride: null,
+    expect(mockedInvoke).toHaveBeenCalledWith("video_source_2_cache_cover", {
+      id: "show-a",
     });
     view.unmount();
   });

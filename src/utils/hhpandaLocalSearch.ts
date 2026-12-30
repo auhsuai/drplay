@@ -44,9 +44,7 @@ function toSummary(row: HhpandaShowRow): HhpandaShowSummary {
   return {
     slug: row.slug,
     title: row.title,
-    url: row.url,
-    ...(row.postId !== undefined ? { postId: row.postId } : {}),
-    ...(row.thumbnail !== undefined ? { thumbnail: row.thumbnail } : {}),
+    ...(row.hasCover !== undefined ? { hasCover: row.hasCover } : {}),
     ...(row.enName !== undefined ? { enName: row.enName } : {}),
     ...(row.modified !== undefined ? { modified: row.modified } : {}),
     ...(row.coverPath !== undefined ? { coverPath: row.coverPath } : {}),
@@ -74,7 +72,7 @@ export function searchHhpandaShowsLocal(
   const tokens = normalizedQuery.split(" ");
   const ranked: RankedShow[] = [];
   for (const row of rows) {
-    const fields = [row.title, row.enName ?? "", row.slug, row.url]
+    const fields = [row.title, row.enName ?? "", row.slug]
       .map(normalizeSearchText)
       .filter((field) => field !== "");
     let best: number | null = null;

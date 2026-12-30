@@ -6,12 +6,11 @@ import { setHhpandaGateEnabled } from "./hhpandaGate";
 import {
   sieutamphimFetchShow,
   sieutamphimFetchUpdates,
-  sieutamphimGetBaseUrl,
   sieutamphimListShows,
   StpApiError,
   STP_FETCH_SHOW_COMMAND,
+  STP_FETCH_SHOW_TIMEOUT_MS,
   STP_FETCH_UPDATES_COMMAND,
-  STP_GET_BASE_URL_COMMAND,
   STP_LIST_SHOWS_COMMAND,
   STP_LIST_SHOWS_TIMEOUT_MS,
 } from "./sieutamphimApi";
@@ -21,6 +20,7 @@ vi.mock("./errorLog", () => ({ captureError: vi.fn() }));
 
 const mockedInvoke = vi.mocked(invoke);
 const mockedCaptureError = vi.mocked(captureError);
+const SHOW_ID = "vs2_1234567890abcdef12345678";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -38,10 +38,7 @@ describe("sieutamphimApi gate guard", () => {
     await expect(sieutamphimListShows()).rejects.toMatchObject({
       kind: "gate_disabled",
     });
-    await expect(sieutamphimFetchShow("slug")).rejects.toMatchObject({
-      kind: "gate_disabled",
-    });
-    await expect(sieutamphimGetBaseUrl()).rejects.toMatchObject({
+    await expect(sieutamphimFetchShow(SHOW_ID)).rejects.toMatchObject({
       kind: "gate_disabled",
     });
     expect(mockedInvoke).not.toHaveBeenCalled();
@@ -53,70 +50,51 @@ describe("sieutamphimApi normalization", () => {
     setHhpandaGateEnabled(true);
   });
 
-  it("normalizes show summaries and drops malformed/duplicate rows", async () => {
+  it("normalizes opaque-ID summaries and drops malformed/duplicate rows", async () => {
     mockedInvoke.mockResolvedValue([
       {
-        slug: "show-a",
+        id: SHOW_ID,
         title: "Show A",
-        url: "/xem-phim/show-a/",
-        poster: "/posters/show-a.webp",
         lastmod: "2026-12-01",
+        hasCover: true,
       },
-      { slug: "show-a", title: "Duplicate", url: "/xem-phim/show-a/" },
-      { slug: "bad/slug", title: "Bad", url: "/x" },
-      { slug: "show-b" },
+      { id: SHOW_ID, title: "Duplicate" },
+      { id: "bad/slug", title: "Bad" },
+      { id: "vs2_short" },
+      { id: "vs2_1234567890abcdef12345678", title: "Missing title" },
     ]);
     const list = await sieutamphimListShows();
-    expect(mockedInvoke).toHaveBeenCalledWith(STP_LIST_SHOWS_COMMAND, {
-      baseOverride: null,
-    });
+    expect(mockedInvoke).toHaveBeenCalledWith(STP_LIST_SHOWS_COMMAND, {});
     expect(list).toEqual([
       {
-        slug: "show-a",
+        slug: SHOW_ID,
         title: "Show A",
-        url: "/xem-phim/show-a/",
-        poster: "/posters/show-a.webp",
         lastmod: "2026-12-01",
+        hasCover: true,
       },
     ]);
   });
 
-  it("normalizes fetch updates pages and passes the cursor", async () => {
+  it("normalizes update pages and passes the cursor", async () => {
     mockedInvoke.mockResolvedValueOnce({
-      shows: [
-        {
-          slug: "show-a",
-          title: "Show A",
-          url: "/xem-phim/show-a/",
-          lastmod: "2026-12-28T11:18:42+00:00",
-        },
-        { slug: "show-a", title: "Duplicate", url: "/xem-phim/show-a/" },
-        { slug: "bad/slug", title: "Bad", url: "/x" },
-      ],
+      shows: [{ id: SHOW_ID, title: "Show A", hasCover: true }],
       latestModified: "2026-12-28T11:18:42+00:00",
     });
     const page = await sieutamphimFetchUpdates("2026-12-27T00:00:00+00:00");
     expect(mockedInvoke).toHaveBeenCalledWith(STP_FETCH_UPDATES_COMMAND, {
       modifiedAfter: "2026-12-27T00:00:00+00:00",
-      baseOverride: null,
     });
-    expect(page).toEqual({
-      shows: [
-        {
-          slug: "show-a",
-          title: "Show A",
-          url: "/xem-phim/show-a/",
-          lastmod: "2026-12-28T11:18:42+00:00",
-        },
-      ],
-      latestModified: "2026-12-28T11:18:42+00:00",
+    expect(page.shows[0]).toEqual({
+      slug: SHOW_ID,
+      title: "Show A",
+      hasCover: true,
     });
+    expect(page.latestModified).toBe("2026-12-28T11:18:42+00:00");
 
     mockedInvoke.mockResolvedValueOnce({ shows: [] });
     await expect(sieutamphimFetchUpdates(null)).resolves.toEqual({ shows: [] });
     expect(mockedInvoke).toHaveBeenLastCalledWith(STP_FETCH_UPDATES_COMMAND, {
       modifiedAfter: null,
-      baseOverride: null,
     });
 
     mockedInvoke.mockResolvedValueOnce({ nope: true });
@@ -125,12 +103,11 @@ describe("sieutamphimApi normalization", () => {
     });
   });
 
-  it("normalizes show details and episode servers/flags", async () => {
+  it("fetches detail by opaque ID and normalizes episodes", async () => {
     mockedInvoke.mockResolvedValue({
-      slug: "show-a",
+      id: SHOW_ID,
       title: "Show A",
-      url: "/xem-phim/show-a/",
-      poster: "/posters/show-a.webp",
+      hasCover: true,
       episodes: [
         {
           ep: "1",
@@ -143,12 +120,12 @@ describe("sieutamphimApi normalization", () => {
         { ep: "2", servers: ["hx"], hasHx: true, hasKp: false },
       ],
     });
-    const detail = await sieutamphimFetchShow("show-a", "https://base.test");
+    const detail = await sieutamphimFetchShow(SHOW_ID);
     expect(mockedInvoke).toHaveBeenCalledWith(STP_FETCH_SHOW_COMMAND, {
-      slugOrUrl: "show-a",
-      baseOverride: "https://base.test",
+      showId: SHOW_ID,
     });
-    expect(detail.slug).toBe("show-a");
+    expect(detail.slug).toBe(SHOW_ID);
+    expect(detail.hasCover).toBe(true);
     expect(detail.episodes).toEqual([
       {
         ep: "1",
@@ -161,38 +138,72 @@ describe("sieutamphimApi normalization", () => {
     ]);
   });
 
-  it("normalizes get base url and rejects empty replies as parse errors", async () => {
-    mockedInvoke.mockResolvedValueOnce("https://www.sieutamphim.tech");
-    await expect(sieutamphimGetBaseUrl()).resolves.toBe(
-      "https://www.sieutamphim.tech",
-    );
-    expect(mockedInvoke).toHaveBeenCalledWith(STP_GET_BASE_URL_COMMAND, {
-      baseOverride: null,
-    });
-
-    mockedInvoke.mockResolvedValueOnce("   ");
-    await expect(sieutamphimGetBaseUrl()).rejects.toMatchObject({
-      kind: "parse",
-    });
-  });
-
   it("classifies malformed payloads and command failures without logging secrets", async () => {
     mockedInvoke.mockResolvedValueOnce({ nope: true });
-    await expect(sieutamphimFetchShow("slug")).rejects.toMatchObject({
+    await expect(sieutamphimFetchShow(SHOW_ID)).rejects.toMatchObject({
       kind: "parse",
     });
     mockedInvoke.mockRejectedValueOnce("network_error for secret-url");
     let error: unknown;
     try {
-      await sieutamphimFetchShow("slug");
+      await sieutamphimFetchShow(SHOW_ID);
     } catch (e: unknown) {
       error = e;
     }
     expect(error).toBeInstanceOf(StpApiError);
     expect(error instanceof StpApiError ? error.kind : null).toBe("command");
     const logged = JSON.stringify(mockedCaptureError.mock.calls);
-    expect(logged).toContain("stp-fetch-show-failed:command");
+    expect(logged).toContain("video-source-2-fetch-show-failed:command");
+    expect(logged).not.toContain("stp-");
     expect(logged).not.toContain("secret-url");
+  });
+
+  it("maps unknown show id to a friendly unknown_show kind without leaking the raw error", async () => {
+    mockedInvoke.mockRejectedValueOnce(
+      "unknown_show_id [show_id]: show not in registry",
+    );
+    let error: unknown;
+    try {
+      await sieutamphimFetchShow(SHOW_ID);
+    } catch (e: unknown) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(StpApiError);
+    expect(error instanceof StpApiError ? error.kind : null).toBe(
+      "unknown_show",
+    );
+    expect(error instanceof Error ? error.message : "").not.toContain(
+      "invalid_input",
+    );
+    expect(error instanceof Error ? error.message : "").not.toContain(
+      "unknown show id",
+    );
+    const logged = JSON.stringify(mockedCaptureError.mock.calls);
+    expect(logged).toContain("video-source-2-fetch-show-failed:unknown_show");
+    expect(logged).not.toContain("stp-");
+    expect(logged).not.toContain("invalid_input");
+  });
+
+  it("maps legacy invalid_id_format to a distinct friendly kind without leaking raw ids", async () => {
+    mockedInvoke.mockRejectedValueOnce(
+      "invalid_id_format [show_id]: legacy or malformed show id",
+    );
+    let error: unknown;
+    try {
+      await sieutamphimFetchShow("vs2_0123456789abcdef");
+    } catch (e: unknown) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(StpApiError);
+    expect(error instanceof StpApiError ? error.kind : null).toBe(
+      "invalid_id_format",
+    );
+    const logged = JSON.stringify(mockedCaptureError.mock.calls);
+    expect(logged).toContain(
+      "video-source-2-fetch-show-failed:invalid_id_format",
+    );
+    expect(logged).not.toContain("stp-");
+    expect(logged).not.toContain("vs2_0123456789abcdef");
   });
 
   it("times out slow commands with timeout kind", async () => {
@@ -203,6 +214,16 @@ describe("sieutamphimApi normalization", () => {
       kind: "timeout",
     });
     await vi.advanceTimersByTimeAsync(STP_LIST_SHOWS_TIMEOUT_MS);
+    await assertion;
+  });
+
+  it("allows cold-start discovery time for fetch-show", async () => {
+    expect(STP_FETCH_SHOW_TIMEOUT_MS).toBe(65_000);
+    vi.useFakeTimers();
+    mockedInvoke.mockReturnValue(new Promise(() => undefined));
+    const pending = sieutamphimFetchShow(SHOW_ID);
+    const assertion = expect(pending).rejects.toMatchObject({ kind: "timeout" });
+    await vi.advanceTimersByTimeAsync(65_000);
     await assertion;
   });
 });

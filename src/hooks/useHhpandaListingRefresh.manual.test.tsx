@@ -27,7 +27,6 @@ function show(slug: string, modified = "2026-12-28T11:18:42") {
   return {
     slug,
     title: slug,
-    url: `https://hhpanda.st/${slug}`,
     modified,
   };
 }
@@ -36,14 +35,11 @@ function detail(ep: string) {
   return {
     slug: "tien-nghich",
     title: "Tiên Nghịch",
-    url: "https://hhpanda.st/tien-nghich",
-    postId: "59",
     episodes: [
       {
-        postId: "59",
+        id: `src-${ep}-1`,
         ep,
         sv: 1,
-        href: `https://hhpanda.st/watch-x/${ep}-sv1.html`,
       },
     ],
   };
@@ -79,14 +75,14 @@ describe("useHhpandaListingRefresh manual refresh", () => {
     let releaseList: (value: unknown) => void = () => {};
     let listCalls = 0;
     mockedInvoke.mockImplementation((command: string, args?: unknown) => {
-      if (command === "hhpanda_list_shows") {
+      if (command === "video_source_1_list_shows") {
         listCalls += 1;
         if (listCalls === 1) return Promise.resolve([show("a")]);
         return new Promise((resolve) => {
           releaseList = resolve;
         });
       }
-      if (command === "hhpanda_fetch_updates") {
+      if (command === "video_source_1_fetch_updates") {
         expect(args).toEqual({ modifiedAfter: "2026-12-27T00:00:00" });
         return Promise.resolve({
           shows: [],
@@ -121,7 +117,7 @@ describe("useHhpandaListingRefresh manual refresh", () => {
       (await listHhpandaShows(ACCOUNT)).map((row) => row.slug).sort(),
     ).toEqual(["a", "b"]);
     expect(
-      mockedInvoke.mock.calls.some(([cmd]) => cmd === "hhpanda_fetch_updates"),
+      mockedInvoke.mock.calls.some(([cmd]) => cmd === "video_source_1_fetch_updates"),
     ).toBe(true);
     view.unmount();
   });
@@ -131,7 +127,6 @@ describe("useHhpandaListingRefresh manual refresh", () => {
       accountId: ACCOUNT,
       slug: "kept",
       title: "Kept",
-      url: "https://hhpanda.st/kept",
       updatedAt: 1,
     });
     await db.hhpandaSync.put({
@@ -160,7 +155,7 @@ describe("useHhpandaListingRefresh manual refresh", () => {
     ]);
     // List failed, so the incremental step was skipped.
     expect(
-      mockedInvoke.mock.calls.some(([cmd]) => cmd === "hhpanda_fetch_updates"),
+      mockedInvoke.mock.calls.some(([cmd]) => cmd === "video_source_1_fetch_updates"),
     ).toBe(false);
     view.unmount();
   });
@@ -169,7 +164,7 @@ describe("useHhpandaListingRefresh manual refresh", () => {
     let showCalls = 0;
     let releaseSecond: (value: unknown) => void = () => {};
     mockedInvoke.mockImplementation((command: string) => {
-      if (command !== "hhpanda_fetch_show") {
+      if (command !== "video_source_1_fetch_show") {
         return Promise.reject(new Error(`unexpected command ${command}`));
       }
       showCalls += 1;

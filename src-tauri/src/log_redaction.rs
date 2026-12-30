@@ -1161,6 +1161,22 @@ mod tests {
     }
 
     #[test]
+    fn neutral_video_source_2_flow_prefixes_survive_without_source_tokens() {
+        let line = format_log_line(
+            "[2026-12-30][14:36:57]",
+            "tauri_app_lib::sieutamphim::resolve",
+            "WARN",
+            "video-source-2-open-stream-failed:unknown_show_id",
+        );
+        assert_eq!(
+            line,
+            "[2026-12-30][14:36:57][video-source-2][WARN] video-source-2-open-stream-failed:unknown_show_id"
+        );
+        assert!(!line.to_ascii_lowercase().contains("stp-"));
+        assert_no_forbidden(&line, "neutral video-source-2 prefix");
+    }
+
+    #[test]
     fn error_class_and_operation_words_survive() {
         let cases = [
             ("request failed (timeout) retry 1/2", "timeout"),

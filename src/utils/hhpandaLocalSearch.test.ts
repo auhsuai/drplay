@@ -7,12 +7,11 @@ const ACCOUNT = "me@example.com";
 function row(
   overrides: Partial<HhpandaShowRow> & Pick<HhpandaShowRow, "slug" | "title">,
 ): HhpandaShowRow {
-  const { slug, title, url, ...rest } = overrides;
+  const { slug, title, ...rest } = overrides;
   return {
     accountId: ACCOUNT,
     slug,
     title,
-    url: url ?? `https://hhpanda.st/${slug}`,
     updatedAt: 1,
     ...rest,
   };
@@ -29,13 +28,12 @@ describe("searchHhpandaShowsLocal", () => {
     },
   );
 
-  it("matches enName, slug and url fields", () => {
+  it("matches enName, slug and title fields", () => {
     const rows = [
       row({ slug: "tien-nghich", title: "Phim A", enName: "Jade Dynasty" }),
       row({
         slug: "abc",
         title: "Other",
-        url: "https://hhpanda.st/watch-tien/",
       }),
     ];
 
@@ -44,9 +42,6 @@ describe("searchHhpandaShowsLocal", () => {
     ]);
     expect(searchHhpandaShowsLocal(rows, "nghich").map((s) => s.slug)).toEqual([
       "tien-nghich",
-    ]);
-    expect(searchHhpandaShowsLocal(rows, "watch").map((s) => s.slug)).toEqual([
-      "abc",
     ]);
   });
 
@@ -86,9 +81,6 @@ describe("searchHhpandaShowsLocal", () => {
       row({
         slug: "tien-nghich",
         title: "Tiên Nghịch",
-        url: "https://hhpanda.st/tien-nghich",
-        postId: 17625,
-        thumbnail: "https://img/tien-nghich.jpg",
         enName: "Jade Dynasty",
         modified: "2026-10-04T17:09:34",
         coverPath: "C:\\covers\\tien-nghich.jpg",
@@ -99,9 +91,6 @@ describe("searchHhpandaShowsLocal", () => {
     expect(summary).toEqual({
       slug: "tien-nghich",
       title: "Tiên Nghịch",
-      url: "https://hhpanda.st/tien-nghich",
-      postId: 17625,
-      thumbnail: "https://img/tien-nghich.jpg",
       enName: "Jade Dynasty",
       modified: "2026-10-04T17:09:34",
       coverPath: "C:\\covers\\tien-nghich.jpg",

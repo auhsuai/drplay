@@ -302,7 +302,7 @@ export function useLocateFile(
               void captureError({
                 level: "warn",
                 source: "useLocateFile",
-                message: `HHPanda show title lookup failed: ${
+                message: `video-source-1 show title lookup failed: ${
                   e instanceof Error ? e.name : typeof e
                 }`,
               });

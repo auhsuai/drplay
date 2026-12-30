@@ -20,15 +20,15 @@ describe("drplayProtocolUrl", () => {
     setUserAgent(
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Edg/130.0",
     );
-    expect(drplayProtocolUrl("hhpanda-cover?path=a.jpg")).toBe(
-      "http://drplay.localhost/hhpanda-cover?path=a.jpg",
+    expect(drplayProtocolUrl("v1-cover?path=a.jpg")).toBe(
+      "http://drplay.localhost/v1-cover?path=a.jpg",
     );
   });
 
   it("uses the drplay://localhost origin on non-Windows runtimes", () => {
     setUserAgent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36");
-    expect(drplayProtocolUrl("stp-cover?path=a.webp")).toBe(
-      "drplay://localhost/stp-cover?path=a.webp",
+    expect(drplayProtocolUrl("v2-cover?path=a.webp")).toBe(
+      "drplay://localhost/v2-cover?path=a.webp",
     );
   });
 });

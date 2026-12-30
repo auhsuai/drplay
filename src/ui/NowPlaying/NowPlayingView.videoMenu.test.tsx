@@ -178,6 +178,8 @@ const SNAPSHOT = {
   playMode: "normal",
   videoWidth: 1920,
   videoHeight: 1080,
+  hhpanda: null,
+  stp: null,
 } as unknown as Awaited<
   ReturnType<typeof import("../../player/menuModel").takeVideoMenuSnapshot>
 >;

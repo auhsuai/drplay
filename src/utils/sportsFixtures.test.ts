@@ -175,7 +175,7 @@ describe("sports fixtures merge", () => {
       healthCheckedAt: 999,
       updatedAt: 100,
     });
-    expect(oldCache.homeTeamLogo).toBeUndefined();
+    expect(oldCache.homeTeamLogoId).toBeUndefined();
     const incoming = match({
       id: COVENTRY_ID,
       homeTeam: "Coventry City",
@@ -188,11 +188,11 @@ describe("sports fixtures merge", () => {
       estimatedEndedAtUtc: "2026-12-30T21:35:00Z",
       homeTeamId: "388",
       homeTeamAbbr: "COV",
-      homeTeamLogo: "https://a.espncdn.com/i/teamlogos/soccer/500/388.png",
+      homeTeamLogoId: "sl_coventry_388_0001",
       homeTeamKind: "club",
       awayTeamId: "337",
       awayTeamAbbr: "BRE",
-      awayTeamLogo: "https://a.espncdn.com/i/teamlogos/soccer/500/337.png",
+      awayTeamLogoId: "sl_brentford_337_0001",
       awayTeamKind: "club",
     });
     const now = Date.parse("2026-12-30T21:40:00Z");
@@ -208,11 +208,11 @@ describe("sports fixtures merge", () => {
       estimatedEndedAtUtc: "2026-12-30T21:35:00Z",
       homeTeamId: "388",
       homeTeamAbbr: "COV",
-      homeTeamLogo: "https://a.espncdn.com/i/teamlogos/soccer/500/388.png",
+      homeTeamLogoId: "sl_coventry_388_0001",
       homeTeamKind: "club",
       awayTeamId: "337",
       awayTeamAbbr: "BRE",
-      awayTeamLogo: "https://a.espncdn.com/i/teamlogos/soccer/500/337.png",
+      awayTeamLogoId: "sl_brentford_337_0001",
       awayTeamKind: "club",
       health: "green",
       healthCheckedAt: 999,
@@ -222,8 +222,8 @@ describe("sports fixtures merge", () => {
     const again = merge(first.rows, [incoming], now + 60_000);
     expect(again.rows).toHaveLength(1);
     expect(again.rows[0]?.finishedAt).toBe(finishedAt);
-    expect(again.rows[0]?.homeTeamLogo).toBe(
-      "https://a.espncdn.com/i/teamlogos/soccer/500/388.png",
+    expect(again.rows[0]?.homeTeamLogoId).toBe(
+      "sl_coventry_388_0001",
     );
     // A refresh from a provider without team identity keeps the cached logos.
     const sparse = merge(
@@ -244,8 +244,8 @@ describe("sports fixtures merge", () => {
       now + 120_000,
     );
     expect(sparse.rows).toHaveLength(1);
-    expect(sparse.rows[0]?.homeTeamLogo).toBe(
-      "https://a.espncdn.com/i/teamlogos/soccer/500/388.png",
+    expect(sparse.rows[0]?.homeTeamLogoId).toBe(
+      "sl_coventry_388_0001",
     );
     expect(sparse.rows[0]?.awayTeamKind).toBe("club");
     // Finished hide policy is unchanged: still visible then hidden 30m later.

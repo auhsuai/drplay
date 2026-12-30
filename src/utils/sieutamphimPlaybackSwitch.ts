@@ -19,7 +19,7 @@ import { showErrorToast } from "./simpleToast";
 
 export type StpMenuQuality = StpQuality;
 
-const LOG_SOURCE = "sieutamphim";
+const LOG_SOURCE = "video-source-2";
 
 let switchInFlight = false;
 
@@ -58,8 +58,8 @@ function readTimePos(): number {
     void captureError({
       level: "warn",
       source: LOG_SOURCE,
-      kind: "stp-switch-timepos-failed",
-      message: `stp-switch-timepos-failed:${stpPlaybackErrorCode(e)}`,
+      kind: "video-source-2-switch-timepos-failed",
+      message: `video-source-2-switch-timepos-failed:${stpPlaybackErrorCode(e)}`,
     });
     return 0;
   }
@@ -146,8 +146,8 @@ export async function switchStpPlayback(
     void captureError({
       level: "warn",
       source: LOG_SOURCE,
-      kind: "stp-switch-failed",
-      message: `stp-switch-failed:${stpPlaybackErrorCode(error)}`,
+      kind: "video-source-2-switch-failed",
+      message: `video-source-2-switch-failed:${stpPlaybackErrorCode(error)}`,
     });
     showErrorToast(i18next.t(stpPlaybackMessageKey(error)));
     return null;

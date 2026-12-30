@@ -24,7 +24,6 @@ function show(slug: string, title = slug) {
   return {
     slug,
     title,
-    url: `https://hhpanda.st/${slug}`,
     modified: "2026-01-01T00:00:00",
   };
 }
@@ -64,7 +63,7 @@ describe("useHhpandaListingRefresh", () => {
       expect(view.result.current.loading).toBe(false);
     });
     expect(mockedInvoke).toHaveBeenCalledTimes(1);
-    expect(mockedInvoke).toHaveBeenCalledWith("hhpanda_list_shows");
+    expect(mockedInvoke).toHaveBeenCalledWith("video_source_1_list_shows");
     expect(view.result.current.error).toBe(false);
     expect((await listHhpandaShows(ACCOUNT)).map((row) => row.slug)).toEqual([
       "a",
@@ -93,7 +92,6 @@ describe("useHhpandaListingRefresh", () => {
       accountId: ACCOUNT,
       slug: "kept",
       title: "Kept",
-      url: "https://hhpanda.st/kept",
       updatedAt: 1,
     });
     await db.hhpandaSync.put({
@@ -135,14 +133,11 @@ describe("useHhpandaListingRefresh", () => {
     mockedInvoke.mockResolvedValue({
       slug: "tien-nghich",
       title: "Tiên Nghịch",
-      url: "https://hhpanda.st/tien-nghich",
-      postId: "59",
       episodes: [
         {
-          postId: "59",
+          id: "59",
           ep: "tap-1",
           sv: 1,
-          href: "https://hhpanda.st/watch-x/tap-1-sv1.html",
         },
       ],
     });
@@ -153,8 +148,8 @@ describe("useHhpandaListingRefresh", () => {
       expect(view.result.current.loading).toBe(false);
     });
     expect(mockedInvoke).toHaveBeenCalledTimes(1);
-    expect(mockedInvoke).toHaveBeenCalledWith("hhpanda_fetch_show", {
-      slugOrUrl: "tien-nghich",
+    expect(mockedInvoke).toHaveBeenCalledWith("video_source_1_fetch_show", {
+      showId: "tien-nghich",
     });
     expect(view.result.current.error).toBe(false);
     expect(await db.hhpandaEpisodes.count()).toBe(1);
