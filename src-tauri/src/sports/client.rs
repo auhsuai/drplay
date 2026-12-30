@@ -27,7 +27,6 @@ const RETRY_MAX: u32 = 2;
 const RETRY_BASE_DELAY_MS: u64 = 300;
 const PROBE_RETRY_MAX: u32 = 1;
 const PROBE_RETRY_BASE_DELAY_MS: u64 = 100;
-const LOG_URL_LIMIT: usize = 120;
 
 #[derive(Debug, Clone)]
 pub(crate) struct HttpRequest {
@@ -84,14 +83,30 @@ pub(crate) enum TransportErrorKind {
 pub(crate) struct TransportError {
     pub kind: TransportErrorKind,
     pub detail: String,
+    pub class: &'static str,
 }
 
 impl TransportError {
     pub(crate) fn new(kind: TransportErrorKind, detail: impl Into<String>) -> Self {
+        let class = match kind {
+            TransportErrorKind::Timeout => "timeout",
+            TransportErrorKind::Connect => "connect",
+            TransportErrorKind::Other => "unknown",
+        };
         Self {
             kind,
-            detail: detail.into(),
+            detail: crate::log_redaction::redact_text(&detail.into()),
+            class,
         }
+    }
+
+    pub(crate) fn with_class(mut self, class: &'static str) -> Self {
+        self.class = class;
+        self
+    }
+
+    pub(crate) fn class(&self) -> &'static str {
+        self.class
     }
 
     pub(crate) fn is_retryable(&self) -> bool {
@@ -192,7 +207,9 @@ fn classify_reqwest_error(error: reqwest::Error) -> TransportError {
     } else {
         TransportErrorKind::Other
     };
-    TransportError::new(kind, error.to_string())
+    let class = crate::log_redaction::reqwest_error_class(&error);
+    let detail = crate::log_redaction::sanitized_reqwest_error(error);
+    TransportError::new(kind, detail).with_class(class)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -225,9 +242,15 @@ pub(crate) async fn send_with_retry(
         match transport.send(req.clone()).await {
             Ok(response) => {
                 if response.is_retryable_status() && attempt < retry.max_retries {
+                    let class = if response.status == 429 {
+                        "rate-limited"
+                    } else {
+                        "http-status"
+                    };
                     log::warn!(
-                        "[sports] GET {} returned HTTP {}, retry {}/{}",
+                        "[{}] {} HTTP {} ({class}) retry {}/{}",
                         short_url(&req.url),
+                        operation_for_url(&req.url),
                         response.status,
                         attempt + 1,
                         retry.max_retries
@@ -241,11 +264,13 @@ pub(crate) async fn send_with_retry(
             Err(error) => {
                 if error.is_retryable() && attempt < retry.max_retries {
                     log::warn!(
-                        "[sports] GET {} failed ({}), retry {}/{}",
+                        "[{}] {} failed ({}) retry {}/{}: {}",
                         short_url(&req.url),
-                        error,
+                        operation_for_url(&req.url),
+                        error.class(),
                         attempt + 1,
-                        retry.max_retries
+                        retry.max_retries,
+                        error
                     );
                     sleep_backoff(retry.base_delay, attempt).await;
                     attempt += 1;
@@ -264,12 +289,43 @@ async fn sleep_backoff(base: Duration, attempt: u32) {
     }
 }
 
-/// Log-safe URL form: drops query strings/fragments and caps the length.
+/// Log-safe URL form: source alias for known sources, `<redacted-url>` for any
+/// other external URL, internal dev URLs unchanged. Never carries host/path.
 pub(crate) fn short_url(url: &str) -> String {
-    let base = url.split(['?', '#']).next().unwrap_or(url);
-    let mut out: String = base.chars().take(LOG_URL_LIMIT).collect();
-    if base.chars().count() > LOG_URL_LIMIT {
-        out.push('…');
+    crate::log_redaction::redact_url(url)
+}
+
+/// Coarse operation label derived from the request URL (never logged raw).
+pub(crate) fn operation_for_url(url: &str) -> &'static str {
+    let lower = url.to_ascii_lowercase();
+    let parsed = url::Url::parse(url).ok();
+    let path = parsed
+        .as_ref()
+        .map(|value| value.path().to_ascii_lowercase())
+        .unwrap_or_default();
+    if path.contains("calendar/ondays") || path.contains("scoreboard") {
+        return "fixtures";
     }
-    out
+    if lower.contains("livescore.com") {
+        return "fixtures";
+    }
+    if lower.contains("footybite") {
+        let last_segment = path.rsplit('/').find(|segment| !segment.is_empty());
+        if last_segment.is_some_and(|segment| segment.bytes().all(|byte| byte.is_ascii_digit())) {
+            return "match-sources";
+        }
+        return "fixtures";
+    }
+    if lower.contains("totalsportek") || lower.contains("dovomin") || lower.contains("kingdome") {
+        return "match-sources";
+    }
+    if path.contains(".m3u8")
+        || lower.contains("clapper")
+        || lower.contains("minimus")
+        || lower.contains("minigus")
+        || lower.contains("fsportshd")
+    {
+        return "health";
+    }
+    "request"
 }

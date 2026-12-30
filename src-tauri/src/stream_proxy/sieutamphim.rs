@@ -70,7 +70,6 @@ const ABYSS_REFERER: &str = "https://abysscdn.com/";
 const ABYSS_ACCEPT_ENCODING: &str = "identity";
 const PLAYLIST_ACCEPT: &str = "application/vnd.apple.mpegurl,application/x-mpegURL,*/*;q=0.8";
 const SHORT_SID_CHARS: usize = 8;
-const MAX_LOG_URL_CHARS: usize = 120;
 
 /// Handle returned to the frontend: the localhost URL mpv loads plus the
 /// resolved playback metadata (camelCase, matching the other commands).
@@ -196,7 +195,7 @@ impl SieutamphimStreamHub {
             .user_agent(USER_AGENT)
             .use_rustls_tls()
             .build()
-            .map_err(|error| format!("sieutamphim relay client: {error}"))?;
+            .map_err(|error| format!("video-source-2 relay client: {error}"))?;
         Ok(Arc::new(Self {
             client,
             sessions: Mutex::new(HashMap::new()),
@@ -235,7 +234,7 @@ impl SieutamphimStreamHub {
             ),
             other => {
                 return Err(format!(
-                    "sieutamphim: unsupported engine {:?}",
+                    "video-source-2: unsupported engine {:?}",
                     truncate_log(other, 32)
                 ))
             }
@@ -353,16 +352,16 @@ impl SieutamphimStreamHub {
             .variant_url
             .as_deref()
             .or(resolved.m3u8_url.as_deref())
-            .ok_or_else(|| "sieutamphim kp: missing playlist url".to_string())?;
+            .ok_or_else(|| "video-source-2 kp: missing playlist url".to_string())?;
         let start_url = parse_playlist_url(raw)?;
         let (playlist_url, text) = self.fetch_playlist(&start_url).await?;
         let (playlist_url, text) = if is_master_playlist(&text) {
             let variant_ref = first_variant_uri(&text)
-                .ok_or_else(|| "sieutamphim kp: master playlist has no variant uri".to_string())?;
+                .ok_or_else(|| "video-source-2 kp: master playlist has no variant uri".to_string())?;
             let variant_url = resolve_kp_media_url(&playlist_url, variant_ref)?;
             let (final_url, variant_text) = self.fetch_playlist(&variant_url).await?;
             if is_master_playlist(&variant_text) {
-                return Err("sieutamphim kp: nested master playlist is not supported".to_string());
+                return Err("video-source-2 kp: nested master playlist is not supported".to_string());
             }
             (final_url, variant_text)
         } else {
@@ -384,7 +383,7 @@ impl SieutamphimStreamHub {
                 Err(_elapsed) => {
                     if attempt >= MAX_UPSTREAM_RETRIES {
                         return Err(format!(
-                            "sieutamphim kp playlist timed out after {PLAYLIST_TIMEOUT:?} from {target}"
+                            "video-source-2 kp playlist timed out after {PLAYLIST_TIMEOUT:?} from {target}"
                         ));
                     }
                     log::warn!(
@@ -394,7 +393,7 @@ impl SieutamphimStreamHub {
                 }
                 Ok(Err(send_error)) => {
                     let detail = redact_urls(format!(
-                        "sieutamphim kp playlist request failed from {target}: {send_error}"
+                        "video-source-2 kp playlist request failed from {target}: {send_error}"
                     ));
                     if attempt >= MAX_UPSTREAM_RETRIES {
                         return Err(detail);
@@ -414,7 +413,7 @@ impl SieutamphimStreamHub {
                         );
                     } else if !status.is_success() {
                         return Err(format!(
-                            "sieutamphim kp playlist HTTP {} from {target}",
+                            "video-source-2 kp playlist HTTP {} from {target}",
                             status.as_u16()
                         ));
                     } else {
@@ -423,7 +422,7 @@ impl SieutamphimStreamHub {
                             read_limited_body(response, MAX_PLAYLIST_BYTES, PLAYLIST_TIMEOUT)
                                 .await?;
                         let text = String::from_utf8(body)
-                            .map_err(|_| "sieutamphim kp playlist body is not utf-8".to_string())?;
+                            .map_err(|_| "video-source-2 kp playlist body is not utf-8".to_string())?;
                         return Ok((final_url, text));
                     }
                 }
@@ -454,15 +453,15 @@ fn truncate_log(value: &str, limit: usize) -> String {
     out
 }
 
-/// Host + path only (never the query string, which may carry signed tokens).
+/// Log-safe target: source alias for known hosts, `<redacted-url>` otherwise.
+/// Never includes host, path or query.
 fn redacted_target(url: &Url) -> String {
-    let host = url.host_str().unwrap_or("<no-host>");
-    truncate_log(&format!("{host}{}", url.path()), MAX_LOG_URL_CHARS)
+    crate::log_redaction::redact_url(url.as_str())
 }
 
-/// Log-safe chunk target: never includes the token path segment.
-fn chunk_target(host: &str, size: u64) -> String {
-    truncate_log(&format!("{host}/sora/{size}/<redacted>"), MAX_LOG_URL_CHARS)
+/// Log-safe chunk target: source alias/redacted domain, never the host or token path.
+fn chunk_target(host: &str) -> String {
+    crate::log_redaction::redact_text(host)
 }
 
 fn redact_urls(message: String) -> String {
@@ -504,10 +503,10 @@ fn parse_index(raw: &str) -> Option<usize> {
 
 fn parse_playlist_url(raw: &str) -> Result<Url, String> {
     let url =
-        Url::parse(raw.trim()).map_err(|_| "sieutamphim kp: invalid playlist url".to_string())?;
+        Url::parse(raw.trim()).map_err(|_| "video-source-2 kp: invalid playlist url".to_string())?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
         return Err(format!(
-            "sieutamphim kp: refusing playlist scheme {:?}",
+            "video-source-2 kp: refusing playlist scheme {:?}",
             url.scheme()
         ));
     }
@@ -517,14 +516,14 @@ fn parse_playlist_url(raw: &str) -> Result<Url, String> {
 fn resolve_kp_media_url(base: &Url, reference: &str) -> Result<Url, String> {
     let reference = reference.trim();
     if reference.is_empty() {
-        return Err("sieutamphim kp: empty media URI in playlist".to_string());
+        return Err("video-source-2 kp: empty media URI in playlist".to_string());
     }
     let joined = base
         .join(reference)
-        .map_err(|_| "sieutamphim kp: invalid media URI in playlist".to_string())?;
+        .map_err(|_| "video-source-2 kp: invalid media URI in playlist".to_string())?;
     if !matches!(joined.scheme(), "http" | "https") || joined.host_str().is_none() {
         return Err(format!(
-            "sieutamphim kp: refusing media URL scheme {:?}",
+            "video-source-2 kp: refusing media URL scheme {:?}",
             joined.scheme()
         ));
     }
@@ -544,7 +543,7 @@ fn first_variant_uri(text: &str) -> Option<&str> {
 
 fn rewrite_kp_playlist(playlist_url: &Url, text: &str, prefix: &str) -> Result<KpSession, String> {
     if text.len() > MAX_PLAYLIST_BYTES {
-        return Err("sieutamphim kp: playlist is too large".to_string());
+        return Err("video-source-2 kp: playlist is too large".to_string());
     }
     let mut resources = Vec::new();
     let mut entry = String::with_capacity(text.len() + 256);
@@ -567,7 +566,7 @@ fn rewrite_kp_playlist(playlist_url: &Url, text: &str, prefix: &str) -> Result<K
             continue;
         }
         if resources.len() >= MAX_RESOURCES {
-            return Err("sieutamphim kp: playlist has too many resources".to_string());
+            return Err("video-source-2 kp: playlist has too many resources".to_string());
         }
         let url = resolve_kp_media_url(playlist_url, trimmed)?;
         let index = resources.len();
@@ -580,7 +579,7 @@ fn rewrite_kp_playlist(playlist_url: &Url, text: &str, prefix: &str) -> Result<K
         segment_count += 1;
     }
     if segment_count == 0 {
-        return Err("sieutamphim kp: playlist has no segments".to_string());
+        return Err("video-source-2 kp: playlist has no segments".to_string());
     }
     Ok(KpSession { entry, resources })
 }
@@ -611,11 +610,11 @@ fn rewrite_uri_tag(
         out.push_str(&rest[..value_start]);
         let after = &rest[value_start..];
         let Some(end) = after.find('"') else {
-            return Err("sieutamphim kp: unterminated URI attribute in playlist".to_string());
+            return Err("video-source-2 kp: unterminated URI attribute in playlist".to_string());
         };
         let reference = &after[..end];
         if resources.len() >= MAX_RESOURCES {
-            return Err("sieutamphim kp: playlist has too many resources".to_string());
+            return Err("video-source-2 kp: playlist has too many resources".to_string());
         }
         let url = resolve_kp_media_url(playlist_url, reference)?;
         let index = resources.len();
@@ -631,18 +630,18 @@ fn build_hx_session(resolved: &StpResolveResult) -> Result<HxSession, String> {
     let size = resolved
         .size
         .filter(|size| *size > 0)
-        .ok_or_else(|| "sieutamphim hx: missing or zero size".to_string())?;
+        .ok_or_else(|| "video-source-2 hx: missing or zero size".to_string())?;
     let md5_id = resolved
         .md5_id
         .filter(|value| *value > 0)
-        .ok_or_else(|| "sieutamphim hx: missing md5_id".to_string())?;
+        .ok_or_else(|| "video-source-2 hx: missing md5_id".to_string())?;
     let res_id = resolved
         .res_id
         .filter(|value| *value > 0)
-        .ok_or_else(|| "sieutamphim hx: missing res_id".to_string())?;
+        .ok_or_else(|| "video-source-2 hx: missing res_id".to_string())?;
     let chunk_size = resolved.chunk_size.unwrap_or(DEFAULT_CHUNK_SIZE);
     if chunk_size == 0 {
-        return Err("sieutamphim hx: chunk size must be positive".to_string());
+        return Err("video-source-2 hx: chunk size must be positive".to_string());
     }
     let mut hosts = Vec::new();
     for host in &resolved.services {
@@ -652,7 +651,7 @@ fn build_hx_session(resolved: &StpResolveResult) -> Result<HxSession, String> {
         }
     }
     if hosts.is_empty() {
-        return Err("sieutamphim hx: no chunk service host available".to_string());
+        return Err("video-source-2 hx: no chunk service host available".to_string());
     }
     Ok(HxSession {
         size,
@@ -712,18 +711,18 @@ async fn read_limited_body(
         match tokio::time::timeout(idle_timeout, stream.next()).await {
             Err(_elapsed) => {
                 return Err(format!(
-                    "sieutamphim playlist body idle for {idle_timeout:?}"
+                    "video-source-2 playlist body idle for {idle_timeout:?}"
                 ))
             }
             Ok(None) => return Ok(out),
             Ok(Some(Err(body_error))) => {
                 return Err(redact_urls(format!(
-                    "sieutamphim playlist body error: {body_error}"
+                    "video-source-2 playlist body error: {body_error}"
                 )))
             }
             Ok(Some(Ok(chunk))) => {
                 if out.len() + chunk.len() > limit {
-                    return Err("sieutamphim kp playlist is too large".to_string());
+                    return Err("video-source-2 kp playlist is too large".to_string());
                 }
                 out.extend_from_slice(&chunk);
             }
@@ -812,7 +811,7 @@ fn lookup_error_response(short_sid: &str, error: LookupError) -> Response<ProxyB
     match error {
         LookupError::NotFound => {
             log::debug!(
-                "[stream_proxy] sieutamphim session {short_sid}: not found or wrong resource"
+                "[stream_proxy] video-source-2 session {short_sid}: not found or wrong resource"
             );
             message_response(
                 StatusCode::NOT_FOUND,
@@ -820,7 +819,7 @@ fn lookup_error_response(short_sid: &str, error: LookupError) -> Response<ProxyB
             )
         }
         LookupError::Expired => {
-            log::debug!("[stream_proxy] sieutamphim session {short_sid}: expired");
+            log::debug!("[stream_proxy] video-source-2 session {short_sid}: expired");
             message_response(StatusCode::NOT_FOUND, "sieutamphim session expired")
         }
     }
@@ -985,11 +984,11 @@ async fn fetch_chunk_piece(
     let start_index = (piece.idx as usize) % host_count;
     let mut last_status = 502u16;
     let mut last_message =
-        "sieutamphim upstream chunk request failed without a response".to_string();
+        "video-source-2 upstream chunk request failed without a response".to_string();
     for attempt in 0..MAX_CHUNK_ATTEMPTS {
         let host = &session.hosts[(start_index + attempt) % host_count];
         let url = (hub.chunk_url)(host, session.size, &token);
-        let target = chunk_target(host, session.size);
+        let target = chunk_target(host);
         let mut request = hub.client.get(&url);
         for (name, value) in &session.headers {
             request = request.header(name.clone(), value.clone());
@@ -1003,9 +1002,9 @@ async fn fetch_chunk_piece(
             Err(_elapsed) => {
                 last_status = 504;
                 last_message =
-                    format!("sieutamphim upstream chunk timed out after {headers_timeout:?}");
+                    format!("video-source-2 upstream chunk timed out after {headers_timeout:?}");
                 log::warn!(
-                    "[stream_proxy] sieutamphim session {short_sid} chunk {}: timeout from {target} (attempt {}/{MAX_CHUNK_ATTEMPTS})",
+                    "[stream_proxy] video-source-2 session {short_sid} chunk {}: timeout from {target} (attempt {}/{MAX_CHUNK_ATTEMPTS})",
                     piece.idx,
                     attempt + 1
                 );
@@ -1013,10 +1012,10 @@ async fn fetch_chunk_piece(
             Ok(Err(send_error)) => {
                 last_status = 502;
                 last_message = redact_urls(format!(
-                    "sieutamphim upstream chunk request failed: {send_error}"
+                    "video-source-2 upstream chunk request failed: {send_error}"
                 ));
                 log::warn!(
-                    "[stream_proxy] sieutamphim session {short_sid} chunk {}: {last_message} from {target} (attempt {}/{MAX_CHUNK_ATTEMPTS})",
+                    "[stream_proxy] video-source-2 session {short_sid} chunk {}: {last_message} from {target} (attempt {}/{MAX_CHUNK_ATTEMPTS})",
                     piece.idx,
                     attempt + 1
                 );
@@ -1039,18 +1038,18 @@ async fn fetch_chunk_piece(
                 let code = status.as_u16();
                 if is_retryable_status(status) {
                     last_status = 502;
-                    last_message = format!("sieutamphim upstream chunk returned HTTP {code}");
+                    last_message = format!("video-source-2 upstream chunk returned HTTP {code}");
                     log::warn!(
-                        "[stream_proxy] sieutamphim session {short_sid} chunk {}: upstream status {code} from {target} (attempt {}/{MAX_CHUNK_ATTEMPTS})",
+                        "[stream_proxy] video-source-2 session {short_sid} chunk {}: upstream status {code} from {target} (attempt {}/{MAX_CHUNK_ATTEMPTS})",
                         piece.idx,
                         attempt + 1
                     );
                 } else {
                     log::warn!(
-                        "[stream_proxy] sieutamphim session {short_sid} chunk {}: upstream status {code} from {target} — not retryable",
+                        "[stream_proxy] video-source-2 session {short_sid} chunk {}: upstream status {code} from {target} — not retryable",
                         piece.idx
                     );
-                    return Err((502, format!("sieutamphim upstream returned HTTP {code}")));
+                    return Err((502, format!("video-source-2 upstream returned HTTP {code}")));
                 }
             }
         }
@@ -1126,7 +1125,7 @@ async fn handle_hx_video(
         Ok(fetched) => fetched,
         Err((code, message)) => {
             log::warn!(
-                "[stream_proxy] sieutamphim session {short_sid} chunk {}: responding {code} before headers: {message}",
+                "[stream_proxy] video-source-2 session {short_sid} chunk {}: responding {code} before headers: {message}",
                 first_piece.idx
             );
             let status = StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_GATEWAY);
@@ -1207,14 +1206,14 @@ fn hx_stream_body(state: HxStreamState) -> ProxyBody {
                     }
                     Err((code, message)) => {
                         log::warn!(
-                            "[stream_proxy] sieutamphim session {} chunk {}: mid-stream upstream failure ({code}): {message}",
+                            "[stream_proxy] video-source-2 session {} chunk {}: mid-stream upstream failure ({code}): {message}",
                             state.short_sid,
                             piece.idx
                         );
                         state.finished = true;
                         return Some((
                             Err(io::Error::other(format!(
-                                "sieutamphim upstream chunk failed: {message}"
+                                "video-source-2 upstream chunk failed: {message}"
                             ))),
                             state,
                         ));
@@ -1227,7 +1226,7 @@ fn hx_stream_body(state: HxStreamState) -> ProxyBody {
             match tokio::time::timeout(state.idle_timeout, active.stream.next()).await {
                 Err(_elapsed) => {
                     log::warn!(
-                        "[stream_proxy] sieutamphim session {} chunk {}: upstream body idle for {:?} — aborting",
+                        "[stream_proxy] video-source-2 session {} chunk {}: upstream body idle for {:?} — aborting",
                         state.short_sid,
                         active.idx,
                         state.idle_timeout
@@ -1237,7 +1236,7 @@ fn hx_stream_body(state: HxStreamState) -> ProxyBody {
                         Err(io::Error::new(
                             io::ErrorKind::TimedOut,
                             format!(
-                                "sieutamphim upstream body idle for {:?}",
+                                "video-source-2 upstream body idle for {:?}",
                                 state.idle_timeout
                             ),
                         )),
@@ -1247,7 +1246,7 @@ fn hx_stream_body(state: HxStreamState) -> ProxyBody {
                 Ok(None) => {
                     if active.remaining > 0 {
                         log::warn!(
-                            "[stream_proxy] sieutamphim session {} chunk {}: upstream body ended {} bytes early — aborting",
+                            "[stream_proxy] video-source-2 session {} chunk {}: upstream body ended {} bytes early — aborting",
                             state.short_sid,
                             active.idx,
                             active.remaining
@@ -1255,7 +1254,7 @@ fn hx_stream_body(state: HxStreamState) -> ProxyBody {
                         state.finished = true;
                         return Some((
                             Err(io::Error::other(format!(
-                                "sieutamphim upstream chunk truncated ({} bytes short)",
+                                "video-source-2 upstream chunk truncated ({} bytes short)",
                                 active.remaining
                             ))),
                             state,
@@ -1265,9 +1264,9 @@ fn hx_stream_body(state: HxStreamState) -> ProxyBody {
                 }
                 Ok(Some(Err(body_error))) => {
                     let message =
-                        redact_urls(format!("sieutamphim upstream body error: {body_error}"));
+                        redact_urls(format!("video-source-2 upstream body error: {body_error}"));
                     log::warn!(
-                        "[stream_proxy] sieutamphim session {} chunk {}: {message}",
+                        "[stream_proxy] video-source-2 session {} chunk {}: {message}",
                         state.short_sid,
                         active.idx
                     );
@@ -1339,7 +1338,7 @@ async fn proxy_kp_resource(
         Ok(upstream) => upstream,
         Err((status, message)) => {
             log::warn!(
-                "[stream_proxy] sieutamphim session {short_sid} kp {}/{index}: responding {status}: {message}",
+                "[stream_proxy] video-source-2 session {short_sid} kp {}/{index}: responding {status}: {message}",
                 kind.route_name()
             );
             let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
@@ -1349,25 +1348,25 @@ async fn proxy_kp_resource(
     let status = upstream.status();
     if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
         log::warn!(
-            "[stream_proxy] sieutamphim session {short_sid} kp {}/{index}: upstream 416 from {}",
+            "[stream_proxy] video-source-2 session {short_sid} kp {}/{index}: upstream 416 from {}",
             kind.route_name(),
             redacted_target(&resource.url)
         );
         return message_response(
             StatusCode::RANGE_NOT_SATISFIABLE,
-            "sieutamphim upstream range not satisfiable",
+            "video-source-2 upstream range not satisfiable",
         );
     }
     if !status.is_success() {
         log::warn!(
-            "[stream_proxy] sieutamphim session {short_sid} kp {}/{index}: upstream status {} from {}",
+            "[stream_proxy] video-source-2 session {short_sid} kp {}/{index}: upstream status {} from {}",
             kind.route_name(),
             status.as_u16(),
             redacted_target(&resource.url)
         );
         return message_response(
             StatusCode::BAD_GATEWAY,
-            "sieutamphim upstream returned an error",
+            "video-source-2 upstream returned an error",
         );
     }
     let mut builder = Response::builder().status(status.as_u16());
@@ -1433,11 +1432,11 @@ async fn fetch_kp_upstream(
                 if attempt >= MAX_UPSTREAM_RETRIES {
                     return Err((
                         504,
-                        format!("sieutamphim upstream did not respond within {headers_timeout:?}"),
+                        format!("video-source-2 upstream did not respond within {headers_timeout:?}"),
                     ));
                 }
                 log::warn!(
-                    "[stream_proxy] sieutamphim session {short_sid} kp {}/{index}: upstream timeout from {target} — retry {}/{MAX_UPSTREAM_RETRIES}",
+                    "[stream_proxy] video-source-2 session {short_sid} kp {}/{index}: upstream timeout from {target} — retry {}/{MAX_UPSTREAM_RETRIES}",
                     kind.route_name(),
                     attempt + 1
                 );
@@ -1445,12 +1444,12 @@ async fn fetch_kp_upstream(
             }
             Ok(Err(send_error)) => {
                 let detail =
-                    redact_urls(format!("sieutamphim upstream request failed: {send_error}"));
+                    redact_urls(format!("video-source-2 upstream request failed: {send_error}"));
                 if attempt >= MAX_UPSTREAM_RETRIES {
                     return Err((502, detail));
                 }
                 log::warn!(
-                    "[stream_proxy] sieutamphim session {short_sid} kp {}/{index}: {detail} from {target} — retry {}/{MAX_UPSTREAM_RETRIES}",
+                    "[stream_proxy] video-source-2 session {short_sid} kp {}/{index}: {detail} from {target} — retry {}/{MAX_UPSTREAM_RETRIES}",
                     kind.route_name(),
                     attempt + 1
                 );
@@ -1460,7 +1459,7 @@ async fn fetch_kp_upstream(
                 let status = response.status();
                 if is_retryable_status(status) && attempt < MAX_UPSTREAM_RETRIES {
                     log::warn!(
-                        "[stream_proxy] sieutamphim session {short_sid} kp {}/{index}: upstream status {} from {target} — retry {}/{MAX_UPSTREAM_RETRIES}",
+                        "[stream_proxy] video-source-2 session {short_sid} kp {}/{index}: upstream status {} from {target} — retry {}/{MAX_UPSTREAM_RETRIES}",
                         kind.route_name(),
                         status.as_u16(),
                         attempt + 1
@@ -1498,9 +1497,9 @@ fn kp_relay_body(
                     Ok(Some(Ok(chunk))) => Some((Ok(Frame::data(chunk)), (stream, false))),
                     Ok(Some(Err(body_error))) => {
                         let message =
-                            redact_urls(format!("sieutamphim upstream body error: {body_error}"));
+                            redact_urls(format!("video-source-2 upstream body error: {body_error}"));
                         log::warn!(
-                        "[stream_proxy] sieutamphim session {short_sid} kp {}/{index}: {message}",
+                        "[stream_proxy] video-source-2 session {short_sid} kp {}/{index}: {message}",
                         kind.route_name()
                     );
                         Some((Err(io::Error::other(message)), (stream, true)))
@@ -1508,13 +1507,13 @@ fn kp_relay_body(
                     Ok(None) => None,
                     Err(_elapsed) => {
                         log::warn!(
-                        "[stream_proxy] sieutamphim session {short_sid} kp {}/{index}: upstream body idle for {idle_timeout:?} — aborting",
+                        "[stream_proxy] video-source-2 session {short_sid} kp {}/{index}: upstream body idle for {idle_timeout:?} — aborting",
                         kind.route_name()
                     );
                         Some((
                             Err(io::Error::new(
                                 io::ErrorKind::TimedOut,
-                                format!("sieutamphim upstream body idle for {idle_timeout:?}"),
+                                format!("video-source-2 upstream body idle for {idle_timeout:?}"),
                             )),
                             (stream, true),
                         ))

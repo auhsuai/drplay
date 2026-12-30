@@ -97,7 +97,7 @@ pub(crate) fn validate_slug(slug: &str) -> Result<String, StpError> {
         Err(StpError::new(
             ErrorCode::InvalidInput,
             "slug",
-            format!("invalid show slug {:?}", truncate(slug, LOG_INPUT_LIMIT)),
+            "invalid show slug",
         ))
     }
 }
@@ -115,7 +115,7 @@ pub(crate) fn validate_ep(ep: &str) -> Result<String, StpError> {
         Err(StpError::new(
             ErrorCode::InvalidInput,
             "ep",
-            format!("invalid episode {:?}", truncate(ep, LOG_INPUT_LIMIT)),
+            "invalid episode",
         ))
     }
 }
@@ -152,7 +152,7 @@ fn slug_from_show_path(path: &str) -> Result<String, StpError> {
         return Err(StpError::new(
             ErrorCode::InvalidInput,
             "slug",
-            format!("not a show path {:?}", truncate(path, LOG_INPUT_LIMIT)),
+            "not a show path",
         ));
     }
     validate_slug(second)
@@ -193,10 +193,7 @@ pub(crate) fn normalize_show_slug_or_url(input: &str) -> Result<String, StpError
             return Err(StpError::new(
                 ErrorCode::InvalidInput,
                 "slug",
-                format!(
-                    "unexpected show host {:?}",
-                    truncate(&host, LOG_INPUT_LIMIT)
-                ),
+                "unexpected show host",
             ));
         }
         return slug_from_show_path(parsed.path());
@@ -223,7 +220,7 @@ pub(crate) fn normalize_quality(raw: Option<&str>) -> Result<Option<String>, Stp
             return Err(StpError::new(
                 ErrorCode::InvalidInput,
                 "quality",
-                format!("unsupported quality {:?}", truncate(value, LOG_INPUT_LIMIT)),
+                "unsupported quality (expected 1080, 720 or 360)",
             ));
         }
     };
@@ -1122,7 +1119,7 @@ fn normalize_kp_host(host: &str) -> Result<String, StpError> {
         return Err(StpError::new(
             ErrorCode::ResolveFailed,
             "kp",
-            format!("unexpected kp host {:?}", truncate(host, LOG_INPUT_LIMIT)),
+            "unexpected kp host",
         ));
     }
     let player_index = labels.iter().position(|label| {
@@ -1135,7 +1132,7 @@ fn normalize_kp_host(host: &str) -> Result<String, StpError> {
         return Err(StpError::new(
             ErrorCode::ResolveFailed,
             "kp",
-            "kp host is not kkphimplayer",
+            "kp host is not the expected provider",
         ));
     };
     if labels.len() == 2 && index == 0 {

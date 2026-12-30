@@ -38,37 +38,11 @@ pub(super) fn is_valid_file_id(file_id: &str) -> bool {
         && file_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-/// Strips the query string from every `http(s)://…` URL in a message so a
-/// signed upstream URL (its query carries credential-like params such as
-/// Drive's `Signature`/`Expires`) can never reach the log or a response body.
-/// Each URL keeps its scheme, authority and path; its query becomes
-/// `?<redacted>`. Text without a URL passes through unchanged.
+/// Redacts every external URL/domain/secret/source token in a message so
+/// signed upstream URLs (and their paths/queries) can never reach a log or a
+/// response body. Internal dev URLs are preserved.
 pub(super) fn redact_urls(message: String) -> String {
-    let mut out = String::with_capacity(message.len());
-    let mut rest = message.as_str();
-    while let Some((index, scheme)) = ["https://", "http://"]
-        .iter()
-        .filter_map(|scheme| rest.find(scheme).map(|index| (index, *scheme)))
-        .min_by_key(|(index, _)| *index)
-    {
-        out.push_str(&rest[..index]);
-        // The URL ends at whitespace or ')': reqwest wraps it as
-        // "error sending request for url (https://…)".
-        let tail = &rest[index + scheme.len()..];
-        let end = tail.find(|c: char| c.is_whitespace() || c == ')').unwrap_or(tail.len());
-        out.push_str(scheme);
-        let url = &tail[..end];
-        match url.find('?') {
-            Some(query_start) => {
-                out.push_str(&url[..query_start]);
-                out.push_str("?<redacted>");
-            }
-            None => out.push_str(url),
-        }
-        rest = &tail[end..];
-    }
-    out.push_str(rest);
-    out
+    crate::log_redaction::redact_text(&message)
 }
 
 pub(super) async fn fetch_upstream(

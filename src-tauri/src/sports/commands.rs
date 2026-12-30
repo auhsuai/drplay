@@ -20,7 +20,6 @@ use super::types::{
 };
 
 pub(crate) const LIST_CACHE_TTL: Duration = Duration::from_secs(10);
-const LOG_MATCH_ID_LIMIT: usize = 48;
 
 struct CachedList {
     result: SportsListResult,
@@ -83,16 +82,17 @@ pub(crate) fn build_list_result(
                 items.extend(matches);
             }
             Err(error) => {
+                let source_alias = crate::log_redaction::redact_text(source);
+                let detail = crate::log_redaction::redact_text(&error.detail);
                 log::warn!(
-                    "[sports] provider {source} failed: {} [{}] {}",
+                    "[sports] provider {source_alias} failed: {} [{}] {detail}",
                     error.code.as_str(),
-                    error.stage,
-                    error.detail
+                    crate::log_redaction::redact_text(error.stage)
                 );
                 sources_failed.push(SourceFailure {
                     source: source.to_string(),
                     code: Some(error.code.as_str().to_string()),
-                    message: error.detail,
+                    message: detail,
                 });
             }
         }
@@ -106,9 +106,9 @@ pub(crate) fn build_list_result(
                 .map(|failure| {
                     format!(
                         "{}={}: {}",
-                        failure.source,
+                        crate::log_redaction::redact_text(&failure.source),
                         failure.code.as_deref().unwrap_or("unknown"),
-                        failure.message
+                        crate::log_redaction::redact_text(&failure.message)
                     )
                 })
                 .collect::<Vec<_>>()
@@ -143,36 +143,27 @@ pub(crate) async fn list_matches_with(
     Ok(result)
 }
 
-fn short_match_id(value: &str) -> String {
-    let trimmed = value.trim();
-    let mut out: String = trimmed.chars().take(LOG_MATCH_ID_LIMIT).collect();
-    if trimmed.chars().count() > LOG_MATCH_ID_LIMIT {
-        out.push('…');
-    }
-    out
-}
-
 #[tauri::command]
 pub async fn sports_list_matches() -> Result<SportsListResult, String> {
     let transport = client::ReqwestTransport::new().map_err(|error| {
         log::warn!("[sports] list_matches client init failed: {error}");
-        error.to_string()
+        crate::log_redaction::redact_text(&error.to_string())
     })?;
     let now_epoch = time::now_epoch();
     let started = Instant::now();
     match list_matches_with(&transport, global_cache(), now_epoch, started).await {
         Ok(result) => {
             log::debug!(
-                "[sports] list_matches ok matches={} ok={:?} failed={}",
+                "[sports] list_matches ok matches={} ok={} failed={}",
                 result.matches.len(),
-                result.sources_ok,
+                result.sources_ok.len(),
                 result.sources_failed.len()
             );
             Ok(result)
         }
         Err(error) => {
             log::warn!("[sports] list_matches failed: {error}");
-            Err(error.to_string())
+            Err(crate::log_redaction::redact_text(&error.to_string()))
         }
     }
 }
@@ -192,15 +183,14 @@ pub async fn sports_probe_health(
     }
     let transport = client::ReqwestTransport::new().map_err(|error| {
         log::warn!("[sports] probe_health client init failed: {error}");
-        error.to_string()
+        crate::log_redaction::redact_text(&error.to_string())
     })?;
     let now_epoch = time::now_epoch();
     let health =
         health::probe_matches_with(&transport, now_epoch, &match_id, footybite_url.as_deref())
             .await;
     log::debug!(
-        "[sports] probe_health match_id={:?} state={} reason={}",
-        short_match_id(&match_id),
+        "[sports] probe_health state={} reason={}",
         health.state,
         health.reason
     );
@@ -214,22 +204,18 @@ pub async fn sports_match_sources(
 ) -> Result<SportsMatchSources, String> {
     let transport = client::ReqwestTransport::new().map_err(|error| {
         log::warn!("[sports] match_sources client init failed: {error}");
-        error.to_string()
+        crate::log_redaction::redact_text(&error.to_string())
     })?;
     let now_epoch = time::now_epoch();
     let result =
         sources::list_sources_with(&transport, now_epoch, &match_id, footybite_url.as_deref())
             .await
             .map_err(|error| {
-                log::warn!(
-                    "[sports] match_sources match_id={:?} failed: {error}",
-                    short_match_id(&match_id)
-                );
-                error.to_string()
+                log::warn!("[sports] match_sources failed: {error}");
+                crate::log_redaction::redact_text(&error.to_string())
             })?;
     log::debug!(
-        "[sports] match_sources match_id={:?} state={} sources={}",
-        short_match_id(&match_id),
+        "[sports] match_sources state={} sources={}",
         result.state,
         result.sources.len()
     );

@@ -25,7 +25,6 @@ const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
 const RETRY_MAX: u32 = 2;
 const RETRY_BASE_DELAY_MS: u64 = 300;
-const LOG_URL_LIMIT: usize = 120;
 
 #[derive(Debug, Clone)]
 pub(crate) struct HttpRequest {
@@ -95,14 +94,30 @@ pub(crate) enum TransportErrorKind {
 pub(crate) struct TransportError {
     pub kind: TransportErrorKind,
     pub detail: String,
+    pub class: &'static str,
 }
 
 impl TransportError {
     pub(crate) fn new(kind: TransportErrorKind, detail: impl Into<String>) -> Self {
+        let class = match kind {
+            TransportErrorKind::Timeout => "timeout",
+            TransportErrorKind::Connect => "connect",
+            TransportErrorKind::Other => "unknown",
+        };
         Self {
             kind,
-            detail: detail.into(),
+            detail: crate::log_redaction::redact_text(&detail.into()),
+            class,
         }
+    }
+
+    pub(crate) fn with_class(mut self, class: &'static str) -> Self {
+        self.class = class;
+        self
+    }
+
+    pub(crate) fn class(&self) -> &'static str {
+        self.class
     }
 
     fn is_retryable(&self) -> bool {
@@ -204,7 +219,9 @@ fn classify_reqwest_error(error: reqwest::Error) -> TransportError {
     } else {
         TransportErrorKind::Other
     };
-    TransportError::new(kind, error.to_string())
+    let class = crate::log_redaction::reqwest_error_class(&error);
+    let detail = crate::log_redaction::sanitized_reqwest_error(error);
+    TransportError::new(kind, detail).with_class(class)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -238,9 +255,15 @@ pub(crate) async fn send_with_retry<T: StpTransport>(
         match transport.send(req.clone()).await {
             Ok(response) => {
                 if response.is_retryable_status() && attempt < retry.max_retries {
+                    let class = if response.status == 429 {
+                        "rate-limited"
+                    } else {
+                        "http-status"
+                    };
                     log::warn!(
-                        "[sieutamphim] GET {} returned HTTP {}, retry {}/{}",
+                        "[{}] {} HTTP {} ({class}) retry {}/{}",
                         short_url(&req.url),
+                        operation_for_url(&req.url),
                         response.status,
                         attempt + 1,
                         retry.max_retries
@@ -254,11 +277,13 @@ pub(crate) async fn send_with_retry<T: StpTransport>(
             Err(error) => {
                 if error.is_retryable() && attempt < retry.max_retries {
                     log::warn!(
-                        "[sieutamphim] GET {} failed ({}), retry {}/{}",
+                        "[{}] {} failed ({}) retry {}/{}: {}",
                         short_url(&req.url),
-                        error,
+                        operation_for_url(&req.url),
+                        error.class(),
                         attempt + 1,
-                        retry.max_retries
+                        retry.max_retries,
+                        error
                     );
                     sleep_backoff(retry.base_delay, attempt).await;
                     attempt += 1;
@@ -277,12 +302,39 @@ async fn sleep_backoff(base: Duration, attempt: u32) {
     }
 }
 
-/// Log-safe URL form: drops query strings/fragments and caps the length.
+/// Log-safe URL form: source alias for known sources, `<redacted-url>` for any
+/// other external URL, internal dev URLs unchanged. Never carries host/path.
 pub(crate) fn short_url(url: &str) -> String {
-    let base = url.split(['?', '#']).next().unwrap_or(url);
-    let mut out: String = base.chars().take(LOG_URL_LIMIT).collect();
-    if base.chars().count() > LOG_URL_LIMIT {
-        out.push('…');
+    crate::log_redaction::redact_url(url)
+}
+
+/// Coarse operation label derived from the request URL (never logged raw).
+pub(crate) fn operation_for_url(url: &str) -> &'static str {
+    let lower = url.to_ascii_lowercase();
+    let path = url::Url::parse(url)
+        .map(|parsed| parsed.path().to_ascii_lowercase())
+        .unwrap_or_default();
+    if path.contains("admin-ajax") || path.contains("wp-json") {
+        return "search";
     }
-    out
+    if path.contains("sitemap") {
+        return "sync";
+    }
+    if path.contains("/xem-phim/") {
+        return "detail";
+    }
+    if path.contains("/sora/")
+        || path.contains("/embed")
+        || lower.contains("abysscdn")
+        || lower.contains("kkphimplayer")
+        || lower.contains("short.icu")
+        || lower.contains("short.ink")
+        || lower.contains("abyssplayer")
+    {
+        return "playback";
+    }
+    if path.is_empty() || path == "/" {
+        return "base-url";
+    }
+    "request"
 }

@@ -67,7 +67,7 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
                         cors_response_builder(StatusCode::BAD_REQUEST)
                             .body(Vec::new())
                             .unwrap_or_else(|e| {
-                                eprintln!("[protocol] failed to build BAD_REQUEST (invalid URI) response: {e}");
+                                crate::redacted_eprintln!("[protocol] failed to build BAD_REQUEST (invalid URI) response: {e}");
                                 Response::new(Vec::new())
                             }),
                     );
@@ -85,7 +85,7 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
                         .header("Access-Control-Allow-Headers", "*")
                         .body(Vec::new())
                         .unwrap_or_else(|e| {
-                            eprintln!("[protocol] failed to build OPTIONS response: {e}");
+                            crate::redacted_eprintln!("[protocol] failed to build OPTIONS response: {e}");
                             Response::new(Vec::new())
                         })
                 );
@@ -101,20 +101,20 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
 
                 match handle_cover_post(raw_id, thumb, body).await {
                     Ok(_) => responder.respond(cors_response_builder(StatusCode::OK).body(Vec::new()).unwrap_or_else(|e| {
-                        eprintln!("[protocol] failed to build 200 (cover POST) response: {e}");
+                        crate::redacted_eprintln!("[protocol] failed to build 200 (cover POST) response: {e}");
                         Response::new(Vec::new())
                     })),
                     // Bad id / bad payload → 400 with a short reason (never the
                     // raw error internals); disk failures → 500 with the error
                     // logged here and a bare body.
                     Err(CoverError::BadId(e)) => responder.respond(cors_response_builder(StatusCode::BAD_REQUEST).body(e.into_bytes()).unwrap_or_else(|e| {
-                        eprintln!("[protocol] failed to build 400 (cover POST) response: {e}");
+                        crate::redacted_eprintln!("[protocol] failed to build 400 (cover POST) response: {e}");
                         Response::new(Vec::new())
                     })),
                     Err(e) => {
-                        eprintln!("[protocol] cover POST failed (id={raw_id}): {e:?}");
+                        crate::redacted_eprintln!("[protocol] cover POST failed (id={raw_id}): {e:?}");
                         responder.respond(cors_response_builder(StatusCode::INTERNAL_SERVER_ERROR).body(Vec::new()).unwrap_or_else(|e| {
-                            eprintln!("[protocol] failed to build 500 (cover POST) response: {e}");
+                            crate::redacted_eprintln!("[protocol] failed to build 500 (cover POST) response: {e}");
                             Response::new(Vec::new())
                         }))
                     }
@@ -145,7 +145,7 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
                             .header("Cache-Control", "public, max-age=31536000, immutable")
                             .body(bytes)
                             .unwrap_or_else(|e| {
-                                eprintln!("[protocol] failed to build 200 ({label}) response: {e}");
+                                crate::redacted_eprintln!("[protocol] failed to build 200 ({label}) response: {e}");
                                 Response::new(Vec::new())
                             }),
                     ),
@@ -154,7 +154,7 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
                             cors_response_builder(StatusCode::BAD_REQUEST)
                                 .body(Vec::new())
                                 .unwrap_or_else(|e| {
-                                    eprintln!(
+                                    crate::redacted_eprintln!(
                                         "[protocol] failed to build 400 ({label}) response: {e}"
                                     );
                                     Response::new(Vec::new())
@@ -165,7 +165,7 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
                         cors_response_builder(StatusCode::NOT_FOUND)
                             .body(Vec::new())
                             .unwrap_or_else(|e| {
-                                eprintln!("[protocol] failed to build 404 ({label}) response: {e}");
+                                crate::redacted_eprintln!("[protocol] failed to build 404 ({label}) response: {e}");
                                 Response::new(Vec::new())
                             }),
                     ),
@@ -173,7 +173,7 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
                         cors_response_builder(StatusCode::INTERNAL_SERVER_ERROR)
                             .body(Vec::new())
                             .unwrap_or_else(|e| {
-                                eprintln!("[protocol] failed to build 500 ({label}) response: {e}");
+                                crate::redacted_eprintln!("[protocol] failed to build 500 ({label}) response: {e}");
                                 Response::new(Vec::new())
                             }),
                     ),
@@ -187,7 +187,7 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
                     Some((_, id)) => id.into_owned(),
                     None => {
                         responder.respond(cors_response_builder(StatusCode::BAD_REQUEST).body(b"Missing ID".to_vec()).unwrap_or_else(|e| {
-                            eprintln!("[protocol] failed to build 400 (cover missing id) response: {e}");
+                            crate::redacted_eprintln!("[protocol] failed to build 400 (cover missing id) response: {e}");
                             Response::new(Vec::new())
                         }));
                         return;
@@ -210,7 +210,7 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
                                     .header("ETag", etag)
                                     .body(Vec::new())
                                     .unwrap_or_else(|e| {
-                                        eprintln!("[protocol] failed to build 304 (not modified) response: {e}");
+                                        crate::redacted_eprintln!("[protocol] failed to build 304 (not modified) response: {e}");
                                         Response::new(Vec::new())
                                     })
                             );
@@ -226,7 +226,7 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
                                     .header("ETag", etag)
                                 .body(cover_response_body(bytes_val))
                                 .unwrap_or_else(|e| {
-                                    eprintln!("[protocol] failed to build 200 (cover) response: {e}");
+                                    crate::redacted_eprintln!("[protocol] failed to build 200 (cover) response: {e}");
                                     Response::new(Vec::new())
                                 })
                             );
@@ -237,7 +237,7 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
                             cors_response_builder(StatusCode::BAD_REQUEST)
                                 .body(e.into_bytes())
                                 .unwrap_or_else(|e| {
-                                    eprintln!("[protocol] failed to build 400 (bad id) response: {e}");
+                                    crate::redacted_eprintln!("[protocol] failed to build 400 (bad id) response: {e}");
                                     Response::new(Vec::new())
                                 })
                         );
@@ -246,12 +246,12 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
                     // root): log the detail server-side, reply bare 500 — the
                     // frontend must not see filesystem details.
                     Err(CoverError::DiskRead(e)) | Err(CoverError::DiskWrite(e)) => {
-                        eprintln!("[protocol] cover GET disk error (id={file_id}): {e}");
+                        crate::redacted_eprintln!("[protocol] cover GET disk error (id={file_id}): {e}");
                         responder.respond(
                             cors_response_builder(StatusCode::INTERNAL_SERVER_ERROR)
                                 .body(Vec::new())
                                 .unwrap_or_else(|e| {
-                                    eprintln!("[protocol] failed to build 500 (cover disk) response: {e}");
+                                    crate::redacted_eprintln!("[protocol] failed to build 500 (cover disk) response: {e}");
                                     Response::new(Vec::new())
                                 })
                         );
@@ -261,7 +261,7 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
                             cors_response_builder(StatusCode::NO_CONTENT)
                                 .body(Vec::new())
                                 .unwrap_or_else(|e| {
-                                    eprintln!("[protocol] failed to build 204 (no cover) response: {e}");
+                                    crate::redacted_eprintln!("[protocol] failed to build 204 (no cover) response: {e}");
                                     Response::new(Vec::new())
                                 })
                         );
@@ -271,7 +271,7 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
             }
 
             responder.respond(cors_response_builder(StatusCode::NOT_FOUND).body(Vec::new()).unwrap_or_else(|e| {
-                eprintln!("[protocol] failed to build 404 response: {e}");
+                crate::redacted_eprintln!("[protocol] failed to build 404 response: {e}");
                 Response::new(Vec::new())
             }));
         });

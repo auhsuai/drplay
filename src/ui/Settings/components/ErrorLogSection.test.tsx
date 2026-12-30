@@ -407,4 +407,25 @@ describe("ErrorLogSection", () => {
     expect(await screen.findByText("fresh crash on day A")).toBeTruthy();
     expect(screen.getByText("boom day A")).toBeTruthy();
   });
+
+  it("sanitizes stale entries (old source URLs/names) when rendering", async () => {
+    useLiveQueryMock.mockReturnValue([
+      {
+        id: "legacy-raw",
+        ts: DAY_A,
+        level: "error",
+        source: "hhpanda",
+        message: "GET https://www.hhpanda.st/wp-json?token=abc failed",
+        stack: "at f (https://site.api.espn.com/x)",
+      },
+    ]);
+    render(<ErrorLogSection />);
+    await screen.findByText(KEY_A);
+    fireEvent.click(screen.getByText(KEY_A));
+    await screen.findAllByText(/video-source-1/);
+
+    const text = document.body.textContent ?? "";
+    expect(text).not.toMatch(/hhpanda|espn|token=abc|https?:\/\//i);
+    expect(text).toContain("video-source-1");
+  });
 });

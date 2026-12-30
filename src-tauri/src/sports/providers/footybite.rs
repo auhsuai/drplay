@@ -68,26 +68,31 @@ pub(crate) async fn fetch(
     let mut matches = Vec::new();
     let mut ok_count = 0usize;
     let mut first_error: Option<String> = None;
-    for (url, result) in requests {
+    for (_url, result) in requests {
         match result {
             Ok(response) if response.is_success() => {
                 ok_count += 1;
                 matches.extend(parse_page(&response.body_text(), now_epoch));
             }
             Ok(response) => {
-                let detail = format!(
-                    "GET {} returned HTTP {}",
-                    client::short_url(&url),
-                    response.status
+                let detail = format!("fixtures HTTP {} (http-status)", response.status);
+                log::warn!(
+                    "[{}] {detail}",
+                    crate::log_redaction::ALIAS_SPORTS_SOURCE_2
                 );
-                log::warn!("[sports] footybite {detail}");
                 if first_error.is_none() {
                     first_error = Some(detail);
                 }
             }
             Err(error) => {
-                let detail = format!("GET {} failed: {error}", client::short_url(&url));
-                log::warn!("[sports] footybite {detail}");
+                let detail = format!(
+                    "fixtures request failed ({}): {error}",
+                    error.class()
+                );
+                log::warn!(
+                    "[{}] {detail}",
+                    crate::log_redaction::ALIAS_SPORTS_SOURCE_2
+                );
                 if first_error.is_none() {
                     first_error = Some(detail);
                 }

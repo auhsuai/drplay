@@ -105,11 +105,8 @@ where
         {
             Ok(resolved) => return Ok(resolved),
             Err(detail) => {
-                let quality: String = candidate.quality.chars().take(16).collect();
-                log::warn!(
-                    "[media_download] hhpanda candidate sv={} quality={quality:?} failed: {detail}",
-                    candidate.sv
-                );
+                let detail = crate::log_redaction::redact_text(&detail);
+                log::warn!("[media_download] candidate resolve failed: {detail}");
                 last_detail = detail;
             }
         }
@@ -198,7 +195,9 @@ async fn open_session(
                 resolve_hhpanda_first(ep, candidates, |post_id, ep, sv, quality| async move {
                     crate::hhpanda::resolve_stream(&post_id, &ep, sv, &quality)
                         .await
-                        .map_err(|error| error.to_string())
+                        .map_err(|error| {
+                            crate::log_redaction::redact_text(&error.to_string())
+                        })
                 })
                 .await?;
             let handle = crate::stream_proxy::open_hhpanda_resolved_stream(app, &resolved)
@@ -250,7 +249,8 @@ fn close_session(app: &tauri::AppHandle, session: &OpenSession) {
         }
     };
     if let Err(error) = result {
-        log::warn!("[media_download] close relay session failed: {error}");
+        let clean = crate::log_redaction::redact_text(&error);
+        log::warn!("[media_download] close relay session failed: {clean}");
     }
 }
 

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { sanitizeString } from "./logRedaction";
 import { captureError } from "./errorLog";
 import { isHhpandaGateEnabled } from "./hhpandaGate";
 import type {
@@ -84,11 +85,7 @@ export interface SportsHealth {
 }
 
 export type SportsApiErrorKind =
-  | "gate_disabled"
-  | "timeout"
-  | "command"
-  | "parse"
-  | "unknown";
+  "gate_disabled" | "timeout" | "command" | "parse" | "unknown";
 
 export class SportsApiError extends Error {
   readonly kind: SportsApiErrorKind;
@@ -148,8 +145,7 @@ const STATUSES: readonly SportsMatchStatus[] = [
 
 function isSportsMatchStatus(value: unknown): value is SportsMatchStatus {
   return (
-    typeof value === "string" &&
-    (STATUSES as readonly string[]).includes(value)
+    typeof value === "string" && (STATUSES as readonly string[]).includes(value)
   );
 }
 
@@ -252,7 +248,7 @@ function normalizeListResult(raw: unknown): SportsListResult | null {
     for (const entry of raw.sourcesFailed) {
       if (!isRecord(entry)) continue;
       const source = nonEmptyString(entry.source);
-      const message = optionalString(entry.message) ?? "";
+      const message = sanitizeString(optionalString(entry.message) ?? "");
       if (source === undefined) continue;
       const code = nonEmptyString(entry.code);
       failures.push({
@@ -273,9 +269,10 @@ function normalizeHealth(raw: unknown): SportsHealth | null {
   if (!isRecord(raw)) return null;
   const state = raw.state;
   if (state !== "green" && state !== "orange" && state !== "red") return null;
-  const reason = nonEmptyString(raw.reason);
+  const reasonRaw = nonEmptyString(raw.reason);
   const checkedAt = nonEmptyString(raw.checkedAt);
-  if (reason === undefined || checkedAt === undefined) return null;
+  if (reasonRaw === undefined || checkedAt === undefined) return null;
+  const reason = sanitizeString(reasonRaw);
   return { state, reason, checkedAt };
 }
 
@@ -300,7 +297,9 @@ function normalizeStreamSource(raw: unknown): SportsStreamSource | null {
     return null;
   }
   const qualityHint = nonEmptyString(raw.qualityHint);
-  const healthReason = nonEmptyString(raw.healthReason);
+  const healthReasonRaw = nonEmptyString(raw.healthReason);
+  const healthReason =
+    healthReasonRaw !== undefined ? sanitizeString(healthReasonRaw) : undefined;
   return {
     id,
     name,

@@ -6,6 +6,7 @@ use tauri::Manager;
 use std::path::{Path, PathBuf};
 
 pub mod protocol;
+pub mod log_redaction;
 mod thumbnail;
 mod auth;
 mod tray;
@@ -215,6 +216,20 @@ fn log_level_from_env() -> log::LevelFilter {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Panic payloads may carry URLs/domains/source names; keep stderr clean.
+    std::panic::set_hook(Box::new(|info| {
+        let payload = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|value| (*value).to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "non-string panic payload".to_string());
+        let location = info
+            .location()
+            .map(|location| location.to_string())
+            .unwrap_or_else(|| "<unknown>".to_string());
+        redacted_eprintln!("[drplay] panic at {location}: {payload}");
+    }));
     // Phase 3 S1: must run before the builder creates config windows so the
     // main webview is hosted on DirectComposition (unless env/PiP opts out).
     #[cfg(windows)]
@@ -236,6 +251,18 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(
             tauri_plugin_log::Builder::new()
+                // Central formatter: applies to every target (Stdout + LogDir)
+                // and always aliases source targets + redacts message text.
+                .format(|out, message, record| {
+                    let timestamp = crate::log_redaction::utc_timestamp_brackets();
+                    let line = crate::log_redaction::format_log_line(
+                        &timestamp,
+                        record.target(),
+                        &record.level().to_string(),
+                        &message.to_string(),
+                    );
+                    out.finish(format_args!("{line}"));
+                })
                 // File target: OS log dir (Windows:
                 // %LOCALAPPDATA%/<bundle id>/logs/drplay.log) + stdout so dev
                 // runs still see records in the terminal.
@@ -312,7 +339,7 @@ pub fn run() {
                 crate::protocol::cover::init_covers_root(covers_root.clone());
                 crate::protocol::cover::spawn_covers_gc(covers_root);
             } else {
-                eprintln!(
+                redacted_eprintln!(
                     "[drplay] app_cache_dir unavailable - cover cache and thumbnail GC will not be initialized"
                 );
             }
@@ -579,7 +606,7 @@ pub fn run() {
     let app = match app_result {
         Ok(app) => app,
         Err(e) => {
-            eprintln!("[drplay] failed to build tauri application: {e}");
+            redacted_eprintln!("[drplay] failed to build tauri application: {e}");
             std::process::exit(1);
         }
     };

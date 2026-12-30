@@ -1,7 +1,18 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileDownloadProgressEvent } from "../utils/fileDownload";
-import { mockedInvoke, mockedGetValidToken, mockedFetchWithAuth, mockedGetEffectiveDownloadPath, mockedGetCustomDownloadPath, mockedJoin, mockedOpen, makeTrack, metadataResponse, runDownload } from "./useMenuDownload.testUtils";
+import {
+  mockedInvoke,
+  mockedGetValidToken,
+  mockedFetchWithAuth,
+  mockedGetEffectiveDownloadPath,
+  mockedGetCustomDownloadPath,
+  mockedJoin,
+  mockedOpen,
+  makeTrack,
+  metadataResponse,
+  runDownload,
+} from "./useMenuDownload.testUtils";
 
 const { MockChannel } = vi.hoisted(() => {
   class MockChannel {
@@ -38,6 +49,12 @@ vi.mock("../utils/downloadPath", () => ({
   getEffectiveDownloadPath: vi.fn(),
   getCustomDownloadPath: vi.fn(),
 }));
+
+vi.mock("../utils/errorLog", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../utils/errorLog")>();
+  return { ...actual, captureError: vi.fn().mockResolvedValue(undefined) };
+});
+import { captureError } from "../utils/errorLog";
 
 // Minimal TFunction backed by the real en resources: the hook no longer
 // passes fallbacks to t(), so a real resource lookup keeps the asserted
@@ -222,6 +239,34 @@ describe("useMenuDownload error handling", () => {
     expect(request.expectedSize).toBeNull();
     expect(request.md5).toBeNull();
     expect(result.current.downloadMessage).toContain("Saved to:");
+  });
+
+  it("sanitizes leaked source URLs in captured download errors", async () => {
+    vi.mocked(captureError).mockClear();
+    mockedInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "file_download_free_space")
+        return Promise.resolve(1_000_000_000);
+      if (cmd === "start_file_download") {
+        return Promise.reject(
+          new Error(
+            "network: GET https://www.hhpanda.st/x?token=abc123 failed",
+          ),
+        );
+      }
+      return Promise.resolve(undefined);
+    });
+
+    const result = await runDownload();
+
+    expect(result.current.downloadMessage ?? "").not.toMatch(
+      /hhpanda|token=abc123|https?:\/\//i,
+    );
+    const logged = vi
+      .mocked(captureError)
+      .mock.calls.map((call) => call[0])
+      .find((entry) => entry.source === "useMenuDownload");
+    expect(logged?.message ?? "").not.toMatch(/hhpanda|abc123|https?:\/\//i);
+    expect(logged?.message ?? "").toContain("video-source-1");
   });
 });
 

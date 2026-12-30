@@ -17,6 +17,13 @@ vi.mock("./apiClient", () => ({
   fetchWithAuth: vi.fn(),
 }));
 
+vi.mock("./errorLog", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./errorLog")>();
+  return { ...actual, captureError: vi.fn().mockResolvedValue(undefined) };
+});
+
+import { captureError } from "./errorLog";
+
 const mockedFetchWithAuth = vi.mocked(fetchWithAuth);
 
 // Minimal TFunction backed by the key itself: the message mapping is
@@ -304,5 +311,18 @@ describe("fetchMetadataBestEffort", () => {
       metadata: {},
       fileGone: false,
     });
+  });
+
+  it("sanitizes leaked source URLs in the transient-failure log", async () => {
+    mockedFetchWithAuth.mockRejectedValue(
+      new Error("network down at https://www.hhpanda.st/x?token=abc123"),
+    );
+
+    await fetchMetadataBestEffort("file-1");
+
+    const calls = vi.mocked(captureError).mock.calls;
+    const logged = calls[calls.length - 1]?.[0];
+    expect(logged?.message ?? "").not.toMatch(/hhpanda|abc123|https?:\/\//i);
+    expect(logged?.message ?? "").toContain("video-source-1");
   });
 });

@@ -111,7 +111,7 @@ impl MediaDownloadError {
     pub(crate) fn new(code: &'static str, detail: impl Into<String>) -> Self {
         Self {
             code,
-            detail: detail.into(),
+            detail: crate::log_redaction::redact_text(&detail.into()),
         }
     }
 
@@ -140,12 +140,17 @@ impl MediaDownloadError {
 
     /// Wire form sent to the WebView: `<code>: <detail>`.
     pub(crate) fn to_wire(&self) -> String {
-        format!("{}: {}", self.code, self.detail)
+        crate::log_redaction::redact_text(&format!("{}: {}", self.code, self.detail))
     }
 }
 
 impl std::fmt::Display for MediaDownloadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {}", self.code, self.detail)
+        write!(
+            f,
+            "{}: {}",
+            self.code,
+            crate::log_redaction::redact_text(&self.detail)
+        )
     }
 }

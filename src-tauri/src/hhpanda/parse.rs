@@ -24,7 +24,6 @@ const MAX_THUMBNAIL_URL_LEN: usize = 2048;
 const THUMBNAIL_ALLOWED_HOSTS: &[&str] = &[SITE_HOST, WWW_SITE_HOST];
 const MAX_EP_LEN: usize = 64;
 const MAX_EMBED_ID_LEN: usize = 64;
-const LOG_INPUT_LIMIT: usize = 60;
 
 #[derive(Debug)]
 pub(crate) struct ParsedShowPage {
@@ -39,14 +38,6 @@ pub(crate) struct EmbedMeta {
     pub video_id: String,
     pub pass: String,
     pub source: String,
-}
-
-fn truncate(value: &str, limit: usize) -> String {
-    let mut out: String = value.chars().take(limit).collect();
-    if value.chars().count() > limit {
-        out.push('…');
-    }
-    out
 }
 
 // ---------------------------------------------------------------------------
@@ -65,7 +56,7 @@ pub(crate) fn validate_slug(slug: &str) -> Result<String, HhpandaError> {
         Err(HhpandaError::new(
             ErrorCode::InvalidInput,
             "slug",
-            format!("invalid show slug {:?}", truncate(slug, LOG_INPUT_LIMIT)),
+            "invalid show slug",
         ))
     }
 }
@@ -137,7 +128,7 @@ pub(crate) fn normalize_show_slug_or_url(input: &str) -> Result<String, HhpandaE
             HhpandaError::new(
                 ErrorCode::InvalidInput,
                 "slug_or_url",
-                format!("invalid show URL {:?}", truncate(trimmed, LOG_INPUT_LIMIT)),
+                "invalid show URL",
             )
         })?;
         let scheme_ok = parsed.scheme() == "https" || parsed.scheme() == "http";
@@ -154,10 +145,7 @@ pub(crate) fn normalize_show_slug_or_url(input: &str) -> Result<String, HhpandaE
             return Err(HhpandaError::new(
                 ErrorCode::InvalidInput,
                 "slug_or_url",
-                format!(
-                    "unsupported show URL {:?}",
-                    truncate(trimmed, LOG_INPUT_LIMIT)
-                ),
+                "unsupported show URL (allowed host and single slug path required)",
             ));
         }
         return validate_slug(parsed.path().trim_matches('/'));

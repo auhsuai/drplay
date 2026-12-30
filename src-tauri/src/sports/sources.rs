@@ -415,16 +415,17 @@ async fn fetch_mirrors(
                 }
                 Ok(response) => {
                     log::debug!(
-                        "[sports] mirror {} returned HTTP {}",
-                        client::short_url(&mirror_url),
+                        "[{}] match-sources mirror HTTP {} (http-status)",
+                        crate::log_redaction::ALIAS_SPORTS_SOURCE_4,
                         response.status
                     );
                     (mirror_url, None)
                 }
                 Err(error) => {
                     log::debug!(
-                        "[sports] mirror {} failed: {error}",
-                        client::short_url(&mirror_url)
+                        "[{}] match-sources mirror failed ({}): {error}",
+                        crate::log_redaction::ALIAS_SPORTS_SOURCE_4,
+                        error.class()
                     );
                     (mirror_url, None)
                 }
@@ -603,7 +604,7 @@ pub(crate) async fn list_sources_with(
         return Err(SportsError::new(
             ErrorCode::InvalidInput,
             "match_sources",
-            "footybite_url must be an http(s) footybite host url",
+            "match url must be an http(s) url on an allowed host",
         ));
     };
     let req = HttpRequest::get(page_url.clone()).header("Accept", HTML_ACCEPT);
@@ -614,8 +615,9 @@ pub(crate) async fn list_sources_with(
                 ErrorCode::Network,
                 "match_sources",
                 format!(
-                    "footybite page {} failed: {error}",
-                    client::short_url(&page_url)
+                    "{} match-sources request failed ({}): {error}",
+                    crate::log_redaction::ALIAS_SPORTS_SOURCE_2,
+                    error.class()
                 ),
             )
         })?;
@@ -624,8 +626,8 @@ pub(crate) async fn list_sources_with(
             ErrorCode::ProviderFailed,
             "match_sources",
             format!(
-                "footybite page {} returned HTTP {}",
-                client::short_url(&page_url),
+                "{} match-sources HTTP {} (http-status)",
+                crate::log_redaction::ALIAS_SPORTS_SOURCE_2,
                 response.status
             ),
         ));

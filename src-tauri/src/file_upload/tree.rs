@@ -266,7 +266,7 @@ fn display_rel(rel: &str) -> &str {
 /// One line, module tag, relative paths only — no absolute path, no file name
 /// of a file the user did not pick for logging.
 fn log_scan(message: &str) {
-    eprintln!("[drplay][upload-tree] {message}");
+    crate::redacted_eprintln!("[drplay][upload-tree] {message}");
 }
 
 #[cfg(test)]

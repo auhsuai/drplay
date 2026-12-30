@@ -3,6 +3,7 @@ import type { SourceMeta } from "./native";
 import { getValidToken } from "../utils/tokenRefresh";
 import { backoffDelay } from "../utils/retryDelay";
 import { captureError } from "../utils/errorLog";
+import { sanitizeString } from "../utils/logRedaction";
 
 export type { SourceMeta } from "./native";
 
@@ -336,7 +337,7 @@ export class SourceDownloadSession {
     void captureError({
       level: "warn",
       source: "audioEditorDownload",
-      message: `chunk-download-failed (${error.code}): ${error.message}`,
+      message: `chunk-download-failed (${error.code}): ${sanitizeString(error.message)}`,
     });
   }
 

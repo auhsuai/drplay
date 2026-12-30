@@ -494,3 +494,482 @@ describe("errorLog sanitizeString — widened token/id value charset", () => {
     expect(sanitizeString(plain)).toBe(plain);
   });
 });
+
+const FORBIDDEN_SOURCE_TOKENS = [
+  "hhpanda",
+  "streamfree",
+  "streamfree.vip",
+  "hhpanda.st",
+  "sieutamphim",
+  "abysscdn",
+  "abysscdn.com",
+  "sssrr",
+  "sssrr.org",
+  "short.icu",
+  "short.ink",
+  "abyssplayer",
+  "abyssplayer.com",
+  "kkphimplayer",
+  "espn",
+  "espn.com",
+  "espncdn.com",
+  "footybite",
+  "footybite.gd",
+  "livescore",
+  "livescore.com",
+  "totalsportek",
+  "totalsportek10.com",
+  "dovomin",
+  "dovomin.cyou",
+  "kingdome",
+  "clapper",
+  "minimus",
+  "minigus",
+  "fsportshd",
+] as const;
+
+function assertNoSourceLeak(text: string, context: string): void {
+  const lower = text.toLowerCase();
+  for (const needle of FORBIDDEN_SOURCE_TOKENS) {
+    expect(
+      lower.includes(needle),
+      `${context}: leaked \`${needle}\` in: ${text}`,
+    ).toBe(false);
+  }
+  expect(
+    lower.includes("error sending request"),
+    `${context}: raw library error leaked in: ${text}`,
+  ).toBe(false);
+  const urls = text.match(/https?:\/\/[^\s)'"}]+/gi) ?? [];
+  for (const url of urls) {
+    const allowed =
+      url.startsWith("http://localhost") ||
+      url.startsWith("http://tauri.localhost") ||
+      url.startsWith("http://127.0.0.1");
+    expect(
+      allowed,
+      `${context}: external URL survived: ${url} in: ${text}`,
+    ).toBe(true);
+  }
+}
+
+describe("errorLog redaction — source URL aliases", () => {
+  it.each([
+    [
+      "https://user:pass@www.hhpanda.st:8443/wp-json/wp/v2/posts?token=secret123&search=abc#frag",
+      "video-source-1",
+    ],
+    ["https://streamfree.vip/embed/v/1?access_token=aaa", "video-source-1"],
+    [
+      "https://www.sieutamphim.tech/xem-phim/a/tap-1/?sig=abc",
+      "video-source-2",
+    ],
+    ["https://sieutamphim.pro/show", "video-source-2"],
+    ["https://sieutamphim.site/show", "video-source-2"],
+    ["https://sieutamphim.cloud/show", "video-source-2"],
+    ["https://sieutamphim.art/show", "video-source-2"],
+    ["https://www.abysscdn.com/?v=slug", "video-source-2"],
+    ["https://abc.sssrr.org/sora/1/tok", "video-source-2"],
+    ["https://short.icu/abc", "video-source-2"],
+    ["https://short.ink/xyz", "video-source-2"],
+    ["https://abyssplayer.com/e/1", "video-source-2"],
+    ["https://xkkphimplayerx.com/e/1", "video-source-2"],
+    [
+      "https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard?dates=20261229",
+      "sports-source-1",
+    ],
+    ["https://a.espncdn.com/i/teamlogos/500/388.png", "sports-source-1"],
+    ["https://footybite.gd/date/tomorrow", "sports-source-2"],
+    ["https://footybite.soccer/x", "sports-source-2"],
+    ["https://footybite.is/x", "sports-source-2"],
+    [
+      "https://prod-public-api.livescore.com/v1/api/app/date/soccer/20261229/0?MD=1",
+      "sports-source-3",
+    ],
+    ["https://live3.totalsportek10.com/x/1?token=abc", "sports-source-4"],
+    ["https://dovomin.cyou/web713?x=.m3u8", "sports-source-4"],
+    ["https://kingdome.top/new-stream-embed/web713", "sports-source-4"],
+    ["https://clapper.example.test/x", "sports-source-4"],
+    ["https://minimus.example.test/x", "sports-source-4"],
+    ["https://minigus.example.test/x", "sports-source-4"],
+    ["https://fsportshd.example.test/x", "sports-source-4"],
+  ])("maps %s to %s and leaves no leak in context", (url, alias) => {
+    expect(sanitizeString(url)).toBe(alias);
+    const line = sanitizeString(`GET ${url} failed HTTP 503 retry 1/2`);
+    assertNoSourceLeak(line, alias);
+    expect(line).toContain(alias);
+    expect(line).toContain("retry 1/2");
+  });
+
+  it("redacts unknown external URLs and IPs with query/userinfo/fragment", () => {
+    const out = sanitizeString(
+      "GET https://user:pass@site.example.com:8443/secret/path?token=abc123&x=1#frag failed",
+    );
+    expect(out).toBe("GET <redacted-url> failed");
+    for (const leak of [
+      "user",
+      "pass",
+      "site.example.com",
+      "8443",
+      "secret",
+      "abc123",
+      "frag",
+    ]) {
+      expect(out).not.toContain(leak);
+    }
+    expect(
+      sanitizeString("GET https://[2001:db8::1]:8443/private?token=x failed"),
+    ).toBe("GET <redacted-url> failed");
+  });
+
+  it("neutralizes reqwest error phrase with wrapped source URL", () => {
+    const out = sanitizeString(
+      "request failed: error sending request for url (https://www.hhpanda.st/wp-json/wp/v2/posts?search=secret&per_page=30)",
+    );
+    expect(out).toBe("request failed: request failed for (video-source-1)");
+    assertNoSourceLeak(out, "reqwest error");
+    expect(out).not.toContain("wp-json");
+    expect(out).not.toContain("search=");
+  });
+});
+
+describe("errorLog redaction — bare domains and internal dev URLs", () => {
+  it("maps bare domains (known + unknown) to alias or placeholder", () => {
+    expect(sanitizeString("host www.hhpanda.st down")).toBe(
+      "host video-source-1 down",
+    );
+    expect(sanitizeString("host streamfree.vip down")).toBe(
+      "host video-source-1 down",
+    );
+    expect(sanitizeString("host www.sieutamphim.tech and abysscdn.com")).toBe(
+      "host video-source-2 and video-source-2",
+    );
+    expect(sanitizeString("host abc.sssrr.org and short.icu")).toBe(
+      "host video-source-2 and video-source-2",
+    );
+    expect(sanitizeString("host site.api.espn.com and a.espncdn.com")).toBe(
+      "host sports-source-1 and sports-source-1",
+    );
+    expect(
+      sanitizeString("host footybite.gd and prod-public-api.livescore.com"),
+    ).toBe("host sports-source-2 and sports-source-3");
+    expect(
+      sanitizeString("host live3.totalsportek10.com and dovomin.cyou"),
+    ).toBe("host sports-source-4 and sports-source-4");
+    expect(sanitizeString("host unknown-domain.example.com here")).toBe(
+      "host <redacted-domain> here",
+    );
+    expect(sanitizeString("host totalunknown.xyz here")).toBe(
+      "host <redacted-domain> here",
+    );
+    expect(sanitizeString("scheme-less www.hhpanda.st/watch/x?token=abc")).toBe(
+      "scheme-less video-source-1",
+    );
+    expect(
+      sanitizeString("scheme-less unknown.example.com/watch/x?token=abc"),
+    ).toBe("scheme-less <redacted-url>");
+    expect(sanitizeString("ip 203.0.113.9 and 127.0.0.1")).toBe(
+      "ip <redacted-domain> and 127.0.0.1",
+    );
+    assertNoSourceLeak(
+      sanitizeString("connect user:pass@site.example.com:8443/x failed"),
+      "bare userinfo",
+    );
+  });
+
+  it("preserves local dev URLs (localhost / tauri.localhost) exactly", () => {
+    for (const url of [
+      "http://localhost:1420/foo/bar?token=keep&x=1#frag",
+      "http://localhost:3000/stream?id=keep",
+      "http://tauri.localhost/index.html?path=hhpanda-cover",
+    ]) {
+      const line = `local proxy ${url} answered 503`;
+      expect(sanitizeString(line)).toBe(line);
+    }
+    expect(sanitizeString("binding 127.0.0.1:1420 and localhost:3000")).toBe(
+      "binding 127.0.0.1:1420 and localhost:3000",
+    );
+  });
+
+  it("maps source names in labels/targets/context to aliases", () => {
+    expect(
+      sanitizeString("[hhpanda] [sieutamphim] [espn] [footybite] [livescore]"),
+    ).toBe(
+      "[video-source-1] [video-source-2] [sports-source-1] [sports-source-2] [sports-source-3]",
+    );
+    expect(sanitizeString("tauri_app_lib::hhpanda::resolve")).toBe(
+      "tauri_app_lib::video-source-1::resolve",
+    );
+    expect(sanitizeString("tauri_app_lib::sieutamphim::resolve")).toBe(
+      "tauri_app_lib::video-source-2::resolve",
+    );
+    expect(sanitizeString("tauri_app_lib::sports::providers::espn")).toBe(
+      "tauri_app_lib::sports::providers::sports-source-1",
+    );
+    expect(sanitizeString("tauri_app_lib::sports::providers::footybite")).toBe(
+      "tauri_app_lib::sports::providers::sports-source-2",
+    );
+    expect(sanitizeString("tauri_app_lib::sports::providers::livescore")).toBe(
+      "tauri_app_lib::sports::providers::sports-source-3",
+    );
+    expect(sanitizeString("label=SieuTamPhim")).toBe("label=video-source-2");
+  });
+});
+
+describe("errorLog redaction — all source groups in messages/objects/Errors", () => {
+  const cases: ReadonlyArray<{
+    alias: string;
+    url: string;
+    target: string;
+    raw: string;
+  }> = [
+    {
+      alias: "video-source-1",
+      url: "https://www.hhpanda.st/wp-json/wp/v2/posts?search=abc&token=xyz",
+      target: "tauri_app_lib::hhpanda::client",
+      raw: "[hhpanda] fetch-home HTTP 429 (rate-limited) retry 1/2 after https://www.hhpanda.st/wp-json/wp/v2/posts?search=abc&token=xyz",
+    },
+    {
+      alias: "video-source-1",
+      url: "https://streamfree.vip/embed/v/x?token=abc",
+      target: "tauri_app_lib::hhpanda::resolve",
+      raw: "[hhpanda] detail failed (timeout) retry 2/2: error sending request for url (https://streamfree.vip/embed/v/x?token=abc)",
+    },
+    {
+      alias: "video-source-2",
+      url: "https://www.sieutamphim.tech/xem-phim/a/tap-1-hx-server/",
+      target: "tauri_app_lib::sieutamphim::client",
+      raw: "[sieutamphim] playback HTTP 503 (http-status) retry 1/2 from https://www.sieutamphim.tech/xem-phim/a/tap-1-hx-server/",
+    },
+    {
+      alias: "video-source-2",
+      url: "https://abc.sssrr.org/sora/1/tok",
+      target: "tauri_app_lib::sieutamphim::cover",
+      raw: "[sieutamphim] cover failed (connect) from https://www.abysscdn.com/?v=slug and https://abc.sssrr.org/sora/1/tok",
+    },
+    {
+      alias: "sports-source-1",
+      url: "https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard?dates=20261229",
+      target: "tauri_app_lib::sports::providers::espn",
+      raw: "[sports] espn fixtures HTTP 503 (http-status) retry 1/2 from https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard?dates=20261229",
+    },
+    {
+      alias: "sports-source-2",
+      url: "https://footybite.gd/date/tomorrow",
+      target: "tauri_app_lib::sports::providers::footybite",
+      raw: "[sports] footybite fixtures failed (timeout): error sending request for url (https://footybite.gd/date/tomorrow)",
+    },
+    {
+      alias: "sports-source-3",
+      url: "https://prod-public-api.livescore.com/v1/api/app/date/soccer/20261229/0?MD=1",
+      target: "tauri_app_lib::sports::providers::livescore",
+      raw: "[sports] livescore fixtures HTTP 429 (rate-limited) retry 2/2 from https://prod-public-api.livescore.com/v1/api/app/date/soccer/20261229/0?MD=1",
+    },
+    {
+      alias: "sports-source-4",
+      url: "https://dovomin.cyou/web713?x=.m3u8",
+      target: "tauri_app_lib::sports::sources",
+      raw: "[sports] match-sources mirror failed (connect) from https://live.totalsportek10.com/x/1 and https://dovomin.cyou/web713?x=.m3u8",
+    },
+  ];
+
+  it.each(cases)(
+    "sanitizes $target message, stack, nested object and Error with alias $alias",
+    ({ alias, url, target, raw }) => {
+      const msg = `${target} ${raw}`;
+      const cleanMsg = sanitizeString(msg);
+      assertNoSourceLeak(cleanMsg, target);
+      expect(cleanMsg).toContain(alias);
+      expect(cleanMsg).toMatch(/HTTP 4|HTTP 5|failed|timeout/);
+      expect(cleanMsg).toMatch(/retry|failed/);
+      expect(sanitizeString(cleanMsg)).toBe(cleanMsg);
+
+      const err = new Error(msg);
+      err.stack = `at handler (${url})\n${msg}`;
+      const sanErr = sanitizeArg(err) as Error;
+      assertNoSourceLeak(sanErr.message, `${target} Error.message`);
+      assertNoSourceLeak(sanErr.stack ?? "", `${target} Error.stack`);
+      expect(sanErr.message).toContain(alias);
+
+      const nested = sanitizeArg({
+        level: "warn",
+        url,
+        info: { target, message: raw },
+        error: err,
+        list: [url, raw],
+      }) as {
+        level: string;
+        url: string;
+        info: { target: string; message: string };
+        error: Error;
+        list: string[];
+      };
+      expect(nested.level).toBe("warn");
+      assertNoSourceLeak(nested.url, `${target} object.url`);
+      assertNoSourceLeak(JSON.stringify(nested.info), `${target} object.info`);
+      assertNoSourceLeak(JSON.stringify(nested.list), `${target} object.list`);
+      assertNoSourceLeak(nested.error.message, `${target} nested Error`);
+      expect(nested.info.message).toContain(alias);
+    },
+  );
+});
+
+describe("errorLog redaction — secrets/headers/cookies/params", () => {
+  it("redacts Cookie/Set-Cookie header values", () => {
+    const cookie = sanitizeString("Cookie: session=abcdef; theme=dark");
+    expect(cookie).not.toContain("abcdef");
+    expect(cookie).not.toContain("dark");
+    const setCookie = sanitizeString("Set-Cookie: sid=secret123; HttpOnly");
+    expect(setCookie).not.toContain("secret123");
+  });
+
+  it("redacts sensitive query params (signature/password/pass/sig/TOKEN)", () => {
+    const out = sanitizeString(
+      "request?signature=sigsecret&password=pwsecret&pass=pssecret&sig=ssecret&TOKEN=upsecret&x=1",
+    );
+    for (const secret of [
+      "sigsecret",
+      "pwsecret",
+      "pssecret",
+      "ssecret",
+      "upsecret",
+    ]) {
+      expect(out).not.toContain(secret);
+    }
+    expect(out).toContain("x=1");
+  });
+});
+
+describe("errorLog redaction — harmless text and robustness", () => {
+  it("preserves harmless debug tokens and is idempotent", () => {
+    const samples = [
+      "HTTP 503 (http-status) retry 1/2",
+      "timeout after 123ms",
+      "version 1.2.3 and v2.9.1",
+      "log file drplay.log",
+      "Cargo.lock and README.md",
+      "video-source-1 sports-source-4 <redacted-url> <redacted-domain>",
+      "retry 1/2 HTTP 429 rate-limited",
+    ];
+    for (const sample of samples) {
+      expect(sanitizeString(sample)).toBe(sample);
+      expect(sanitizeString(sanitizeString(sample))).toBe(sample);
+    }
+    const tricky =
+      "failed https://www.hhpanda.st/x?token=1 (timeout) retry 1/2 HTTP 503";
+    const once = sanitizeString(tricky);
+    assertNoSourceLeak(once, "tricky");
+    expect(sanitizeString(once)).toBe(once);
+  });
+
+  it("sanitizeArg never throws on circular/exotic values and sanitizes nested data", () => {
+    const circular: Record<string, unknown> = {
+      url: "https://www.hhpanda.st/x?token=abc",
+    };
+    circular.self = circular;
+    expect(() => sanitizeArg(circular)).not.toThrow();
+    expect(sanitizeArg(circular)).toBe("[REDACTED_UNSERIALIZABLE]");
+
+    const arr = sanitizeArg([
+      "https://site.api.espn.com/x",
+      1,
+      null,
+      undefined,
+    ]) as unknown[];
+    expect(arr[1]).toBe(1);
+    expect(arr[2]).toBeNull();
+    expect(arr[3]).toBeUndefined();
+    assertNoSourceLeak(JSON.stringify(arr), "array");
+
+    const err = new Error(
+      "fetch failed https://www.hhpanda.st/x?token=abc",
+    ) as Error & { code?: string; cause?: unknown; extra?: string };
+    err.code = "network";
+    err.cause = new Error("dns for https://footybite.gd/x");
+    err.extra = "see https://prod-public-api.livescore.com/v1/x";
+    const san = sanitizeArg(err) as Error & {
+      code?: string;
+      cause?: Error;
+      extra?: string;
+    };
+    expect(san).toBeInstanceOf(Error);
+    assertNoSourceLeak(san.message, "error message");
+    assertNoSourceLeak(san.stack ?? "", "error stack");
+    assertNoSourceLeak(san.cause?.message ?? "", "error cause");
+    assertNoSourceLeak(san.extra ?? "", "error extra");
+    expect(san.code).toBe("network");
+
+    const exotic = sanitizeArg({
+      m: new Map([["u", "https://livescore.com/x"]]),
+      s: new Set(["https://footybite.gd/x"]),
+      fn: () => 1,
+      sym: Symbol("x"),
+      big: BigInt(5),
+    }) as {
+      m: Map<string, string>;
+      s: Set<string>;
+      fn: () => number;
+      big: bigint;
+    };
+    assertNoSourceLeak(JSON.stringify(Array.from(exotic.m.entries())), "Map");
+    assertNoSourceLeak(JSON.stringify(Array.from(exotic.s)), "Set");
+    expect(exotic.big).toBe(BigInt(5));
+    expect(typeof exotic.fn).toBe("function");
+
+    expect(sanitizeArg(null)).toBeNull();
+    expect(sanitizeArg(undefined)).toBeUndefined();
+
+    const deep: unknown = {
+      a: {
+        b: {
+          c: {
+            d: {
+              e: { f: { g: { h: { i: { j: "https://www.hhpanda.st/x" } } } } },
+            },
+          },
+        },
+      },
+    };
+    let deepOut: unknown;
+    expect(() => {
+      deepOut = sanitizeArg(deep);
+    }).not.toThrow();
+    assertNoSourceLeak(JSON.stringify(deepOut), "depth guard");
+  });
+
+  it("captureError stores sanitized source/message/stack", async () => {
+    await captureError({
+      level: "warn",
+      source: "hhpanda",
+      message: "GET https://www.hhpanda.st/x?token=abc failed",
+      stack: "at f (https://site.api.espn.com/x)",
+    });
+    const logs = await getErrorLogs();
+    const first = logs[0];
+    if (first === undefined) throw new Error("expected log entry");
+    expect(first.source).toBe("video-source-1");
+    assertNoSourceLeak(first.message, "capture message");
+    assertNoSourceLeak(first.stack ?? "", "capture stack");
+    expect(first.message).toContain("video-source-1");
+  });
+
+  it("export re-sanitizes stale DB entries containing source URLs", async () => {
+    const ts = new Date(2024, 4, 6, 12, 0, 0).getTime();
+    await db.errorLogs.add({
+      id: "legacy-raw",
+      ts,
+      level: "error",
+      source: "hhpanda",
+      message: "GET https://www.hhpanda.st/x?token=abc failed",
+      stack: "at f (https://site.api.espn.com/x)",
+      kind: "net",
+    });
+    const all = await exportErrorLogsSanitized();
+    assertNoSourceLeak(all, "export all");
+    expect(all).toContain("video-source-1");
+    const day = new Date(ts).toLocaleDateString();
+    const forDay = await exportErrorLogsSanitizedForDate(day);
+    assertNoSourceLeak(forDay, "export day");
+    expect(forDay).toContain("video-source-1");
+  });
+});

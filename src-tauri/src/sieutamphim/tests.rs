@@ -948,15 +948,13 @@ async fn send_with_retry_does_not_retry_4xx() {
 }
 
 #[test]
-fn short_url_strips_query_and_caps_length_and_chunk_url_builder() {
+fn short_url_returns_alias_or_redacted_url_and_chunk_url_builder() {
     assert_eq!(
         client::short_url("https://www.sieutamphim.tech/xem-phim/a?token=secret&x=1"),
-        "https://www.sieutamphim.tech/xem-phim/a"
+        "video-source-2"
     );
     let long = format!("https://host/{}", "a".repeat(200));
-    let short = client::short_url(&long);
-    assert!(short.ends_with('…'));
-    assert_eq!(short.chars().count(), 121);
+    assert_eq!(client::short_url(&long), "<redacted-url>");
     assert_eq!(
         crypto::sora_chunk_url("dxqmwq9y0.sssrr.org", 100, "tok"),
         "https://dxqmwq9y0.sssrr.org/sora/100/tok"

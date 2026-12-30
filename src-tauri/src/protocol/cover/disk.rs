@@ -40,7 +40,7 @@ pub(super) static COVERS_ROOT: OnceLock<PathBuf> = OnceLock::new();
 /// Initialized from `lib.rs` `setup` with `<app_cache_dir>/covers`.
 pub fn init_covers_root(root: PathBuf) {
     if COVERS_ROOT.set(root).is_err() {
-        eprintln!("[protocol] COVERS_ROOT already initialized");
+        crate::redacted_eprintln!("[protocol] COVERS_ROOT already initialized");
     }
 }
 
@@ -306,7 +306,7 @@ pub(super) fn gc_covers_with_budgets(
                     break;
                 }
                 if let Err(e) = std::fs::remove_file(&path) {
-                    eprintln!("[gc_covers] {} not removable (in use?): {e}", path.display());
+                    crate::redacted_eprintln!("[gc_covers] {} not removable (in use?): {e}", path.display());
                     continue;
                 }
                 to_free = to_free.saturating_sub(size);
@@ -339,7 +339,7 @@ pub(super) fn collect_cover_files(dir: &Path, out: &mut Vec<(PathBuf, u64, u64)>
         }
         if meta.len() == 0 {
             if let Err(e) = std::fs::remove_file(&path) {
-                eprintln!("[gc_covers] corrupt file {} not removable: {e}", path.display());
+                crate::redacted_eprintln!("[gc_covers] corrupt file {} not removable: {e}", path.display());
             }
             continue;
         }
@@ -380,7 +380,7 @@ fn prune_empty_subdirs(dir: &Path) {
                         std::io::ErrorKind::NotFound
                             | std::io::ErrorKind::DirectoryNotEmpty
                     ) => {}
-                Err(e) => eprintln!("[gc_covers] dir {} not removable: {e}", path.display()),
+                Err(e) => crate::redacted_eprintln!("[gc_covers] dir {} not removable: {e}", path.display()),
             }
         }
     }
@@ -391,7 +391,7 @@ fn prune_empty_subdirs(dir: &Path) {
 pub fn spawn_covers_gc(covers_root: PathBuf) {
     std::thread::spawn(move || loop {
         if let Err(e) = gc_covers(&covers_root) {
-            eprintln!("[gc_covers] background run failed: {e}");
+            crate::redacted_eprintln!("[gc_covers] background run failed: {e}");
         }
         std::thread::sleep(Duration::from_secs(GC_INTERVAL_SECS));
     });

@@ -10,6 +10,7 @@ import {
   SourceDownloadSession,
   type SourceMeta,
 } from "./driveDownload";
+import { captureError } from "../utils/errorLog";
 
 const meta: SourceMeta = {
   fileId: "drive-1",
@@ -136,6 +137,47 @@ describe("SourceDownloadSession Range chunk scheduling", () => {
     expect(getToken).toHaveBeenCalledWith(true);
     expect(tokens).toEqual(["stale-token", "fresh-token"]);
     expect(session.isComplete()).toBe(true);
+  });
+
+  it("sanitizes leaked source URLs in chunk-failure logs", async () => {
+    vi.mocked(captureError).mockClear();
+    const invoke = vi.fn((cmd: string) => {
+      if (cmd === "audio_editor_prepare_source") {
+        return Promise.resolve({
+          fileId: "f",
+          path: "p",
+          chunkSize: AUDIO_DOWNLOAD_CHUNK_SIZE,
+          chunkCount: 1,
+          doneChunks: [],
+          complete: false,
+        });
+      }
+      if (cmd === "audio_editor_download_chunk") {
+        return Promise.reject(
+          Object.assign(
+            new Error("GET https://www.hhpanda.st/x?token=abc123 failed"),
+            { code: "network" },
+          ),
+        );
+      }
+      return Promise.resolve(null);
+    });
+    const session = new SourceDownloadSession(
+      { ...meta, fileId: "f", sizeBytes: 100 },
+      {
+        invoke: invoke as never,
+        getToken: () => Promise.resolve("tok"),
+        sleep: () => Promise.resolve(),
+      },
+    );
+    await session.start();
+    expect(session.getFailure()).not.toBeNull();
+    const logged = vi
+      .mocked(captureError)
+      .mock.calls.map((call) => call[0])
+      .find((entry) => entry.source === "audioEditorDownload");
+    expect(logged?.message ?? "").not.toMatch(/hhpanda|abc123|https?:\/\//i);
+    expect(logged?.message ?? "").toContain("video-source-1");
   });
 
   it("start resolves immediately when prepare reports a complete cached source", async () => {

@@ -1,3 +1,5 @@
+import { sanitizeString } from "./logRedaction";
+
 const FADE_OUT_MS = 200;
 
 type ToastVariant = "error" | "success" | "info";
@@ -70,7 +72,8 @@ function showToast(
   iconEl.setAttribute("aria-hidden", "true");
   iconEl.innerHTML = TOAST_ICON_SVG[variant];
   const textEl = document.createElement("span");
-  textEl.textContent = message;
+  // Error surfaces never expose raw source URLs/names (shared sanitizer).
+  textEl.textContent = variant === "error" ? sanitizeString(message) : message;
   toastEl.append(iconEl, textEl);
   root.appendChild(toastEl);
   activeToastEl = toastEl;

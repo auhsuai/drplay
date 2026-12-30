@@ -174,7 +174,10 @@ impl DownloadCtx {
                 }
                 return Err(MediaDownloadError::new(
                     "network",
-                    format!("media request failed: {}", error.without_url()),
+                    crate::log_redaction::redact_text(&format!(
+                        "media request failed: {}",
+                        error.without_url()
+                    )),
                 ));
             }
             Ok(Ok(response)) => response,
@@ -213,7 +216,10 @@ impl DownloadCtx {
                 .map_err(|error| {
                     MediaDownloadError::new(
                         "network",
-                        format!("media stream failed: {}", error.without_url()),
+                        crate::log_redaction::redact_text(&format!(
+                            "media stream failed: {}",
+                            error.without_url()
+                        )),
                     )
                 })?;
             let Some(bytes) = next else { break };
@@ -269,7 +275,11 @@ pub(crate) fn media_http_client() -> Result<reqwest::Client, MediaDownloadError>
         .redirect(reqwest::redirect::Policy::limited(5))
         .user_agent("drplay-media-download/1.0")
         .build()
-        .map_err(|error| MediaDownloadError::media_unavailable(format!("http client: {error}")))
+        .map_err(|error| {
+            MediaDownloadError::media_unavailable(crate::log_redaction::redact_text(&format!(
+                "http client: {error}"
+            )))
+        })
 }
 
 /// Sleeps the inter-episode cooldown in short cancelable ticks, emitting
@@ -320,7 +330,10 @@ async fn read_response_limited(
             .map_err(|error| {
                 MediaDownloadError::new(
                     "network",
-                    format!("{what} read failed: {}", error.without_url()),
+                    crate::log_redaction::redact_text(&format!(
+                        "{what} read failed: {}",
+                        error.without_url()
+                    )),
                 )
             })?;
         match next {

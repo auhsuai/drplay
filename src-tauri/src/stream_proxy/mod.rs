@@ -354,8 +354,10 @@ pub async fn stream_proxy_start(app: tauri::AppHandle) -> Result<StreamProxyInfo
     let telegram = app
         .try_state::<crate::telegram::TelegramState>()
         .and_then(|state| state.stream_proxy_source());
-    let hhpanda = HhpandaStreamHub::new()?;
-    let sieutamphim = SieutamphimStreamHub::new()?;
+    let hhpanda = HhpandaStreamHub::new()
+        .map_err(|error| crate::log_redaction::redact_text(&error))?;
+    let sieutamphim = SieutamphimStreamHub::new()
+        .map_err(|error| crate::log_redaction::redact_text(&error))?;
     let port = server::spawn_proxy_with_telegram_and_relays(
         sink,
         DRIVE_BASE_URL.to_string(),
@@ -369,7 +371,8 @@ pub async fn stream_proxy_start(app: tauri::AppHandle) -> Result<StreamProxyInfo
         telegram,
         Arc::clone(&hhpanda),
         Arc::clone(&sieutamphim),
-    )?;
+    )
+    .map_err(|error| crate::log_redaction::redact_text(&error))?;
     *guard = Some(StartedProxy {
         port,
         capability: capability.clone(),
@@ -409,14 +412,8 @@ pub async fn hhpanda_open_stream(
     let resolved = crate::hhpanda::resolve_stream(&post_id, &ep, sv, &quality)
         .await
         .map_err(|error| {
-            log::warn!(
-                "[hhpanda] open_stream failed for post_id={} ep={} sv={} quality={}: {error}",
-                post_id.chars().take(32).collect::<String>(),
-                ep.chars().take(64).collect::<String>(),
-                sv,
-                quality.chars().take(16).collect::<String>()
-            );
-            error.to_string()
+            log::warn!("[video-source-1] open_stream playback failed: {error}");
+            crate::log_redaction::redact_text(&error.to_string())
         })?;
     let state = proxy_state(&app);
     let (port, capability, hub) = {
@@ -431,6 +428,7 @@ pub async fn hhpanda_open_stream(
         )
     };
     hub.open_stream(&resolved, port, &capability)
+        .map_err(|error| crate::log_redaction::redact_text(&error))
 }
 
 /// Releases the relay session identified by a handle URL returned from
@@ -469,6 +467,7 @@ pub(crate) async fn open_hhpanda_resolved_stream(
         )
     };
     hub.open_stream(resolved, port, &capability)
+        .map_err(|error| crate::log_redaction::redact_text(&error))
 }
 
 /// Opens a relay session for an already-resolved sieutamphim payload, starting
@@ -490,7 +489,9 @@ pub(crate) async fn open_sieutamphim_resolved_stream(
             Arc::clone(&started.sieutamphim),
         )
     };
-    hub.open_stream(resolved, port, &capability).await
+    hub.open_stream(resolved, port, &capability)
+        .await
+        .map_err(|error| crate::log_redaction::redact_text(&error))
 }
 
 /// Extracts `{sid}` from `http://127.0.0.1:{port}/stream/{capability}/hh/{sid}/...`.
@@ -517,29 +518,6 @@ pub async fn sieutamphim_open_stream(
     quality: Option<String>,
     base_override: Option<String>,
 ) -> Result<StpStreamHandle, String> {
-    let context = format!(
-        "slug={:?} ep={:?} server={:?} quality={:?} override={}",
-        slug.chars().take(80).collect::<String>(),
-        ep.chars().take(16).collect::<String>(),
-        server
-            .as_deref()
-            .map(|value| value.chars().take(16).collect::<String>())
-            .unwrap_or_else(|| "auto".to_string()),
-        quality
-            .as_deref()
-            .map(|value| value.chars().take(16).collect::<String>())
-            .unwrap_or_else(|| "best".to_string()),
-        if base_override
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .is_some()
-        {
-            "Some"
-        } else {
-            "None"
-        }
-    );
     let resolved = crate::sieutamphim::resolve_stream(
         &slug,
         &ep,
@@ -549,8 +527,8 @@ pub async fn sieutamphim_open_stream(
     )
     .await
     .map_err(|error| {
-        log::warn!("[stream_proxy] sieutamphim open_stream failed for {context}: {error}");
-        error.to_string()
+        log::warn!("[video-source-2] open_stream playback failed: {error}");
+        crate::log_redaction::redact_text(&error)
     })?;
     let state = proxy_state(&app);
     let (port, capability, hub) = {
@@ -567,8 +545,9 @@ pub async fn sieutamphim_open_stream(
     hub.open_stream(&resolved, port, &capability)
         .await
         .map_err(|error| {
-            log::warn!("[stream_proxy] sieutamphim open_stream failed for {context}: {error}");
-            error
+            let clean = crate::log_redaction::redact_text(&error);
+            log::warn!("[video-source-2] open_stream playback failed: {clean}");
+            clean
         })
 }
 

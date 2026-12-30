@@ -59,7 +59,6 @@ const MAX_REDIRECTS: usize = 5;
 const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
 const TIKTOK_REFERER: &str = "https://www.tiktok.com/";
 const DEFAULT_REMOTE_ORIGIN: &str = "https://streamfree.vip";
-const MAX_LOG_URL_CHARS: usize = 120;
 const SHORT_SID_CHARS: usize = 8;
 
 /// Handle returned to the frontend: the localhost URL mpv loads plus the
@@ -168,7 +167,7 @@ impl HhpandaStreamHub {
             .connect_timeout(CONNECT_TIMEOUT)
             .user_agent(BROWSER_USER_AGENT)
             .build()
-            .map_err(|error| format!("hhpanda relay client: {error}"))?;
+            .map_err(|error| format!("video-source-1 relay client: {error}"))?;
         Ok(Arc::new(Self {
             client,
             sessions: Mutex::new(HashMap::new()),
@@ -290,10 +289,10 @@ fn truncate_log(value: &str, limit: usize) -> String {
     out
 }
 
-/// Host + path only (never the query string, which may carry signed tokens).
+/// Log-safe target: source alias for known hosts, `<redacted-url>` otherwise.
+/// Never includes host, path or query.
 fn redacted_target(url: &Url) -> String {
-    let host = url.host_str().unwrap_or("<no-host>");
-    truncate_log(&format!("{host}{}", url.path()), MAX_LOG_URL_CHARS)
+    crate::log_redaction::redact_url(url.as_str())
 }
 
 fn is_retryable_status(status: reqwest::StatusCode) -> bool {
@@ -352,11 +351,11 @@ fn parse_index(raw: &str) -> Option<usize> {
 fn lookup_error_response(short_sid: &str, error: LookupError) -> Response<ProxyBody> {
     match error {
         LookupError::NotFound => {
-            log::debug!("[stream_proxy] hhpanda session {short_sid}: not found or wrong resource");
+            log::debug!("[stream_proxy] video-source-1 session {short_sid}: not found or wrong resource");
             message_response(StatusCode::NOT_FOUND, "unknown hhpanda session or resource")
         }
         LookupError::Expired => {
-            log::debug!("[stream_proxy] hhpanda session {short_sid}: expired");
+            log::debug!("[stream_proxy] video-source-1 session {short_sid}: expired");
             message_response(StatusCode::NOT_FOUND, "hhpanda session expired")
         }
     }
@@ -379,7 +378,7 @@ fn build_plan(resolved: &HhpandaResolveResult, prefix: &str) -> Result<SessionPl
         "parts" => build_parts_plan(resolved, prefix),
         "mse" | "native" => build_hls_plan(resolved, prefix),
         other => Err(format!(
-            "hhpanda: unsupported engine {:?}",
+            "video-source-1: unsupported engine {:?}",
             truncate_log(other, 32)
         )),
     }
@@ -387,11 +386,11 @@ fn build_plan(resolved: &HhpandaResolveResult, prefix: &str) -> Result<SessionPl
 
 fn build_parts_plan(resolved: &HhpandaResolveResult, prefix: &str) -> Result<SessionPlan, String> {
     if resolved.parts.is_empty() {
-        return Err("hhpanda: parts payload has no parts".to_string());
+        return Err("video-source-1: parts payload has no parts".to_string());
     }
     if resolved.parts.len() > MAX_PARTS {
         return Err(format!(
-            "hhpanda: too many parts ({})",
+            "video-source-1: too many parts ({})",
             resolved.parts.len()
         ));
     }
@@ -416,10 +415,10 @@ fn build_parts_plan(resolved: &HhpandaResolveResult, prefix: &str) -> Result<Ses
 }
 
 fn parse_remote_part_url(part: &HhpandaPart) -> Result<Url, String> {
-    let url = Url::parse(part.url.trim()).map_err(|_| "hhpanda: invalid part url".to_string())?;
+    let url = Url::parse(part.url.trim()).map_err(|_| "video-source-1: invalid part url".to_string())?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
         return Err(format!(
-            "hhpanda: refusing part url scheme {:?}",
+            "video-source-1: refusing part url scheme {:?}",
             url.scheme()
         ));
     }
@@ -428,11 +427,11 @@ fn parse_remote_part_url(part: &HhpandaPart) -> Result<Url, String> {
 
 fn build_hls_plan(resolved: &HhpandaResolveResult, prefix: &str) -> Result<SessionPlan, String> {
     if resolved.playlists.is_empty() {
-        return Err("hhpanda: HLS payload has no playlists".to_string());
+        return Err("video-source-1: HLS payload has no playlists".to_string());
     }
     let (playlist_key, text) = select_media_playlist(resolved)?;
     if text.len() > MAX_PLAYLIST_BYTES {
-        return Err("hhpanda: media playlist is too large".to_string());
+        return Err("video-source-1: media playlist is too large".to_string());
     }
     let mut resources = Vec::new();
     let mut entry = String::with_capacity(text.len() + 256);
@@ -456,7 +455,7 @@ fn build_hls_plan(resolved: &HhpandaResolveResult, prefix: &str) -> Result<Sessi
             continue;
         }
         if resources.len() >= MAX_RESOURCES {
-            return Err("hhpanda: playlist has too many resources".to_string());
+            return Err("video-source-1: playlist has too many resources".to_string());
         }
         let url = resolve_media_url(&playlist_key, trimmed, resolved.embed_url.as_deref())?;
         let index = resources.len();
@@ -469,7 +468,7 @@ fn build_hls_plan(resolved: &HhpandaResolveResult, prefix: &str) -> Result<Sessi
         segment_count += 1;
     }
     if segment_count == 0 {
-        return Err("hhpanda: media playlist has no segments".to_string());
+        return Err("video-source-1: media playlist has no segments".to_string());
     }
     Ok(SessionPlan {
         entry,
@@ -505,11 +504,11 @@ fn rewrite_uri_tag(
         out.push_str(&rest[..value_start]);
         let after = &rest[value_start..];
         let Some(end) = after.find('"') else {
-            return Err("hhpanda: unterminated URI attribute in playlist".to_string());
+            return Err("video-source-1: unterminated URI attribute in playlist".to_string());
         };
         let reference = &after[..end];
         if resources.len() >= MAX_RESOURCES {
-            return Err("hhpanda: playlist has too many resources".to_string());
+            return Err("video-source-1: playlist has too many resources".to_string());
         }
         let url = resolve_media_url(playlist_key, reference, resolved.embed_url.as_deref())?;
         let index = resources.len();
@@ -577,7 +576,7 @@ fn select_media_playlist(resolved: &HhpandaResolveResult) -> Result<(String, Str
             }
         }
     }
-    Err("hhpanda: no playable HLS media playlist with segments".to_string())
+    Err("video-source-1: no playable HLS media playlist with segments".to_string())
 }
 
 /// Maps a playlist reference (relative or absolute) to a key in `playlists`.
@@ -627,7 +626,7 @@ fn resolve_media_url(
 ) -> Result<Url, String> {
     let reference = reference.trim();
     if reference.is_empty() {
-        return Err("hhpanda: empty media URI in playlist".to_string());
+        return Err("video-source-1: empty media URI in playlist".to_string());
     }
     let mut base = embed_url
         .and_then(|raw| Url::parse(raw).ok())
@@ -638,10 +637,10 @@ fn resolve_media_url(
     base.set_fragment(None);
     let joined = base
         .join(reference)
-        .map_err(|_| "hhpanda: invalid media URI in playlist".to_string())?;
+        .map_err(|_| "video-source-1: invalid media URI in playlist".to_string())?;
     if !matches!(joined.scheme(), "http" | "https") || joined.host_str().is_none() {
         return Err(format!(
-            "hhpanda: refusing media URL scheme {:?}",
+            "video-source-1: refusing media URL scheme {:?}",
             joined.scheme()
         ));
     }
@@ -683,7 +682,7 @@ async fn proxy_resource(
         Ok(upstream) => upstream,
         Err((status, message)) => {
             log::warn!(
-                "[stream_proxy] hhpanda session {short_sid} {}/{index}: responding {status}: {message}",
+                "[stream_proxy] video-source-1 session {short_sid} {}/{index}: responding {status}: {message}",
                 kind.route_name()
             );
             let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
@@ -693,25 +692,25 @@ async fn proxy_resource(
     let status = upstream.status();
     if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
         log::warn!(
-            "[stream_proxy] hhpanda session {short_sid} {}/{index}: upstream 416 from {}",
+            "[stream_proxy] video-source-1 session {short_sid} {}/{index}: upstream 416 from {}",
             kind.route_name(),
             redacted_target(&resource.url)
         );
         return message_response(
             StatusCode::RANGE_NOT_SATISFIABLE,
-            "hhpanda upstream range not satisfiable",
+            "video-source-1 upstream range not satisfiable",
         );
     }
     if !status.is_success() {
         log::warn!(
-            "[stream_proxy] hhpanda session {short_sid} {}/{index}: upstream status {} from {}",
+            "[stream_proxy] video-source-1 session {short_sid} {}/{index}: upstream status {} from {}",
             kind.route_name(),
             status.as_u16(),
             redacted_target(&resource.url)
         );
         return message_response(
             StatusCode::BAD_GATEWAY,
-            "hhpanda upstream returned an error",
+            "video-source-1 upstream returned an error",
         );
     }
     let mut builder = Response::builder().status(status.as_u16());
@@ -772,11 +771,11 @@ async fn fetch_upstream(
                 if attempt >= MAX_UPSTREAM_RETRIES {
                     return Err((
                         504,
-                        format!("hhpanda upstream did not respond within {headers_timeout:?}"),
+                        format!("video-source-1 upstream did not respond within {headers_timeout:?}"),
                     ));
                 }
                 log::warn!(
-                    "[stream_proxy] hhpanda session {short_sid} {}/{index}: upstream timeout from {target} — retry {}/{MAX_UPSTREAM_RETRIES}",
+                    "[stream_proxy] video-source-1 session {short_sid} {}/{index}: upstream timeout from {target} — retry {}/{MAX_UPSTREAM_RETRIES}",
                     kind.route_name(),
                     attempt + 1
                 );
@@ -784,13 +783,13 @@ async fn fetch_upstream(
             }
             Ok(Err(send_error)) => {
                 let detail = super::upstream::redact_urls(format!(
-                    "hhpanda upstream request failed: {send_error}"
+                    "video-source-1 upstream request failed: {send_error}"
                 ));
                 if attempt >= MAX_UPSTREAM_RETRIES {
                     return Err((502, detail));
                 }
                 log::warn!(
-                    "[stream_proxy] hhpanda session {short_sid} {}/{index}: {detail} from {target} — retry {}/{MAX_UPSTREAM_RETRIES}",
+                    "[stream_proxy] video-source-1 session {short_sid} {}/{index}: {detail} from {target} — retry {}/{MAX_UPSTREAM_RETRIES}",
                     kind.route_name(),
                     attempt + 1
                 );
@@ -800,7 +799,7 @@ async fn fetch_upstream(
                 let status = response.status();
                 if is_retryable_status(status) && attempt < MAX_UPSTREAM_RETRIES {
                     log::warn!(
-                        "[stream_proxy] hhpanda session {short_sid} {}/{index}: upstream status {} from {target} — retry {}/{MAX_UPSTREAM_RETRIES}",
+                        "[stream_proxy] video-source-1 session {short_sid} {}/{index}: upstream status {} from {target} — retry {}/{MAX_UPSTREAM_RETRIES}",
                         kind.route_name(),
                         status.as_u16(),
                         attempt + 1
@@ -846,10 +845,10 @@ fn relay_body(
                     Ok(Some(Ok(chunk))) => Some((Ok(Frame::data(chunk)), (stream, false))),
                     Ok(Some(Err(body_error))) => {
                         let message = super::upstream::redact_urls(format!(
-                            "hhpanda upstream body error: {body_error}"
+                            "video-source-1 upstream body error: {body_error}"
                         ));
                         log::warn!(
-                            "[stream_proxy] hhpanda session {short_sid} {}/{index}: {message}",
+                            "[stream_proxy] video-source-1 session {short_sid} {}/{index}: {message}",
                             kind.route_name()
                         );
                         Some((Err(io::Error::other(message)), (stream, true)))
@@ -857,13 +856,13 @@ fn relay_body(
                     Ok(None) => None,
                     Err(_elapsed) => {
                         log::warn!(
-                            "[stream_proxy] hhpanda session {short_sid} {}/{index}: upstream body idle for {idle_timeout:?} — aborting",
+                            "[stream_proxy] video-source-1 session {short_sid} {}/{index}: upstream body idle for {idle_timeout:?} — aborting",
                             kind.route_name()
                         );
                         Some((
                             Err(io::Error::new(
                                 io::ErrorKind::TimedOut,
-                                format!("hhpanda upstream body idle for {idle_timeout:?}"),
+                                format!("video-source-1 upstream body idle for {idle_timeout:?}"),
                             )),
                             (stream, true),
                         ))

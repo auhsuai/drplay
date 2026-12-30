@@ -1185,10 +1185,19 @@ fn list_result_all_providers_fail_is_error_with_context() {
     );
     let error = result.expect_err("all providers must fail");
     assert_eq!(error.code, ErrorCode::AllProvidersFailed);
-    for source in ["espn", "footybite", "livescore"] {
+    for (source, alias) in [
+        ("espn", "sports-source-1"),
+        ("footybite", "sports-source-2"),
+        ("livescore", "sports-source-3"),
+    ] {
         assert!(
-            error.detail.contains(source),
-            "missing {source} in {}",
+            error.detail.contains(alias),
+            "missing {alias} in {}",
+            error.detail
+        );
+        assert!(
+            !error.detail.contains(source),
+            "real source name {source} leaked in {}",
             error.detail
         );
     }

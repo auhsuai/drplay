@@ -106,16 +106,17 @@ async fn fetch_ondays(
         Ok(response) if response.status == 404 => Vec::new(),
         Ok(response) => {
             log::warn!(
-                "[sports] espn calendar {} returned HTTP {}",
-                client::short_url(&url),
+                "[{}] fixtures calendar HTTP {} (http-status)",
+                crate::log_redaction::ALIAS_SPORTS_SOURCE_1,
                 response.status
             );
             Vec::new()
         }
         Err(error) => {
             log::warn!(
-                "[sports] espn calendar {} failed: {error}",
-                client::short_url(&url)
+                "[{}] fixtures calendar failed ({}): {error}",
+                crate::log_redaction::ALIAS_SPORTS_SOURCE_1,
+                error.class()
             );
             Vec::new()
         }
@@ -235,12 +236,12 @@ pub(crate) async fn fetch(
                         ok_count += 1;
                         matches.extend(parse_scoreboard_value(&root, task.def));
                     }
-                    Err(error) => {
-                        let detail = format!(
-                            "GET {} returned invalid json: {error}",
-                            client::short_url(&task.url)
+                    Err(_error) => {
+                        let detail = "fixtures returned invalid json (decode-parse)".to_string();
+                        log::warn!(
+                            "[{}] {detail}",
+                            crate::log_redaction::ALIAS_SPORTS_SOURCE_1
                         );
-                        log::warn!("[sports] espn {detail}");
                         if first_error.is_none() {
                             first_error = Some(detail);
                         }
@@ -248,19 +249,24 @@ pub(crate) async fn fetch(
                 }
             }
             Ok(response) => {
-                let detail = format!(
-                    "GET {} returned HTTP {}",
-                    client::short_url(&task.url),
-                    response.status
+                let detail = format!("fixtures HTTP {} (http-status)", response.status);
+                log::warn!(
+                    "[{}] {detail}",
+                    crate::log_redaction::ALIAS_SPORTS_SOURCE_1
                 );
-                log::warn!("[sports] espn {detail}");
                 if first_error.is_none() {
                     first_error = Some(detail);
                 }
             }
             Err(error) => {
-                let detail = format!("GET {} failed: {error}", client::short_url(&task.url));
-                log::warn!("[sports] espn {detail}");
+                let detail = format!(
+                    "fixtures request failed ({}): {error}",
+                    error.class()
+                );
+                log::warn!(
+                    "[{}] {detail}",
+                    crate::log_redaction::ALIAS_SPORTS_SOURCE_1
+                );
                 if first_error.is_none() {
                     first_error = Some(detail);
                 }

@@ -118,4 +118,13 @@ describe("simpleToast", () => {
     vi.advanceTimersByTime(4200);
     expect(document.querySelector(".app-toast")).toBeNull();
   });
+
+  it("sanitizes leaked source URLs and source names in error toasts", () => {
+    showErrorToast(
+      "error sending request for url (https://www.hhpanda.st/x?token=secret123)",
+    );
+    const text = document.querySelector(".app-toast--error")?.textContent ?? "";
+    expect(text).not.toMatch(/hhpanda|secret123|https?:\/\//i);
+    expect(text).toContain("video-source-1");
+  });
 });

@@ -10,7 +10,8 @@
 // the sanitizer. We therefore redact inline here using the canonical
 // `sanitizeString` from src/utils/errorLog.ts as a single source of truth.
 
-import { captureError, sanitizeString } from "../utils/errorLog";
+import { captureError } from "../utils/errorLog";
+import { sanitizeString } from "../utils/logRedaction";
 
 export type WorkerErrorKind =
   "network" | "timeout" | "abort" | "parse" | "unknown";
@@ -122,7 +123,11 @@ export function logWorkerError(
   const safeLine = safeSanitize(line);
   try {
     // Fire-and-forget: captureError never rejects; logging must never throw.
-    void captureError({ level, source: module, message: safeLine });
+    void captureError({
+      level,
+      source: safeSanitize(module),
+      message: safeLine,
+    });
   } catch {
     /* logging must never throw */
   }

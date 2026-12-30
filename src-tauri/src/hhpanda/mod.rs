@@ -26,69 +26,44 @@ use crate::hhpanda::error::HhpandaError;
 pub(crate) use crate::hhpanda::resolve::resolve_stream;
 use crate::hhpanda::resolve::{fetch_show, fetch_updates, list_shows, search_shows};
 
-fn command_error(action: &str, context: &str, error: &HhpandaError) -> String {
+fn command_error(action: &str, error: &HhpandaError) -> String {
     if error.code == error::ErrorCode::CoverNotFound {
         // Permanent cover miss (404/410): debug only, no warn noise.
-        log::debug!("[hhpanda] {action} skipped for {context}: {error}");
+        log::debug!("[video-source-1] {action} skipped: {error}");
     } else {
-        log::warn!("[hhpanda] {action} failed for {context}: {error}");
+        log::warn!("[video-source-1] {action} failed: {error}");
     }
-    error.to_string()
-}
-
-fn short_context(value: &str) -> String {
-    let trimmed = value.trim();
-    let mut out: String = trimmed.chars().take(80).collect();
-    if trimmed.chars().count() > 80 {
-        out.push('…');
-    }
-    out
+    crate::log_redaction::redact_text(&error.to_string())
 }
 
 #[tauri::command]
 pub async fn hhpanda_search_shows(query: String) -> Result<Vec<HhpandaShowSummary>, String> {
-    search_shows(&query).await.map_err(|error| {
-        command_error(
-            "search",
-            &format!("query={:?}", short_context(&query)),
-            &error,
-        )
-    })
+    search_shows(&query)
+        .await
+        .map_err(|error| command_error("search", &error))
 }
 
 #[tauri::command]
 pub async fn hhpanda_list_shows() -> Result<Vec<HhpandaShowSummary>, String> {
     list_shows()
         .await
-        .map_err(|error| command_error("list_shows", "wp-json posts", &error))
+        .map_err(|error| command_error("list_shows", &error))
 }
 
 #[tauri::command]
 pub async fn hhpanda_fetch_updates(
     modified_after: Option<String>,
 ) -> Result<HhpandaUpdatesPage, String> {
-    let context = match modified_after
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        Some(value) => format!("modified_after={:?}", short_context(value)),
-        None => "modified_after=None".to_string(),
-    };
     fetch_updates(modified_after.as_deref())
         .await
-        .map_err(|error| command_error("fetch_updates", &context, &error))
+        .map_err(|error| command_error("fetch_updates", &error))
 }
 
 #[tauri::command]
 pub async fn hhpanda_fetch_show(slug_or_url: String) -> Result<HhpandaShowDetail, String> {
-    fetch_show(&slug_or_url).await.map_err(|error| {
-        command_error(
-            "fetch_show",
-            &format!("input={:?}", short_context(&slug_or_url)),
-            &error,
-        )
-    })
+    fetch_show(&slug_or_url)
+        .await
+        .map_err(|error| command_error("fetch_show", &error))
 }
 
 #[tauri::command]
@@ -99,13 +74,7 @@ pub async fn hhpanda_cache_cover(
 ) -> Result<String, String> {
     cover::cache_cover_command(&app, &slug, &url)
         .await
-        .map_err(|error| {
-            command_error(
-                "cache_cover",
-                &format!("slug={:?}", short_context(&slug)),
-                &error,
-            )
-        })
+        .map_err(|error| command_error("cache_cover", &error))
 }
 
 #[tauri::command]
@@ -115,14 +84,7 @@ pub async fn hhpanda_resolve_stream(
     sv: u8,
     quality: String,
 ) -> Result<HhpandaResolveResult, String> {
-    let context = format!(
-        "post_id={} ep={} sv={} quality={}",
-        short_context(&post_id),
-        short_context(&ep),
-        sv,
-        short_context(&quality)
-    );
     resolve_stream(&post_id, &ep, sv, &quality)
         .await
-        .map_err(|error| command_error("resolve_stream", &context, &error))
+        .map_err(|error| command_error("resolve_stream", &error))
 }

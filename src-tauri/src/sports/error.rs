@@ -37,7 +37,7 @@ impl SportsError {
         Self {
             code,
             stage,
-            detail: detail.into(),
+            detail: crate::log_redaction::redact_text(&detail.into()),
         }
     }
 }
@@ -48,8 +48,8 @@ impl fmt::Display for SportsError {
             f,
             "{} [{}]: {}",
             self.code.as_str(),
-            self.stage,
-            self.detail
+            crate::log_redaction::redact_text(self.stage),
+            crate::log_redaction::redact_text(&self.detail)
         )
     }
 }

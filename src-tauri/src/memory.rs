@@ -158,7 +158,7 @@ fn log_memory(scope: &str, msg: &str) {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    eprintln!("[drplay][memory][{scope}] (t={ts}) {msg}");
+    crate::redacted_eprintln!("[drplay][memory][{scope}] (t={ts}) {msg}");
 }
 
 #[cfg(test)]

@@ -36,54 +36,33 @@ pub(crate) async fn resolve_stream(
 ) -> Result<StpResolveResult, String> {
     resolve::resolve_stream(slug, ep, server, quality, base_override)
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| crate::log_redaction::redact_text(&error.to_string()))
 }
 
-fn command_error(action: &str, context: &str, error: &StpError) -> String {
+fn command_error(action: &str, error: &StpError) -> String {
     if error.code == error::ErrorCode::CoverNotFound {
         // Permanent poster miss (404/410): debug only, no warn noise.
-        log::debug!("[sieutamphim] {action} skipped for {context}: {error}");
+        log::debug!("[video-source-2] {action} skipped: {error}");
     } else {
-        log::warn!("[sieutamphim] {action} failed for {context}: {error}");
+        log::warn!("[video-source-2] {action} failed: {error}");
     }
-    error.to_string()
-}
-
-fn short_context(value: &str) -> String {
-    let trimmed = value.trim();
-    let mut out: String = trimmed.chars().take(80).collect();
-    if trimmed.chars().count() > 80 {
-        out.push('…');
-    }
-    out
-}
-
-fn override_context(base_override: Option<&str>) -> &'static str {
-    match base_override
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        Some(_) => "override=Some",
-        None => "override=None",
-    }
+    crate::log_redaction::redact_text(&error.to_string())
 }
 
 #[tauri::command]
 pub async fn sieutamphim_get_base_url(base_override: Option<String>) -> Result<String, String> {
-    let context = override_context(base_override.as_deref());
     resolve::get_base_url(base_override.as_deref())
         .await
-        .map_err(|error| command_error("get_base_url", context, &error))
+        .map_err(|error| command_error("get_base_url", &error))
 }
 
 #[tauri::command]
 pub async fn sieutamphim_list_shows(
     base_override: Option<String>,
 ) -> Result<Vec<StpShowSummary>, String> {
-    let context = override_context(base_override.as_deref());
     resolve::list_shows(base_override.as_deref())
         .await
-        .map_err(|error| command_error("list_shows", context, &error))
+        .map_err(|error| command_error("list_shows", &error))
 }
 
 #[tauri::command]
@@ -91,21 +70,9 @@ pub async fn sieutamphim_fetch_updates(
     modified_after: Option<String>,
     base_override: Option<String>,
 ) -> Result<StpUpdatesPage, String> {
-    let after_context = match modified_after
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        Some(value) => format!("modified_after={:?}", short_context(value)),
-        None => "modified_after=None".to_string(),
-    };
-    let context = format!(
-        "{after_context} {}",
-        override_context(base_override.as_deref())
-    );
     resolve::fetch_updates(modified_after.as_deref(), base_override.as_deref())
         .await
-        .map_err(|error| command_error("fetch_updates", &context, &error))
+        .map_err(|error| command_error("fetch_updates", &error))
 }
 
 #[tauri::command]
@@ -113,14 +80,9 @@ pub async fn sieutamphim_search_shows(
     query: String,
     base_override: Option<String>,
 ) -> Result<Vec<StpShowSummary>, String> {
-    let context = format!(
-        "query={:?} {}",
-        short_context(&query),
-        override_context(base_override.as_deref())
-    );
     resolve::search_shows(&query, base_override.as_deref())
         .await
-        .map_err(|error| command_error("search_shows", &context, &error))
+        .map_err(|error| command_error("search_shows", &error))
 }
 
 #[tauri::command]
@@ -130,14 +92,9 @@ pub async fn sieutamphim_cache_cover(
     poster: String,
     base_override: Option<String>,
 ) -> Result<String, String> {
-    let context = format!(
-        "slug={:?} {}",
-        short_context(&slug),
-        override_context(base_override.as_deref())
-    );
     cover::cache_cover_command(&app, &slug, &poster, base_override.as_deref())
         .await
-        .map_err(|error| command_error("cache_cover", &context, &error))
+        .map_err(|error| command_error("cache_cover", &error))
 }
 
 #[tauri::command]
@@ -145,14 +102,9 @@ pub async fn sieutamphim_fetch_show(
     slug_or_url: String,
     base_override: Option<String>,
 ) -> Result<StpShowDetail, String> {
-    let context = format!(
-        "input={:?} {}",
-        short_context(&slug_or_url),
-        override_context(base_override.as_deref())
-    );
     resolve::fetch_show(&slug_or_url, base_override.as_deref())
         .await
-        .map_err(|error| command_error("fetch_show", &context, &error))
+        .map_err(|error| command_error("fetch_show", &error))
 }
 
 #[tauri::command]
@@ -163,20 +115,6 @@ pub async fn sieutamphim_resolve_stream(
     quality: Option<String>,
     base_override: Option<String>,
 ) -> Result<StpResolveResult, String> {
-    let context = format!(
-        "slug={:?} ep={:?} server={:?} quality={:?} {}",
-        short_context(&slug),
-        short_context(&ep),
-        server
-            .as_deref()
-            .map(short_context)
-            .unwrap_or_else(|| "auto".to_string()),
-        quality
-            .as_deref()
-            .map(short_context)
-            .unwrap_or_else(|| "best".to_string()),
-        override_context(base_override.as_deref())
-    );
     resolve::resolve_stream(
         &slug,
         &ep,
@@ -185,5 +123,5 @@ pub async fn sieutamphim_resolve_stream(
         base_override.as_deref(),
     )
     .await
-    .map_err(|error| command_error("resolve_stream", &context, &error))
+    .map_err(|error| command_error("resolve_stream", &error))
 }

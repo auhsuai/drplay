@@ -17,6 +17,7 @@ import {
   type FileDownloadProgressEvent,
 } from "../utils/fileDownload";
 import { captureError } from "../utils/errorLog";
+import { sanitizeString } from "../utils/logRedaction";
 import { normalizeDriveResourceKey } from "../utils/driveTypes";
 import {
   cancelTelegramDownload,
@@ -321,13 +322,10 @@ export function useMenuDownload(t: TFunction) {
           if (ep === "" || candidates.length === 0) {
             throw new Error("media_unavailable: missing episode metadata");
           }
-          result = await invoke<FileDownloadResult>(
-            "hhpanda_download_media",
-            {
-              request: { downloadId, destPath, ep, candidates, cooldown },
-              onProgress: channel,
-            },
-          );
+          result = await invoke<FileDownloadResult>("hhpanda_download_media", {
+            request: { downloadId, destPath, ep, candidates, cooldown },
+            onProgress: channel,
+          });
         }
         setDownloadMessage(`${t("menu.saved_at")} ${result.path}`);
         setDownloadMessageKind("success");
@@ -494,7 +492,7 @@ export function useMenuDownload(t: TFunction) {
       void captureError({
         level: "error",
         source: "useMenuDownload",
-        message: `Download failed (${kind}): ${detail}`,
+        message: `Download failed (${kind}): ${sanitizeString(detail)}`,
       });
       // A user-initiated cancel is silent by design; every other failure
       // gets a specific message instead of the old single generic toast.

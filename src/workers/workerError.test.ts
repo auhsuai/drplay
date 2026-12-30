@@ -145,4 +145,21 @@ describe("logWorkerError", () => {
     if (firstCall === undefined) throw new Error("expected captureError call");
     expect(firstCall[0].level).toBe("warn");
   });
+
+  it("sanitizes source names/URLs via the shared sanitizer", () => {
+    logWorkerError(
+      "tauri_app_lib::hhpanda::resolve",
+      { url: "https://www.hhpanda.st/x?token=abc" },
+      new Error("error sending request for url (https://site.api.espn.com/x)"),
+      "error",
+    );
+    const callArg = vi.mocked(captureError).mock.calls[0]?.[0];
+    if (callArg === undefined) throw new Error("expected captureError call");
+    expect(callArg.source).not.toMatch(/hhpanda/i);
+    expect(callArg.source).toContain("video-source-1");
+    expect(callArg.message).not.toMatch(
+      /hhpanda|espn|token=abc|error sending request|https?:\/\//i,
+    );
+    expect(callArg.message).toContain("sports-source-1");
+  });
 });

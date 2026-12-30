@@ -486,8 +486,7 @@ pub(crate) async fn search_shows_with<T: HhpandaTransport>(
         Ok(_) => None,
         Err(error) => {
             log::warn!(
-                "[hhpanda] live search failed for query {:?}: {error}; falling back to wp-json",
-                truncate(query, LOG_INPUT_LIMIT)
+                "[video-source-1] search live attempt failed: {error}; falling back to wp-json"
             );
             Some(error)
         }
@@ -501,10 +500,7 @@ pub(crate) async fn search_shows_with<T: HhpandaTransport>(
                 ),
                 None => format!("live search empty; wp-json fallback failed ({fallback_error})"),
             };
-            log::warn!(
-                "[hhpanda] search failed for query {:?}: {detail}",
-                truncate(query, LOG_INPUT_LIMIT)
-            );
+            log::warn!("[video-source-1] search failed: {detail}");
             Err(HhpandaError::new(ErrorCode::SearchFailed, "search", detail))
         }
     }
@@ -528,14 +524,14 @@ pub(crate) async fn fetch_show_with<T: HhpandaTransport>(
             HhpandaError::new(
                 ErrorCode::ShowFetchFailed,
                 "show_fetch",
-                format!("GET {slug} failed: {error}"),
+                format!("show detail request failed: {error}"),
             )
         })?;
     if !response.is_success() {
         return Err(HhpandaError::new(
             ErrorCode::ShowFetchFailed,
             "show_fetch",
-            format!("{slug}: HTTP {}", response.status),
+            format!("show detail HTTP {}", response.status),
         ));
     }
     let parsed = parse_show_page(&response.body_text());
@@ -569,7 +565,7 @@ fn validate_post_id(post_id: &str) -> Result<String, HhpandaError> {
         Err(HhpandaError::new(
             ErrorCode::InvalidInput,
             "post_id",
-            format!("invalid post_id {:?}", truncate(post_id, LOG_INPUT_LIMIT)),
+            "invalid post_id",
         ))
     }
 }
@@ -587,7 +583,7 @@ fn validate_episode(ep: &str) -> Result<String, HhpandaError> {
         Err(HhpandaError::new(
             ErrorCode::InvalidInput,
             "ep",
-            format!("invalid episode {:?}", truncate(ep, LOG_INPUT_LIMIT)),
+            "invalid episode",
         ))
     }
 }
@@ -613,10 +609,7 @@ fn qtype_order(quality: &str) -> Result<&'static [&'static str], HhpandaError> {
         _ => Err(HhpandaError::new(
             ErrorCode::InvalidInput,
             "quality",
-            format!(
-                "unsupported quality {:?} (expected 1080, 4k or auto)",
-                truncate(&normalized, 16)
-            ),
+            "unsupported quality (expected 1080, 4k or auto)",
         )),
     }
 }
@@ -927,9 +920,7 @@ pub(crate) async fn resolve_stream_with<T: HhpandaTransport>(
         match resolve_qtype(transport, retry, &post_id, &ep, sv, qtype).await {
             Ok(result) => return Ok(result),
             Err(error) => {
-                log::warn!(
-                    "[hhpanda] qtype {qtype} failed post_id={post_id} ep={ep} sv={sv}: {error}"
-                );
+                log::warn!("[video-source-1] qtype {qtype} playback failed: {error}");
                 failures.push(format!("{qtype}: {error}"));
             }
         }

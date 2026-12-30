@@ -22,7 +22,7 @@ use flate2::read::GzDecoder;
 use futures_util::StreamExt;
 use tauri::Manager;
 
-use super::client::{short_url, TransportError, TransportErrorKind, USER_AGENT};
+use super::client::{TransportError, TransportErrorKind, USER_AGENT};
 use super::error::{ErrorCode, StpError};
 use super::parse::validate_slug;
 pub(crate) use crate::hhpanda::cover::CoverReadError;
@@ -76,7 +76,7 @@ impl ImageKind {
 /// Initialized from `lib.rs` `setup` with `<app_data_dir>/stp-covers`.
 pub fn init_stp_covers_root(root: PathBuf) {
     if STP_COVERS_ROOT.set(root).is_err() {
-        log::warn!("[sieutamphim] stp covers root already initialized");
+        log::warn!("[video-source-2] covers root already initialized");
     }
 }
 
@@ -88,12 +88,8 @@ fn invalid_input(stage: &'static str, detail: impl Into<String>) -> StpError {
     StpError::new(ErrorCode::InvalidInput, stage, detail)
 }
 
-fn io_error(stage: &'static str, action: &str, path: &Path, error: &std::io::Error) -> StpError {
-    let name = path
-        .file_name()
-        .map(|value| value.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    cover_error(stage, format!("{action} {name}: {error}"))
+fn io_error(stage: &'static str, action: &str, _path: &Path, error: &std::io::Error) -> StpError {
+    cover_error(stage, format!("{action} failed: {error}"))
 }
 
 fn sniff_image_kind(bytes: &[u8]) -> Option<ImageKind> {
@@ -297,9 +293,13 @@ async fn fetch_cover_with_retry<F: CoverFetcher>(
             Ok(response) => {
                 let retryable = response.status == 429 || (500..600).contains(&response.status);
                 if retryable && attempt < RETRY_MAX {
+                    let class = if response.status == 429 {
+                        "rate-limited"
+                    } else {
+                        "http-status"
+                    };
                     log::warn!(
-                        "[sieutamphim] cover GET {} returned HTTP {}, retry {}/{}",
-                        short_url(url),
+                        "[video-source-2] cover HTTP {} ({class}) retry {}/{}",
                         response.status,
                         attempt + 1,
                         RETRY_MAX
@@ -317,9 +317,8 @@ async fn fetch_cover_with_retry<F: CoverFetcher>(
                 );
                 if retryable && attempt < RETRY_MAX {
                     log::warn!(
-                        "[sieutamphim] cover GET {} failed ({:?}), retry {}/{}",
-                        short_url(url),
-                        error.kind,
+                        "[video-source-2] cover failed ({}) retry {}/{}: {error}",
+                        error.class(),
                         attempt + 1,
                         RETRY_MAX
                     );
@@ -329,7 +328,7 @@ async fn fetch_cover_with_retry<F: CoverFetcher>(
                 }
                 return Err(cover_error(
                     "cover_fetch",
-                    format!("GET {} failed: {error}", short_url(url)),
+                    format!("cover GET failed: {error}"),
                 ));
             }
         }
@@ -385,16 +384,16 @@ pub(crate) async fn cache_cover_in<F: CoverFetcher>(
     } = response;
     if !(200..300).contains(&status) {
         if matches!(status, 404 | 410) {
-            log::debug!("[sieutamphim] cover missing slug={} HTTP {}", slug, status);
+            log::debug!("[video-source-2] cover missing HTTP {status}");
             return Err(StpError::new(
                 ErrorCode::CoverNotFound,
                 "cover_fetch",
-                format!("GET {} HTTP {}", short_url(&url), status),
+                format!("cover GET HTTP {status}"),
             ));
         }
         return Err(cover_error(
             "cover_fetch",
-            format!("GET {} HTTP {}", short_url(&url), status),
+            format!("cover GET HTTP {status}"),
         ));
     }
     if let Some(length) = content_length {
@@ -416,8 +415,7 @@ pub(crate) async fn cache_cover_in<F: CoverFetcher>(
     .await
     .map_err(|error| cover_error("cover_write", format!("write task failed: {error}")))??;
     log::info!(
-        "[sieutamphim] cover cached slug={} ext={} bytes={}",
-        slug,
+        "[video-source-2] cover cached ext={} bytes={}",
         kind.ext(),
         byte_len
     );
@@ -525,8 +523,9 @@ fn classify_reqwest_error(error: reqwest::Error) -> TransportError {
     } else {
         TransportErrorKind::Other
     };
-    // Drop the URL so query strings never end up in logs.
-    TransportError::new(kind, error.without_url().to_string())
+    let class = crate::log_redaction::reqwest_error_class(&error);
+    let detail = crate::log_redaction::sanitized_reqwest_error(error);
+    TransportError::new(kind, detail).with_class(class)
 }
 
 impl CoverFetcher for ReqwestCoverFetcher {

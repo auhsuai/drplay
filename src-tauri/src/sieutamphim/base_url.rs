@@ -27,7 +27,6 @@ pub(crate) const SEED_BASES: &[&str] = &[
 const SIGNATURE_MARKERS: &[&str] = &["/wp-content/themes/sieutamphim/", "stp_live_search"];
 const HTML_ACCEPT: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 const MAX_BASE_INPUT_LEN: usize = 2048;
-const LOG_INPUT_LIMIT: usize = 60;
 
 struct CachedBase {
     base: String,
@@ -77,22 +76,6 @@ impl BaseUrlCache {
 pub(crate) fn default_cache() -> &'static BaseUrlCache {
     static CACHE: OnceLock<BaseUrlCache> = OnceLock::new();
     CACHE.get_or_init(BaseUrlCache::new)
-}
-
-fn truncate(value: &str, limit: usize) -> String {
-    let mut out: String = value.chars().take(limit).collect();
-    if value.chars().count() > limit {
-        out.push('.');
-    }
-    out
-}
-
-fn log_host(base: &str) -> String {
-    url::Url::parse(base)
-        .ok()
-        .and_then(|url| url.host_str().map(str::to_string))
-        .map(|host| truncate(&host, LOG_INPUT_LIMIT))
-        .unwrap_or_else(|| truncate(base, LOG_INPUT_LIMIT))
 }
 
 fn is_sieutamphim_host(host: &str) -> bool {
@@ -356,14 +339,12 @@ pub(crate) async fn discover_base_url<T: StpTransport>(
                 }
             }
             Ok(response) => log::warn!(
-                "[sieutamphim] portal {} returned HTTP {}",
-                log_host(portal),
+                "[video-source-2] base-url portal HTTP {} (http-status)",
                 response.status
             ),
             Err(error) => log::warn!(
-                "[sieutamphim] portal {} failed: {}",
-                log_host(portal),
-                error
+                "[video-source-2] base-url portal failed ({}): {error}",
+                error.class()
             ),
         }
     }
@@ -384,23 +365,21 @@ pub(crate) async fn discover_base_url<T: StpTransport>(
                 if is_stp_signature(&html) {
                     let base = final_verified_base(&candidate, &response);
                     cache.store_at(&base, Instant::now());
-                    log::info!("[sieutamphim] base_url resolved host={}", log_host(&base));
+                    log::info!(
+                        "[video-source-2] base-url resolved source={}",
+                        crate::log_redaction::redact_url(&base)
+                    );
                     return Ok(base);
                 }
-                log::warn!(
-                    "[sieutamphim] candidate {} failed site signature check",
-                    log_host(&candidate)
-                );
+                log::warn!("[video-source-2] base-url candidate failed signature check");
             }
             Ok(response) => log::warn!(
-                "[sieutamphim] candidate {} returned HTTP {}",
-                log_host(&candidate),
+                "[video-source-2] base-url candidate HTTP {} (http-status)",
                 response.status
             ),
             Err(error) => log::warn!(
-                "[sieutamphim] candidate {} request failed: {}",
-                log_host(&candidate),
-                error
+                "[video-source-2] base-url candidate failed ({}): {error}",
+                error.class()
             ),
         }
     }
@@ -408,6 +387,6 @@ pub(crate) async fn discover_base_url<T: StpTransport>(
     Err(StpError::new(
         ErrorCode::BaseUrlUnavailable,
         "base_url",
-        format!("no verified sieutamphim mirror among {total} candidates"),
+        format!("no verified mirror among {total} candidates"),
     ))
 }

@@ -22,7 +22,7 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use tauri::Manager;
 
-use super::client::{short_url, TransportError, TransportErrorKind, USER_AGENT};
+use super::client::{TransportError, TransportErrorKind, USER_AGENT};
 use super::error::{ErrorCode, HhpandaError};
 use super::parse::{normalize_thumbnail_url, validate_slug};
 
@@ -84,7 +84,7 @@ impl ImageKind {
 /// Initialized from `lib.rs` `setup` with `<app_data_dir>/hhpanda-covers`.
 pub fn init_hhpanda_covers_root(root: PathBuf) {
     if HHPANDA_COVERS_ROOT.set(root).is_err() {
-        log::warn!("[hhpanda] hhpanda covers root already initialized");
+        log::warn!("[video-source-1] covers root already initialized");
     }
 }
 
@@ -95,14 +95,10 @@ fn cover_error(stage: &'static str, detail: impl Into<String>) -> HhpandaError {
 fn io_error(
     stage: &'static str,
     action: &str,
-    path: &Path,
+    _path: &Path,
     error: &std::io::Error,
 ) -> HhpandaError {
-    let name = path
-        .file_name()
-        .map(|value| value.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    cover_error(stage, format!("{action} {name}: {error}"))
+    cover_error(stage, format!("{action} failed: {error}"))
 }
 
 fn sniff_image_kind(bytes: &[u8]) -> Option<ImageKind> {
@@ -197,9 +193,13 @@ async fn fetch_cover_with_retry<F: CoverFetcher>(
             Ok(response) => {
                 let retryable = response.status == 429 || (500..600).contains(&response.status);
                 if retryable && attempt < RETRY_MAX {
+                    let class = if response.status == 429 {
+                        "rate-limited"
+                    } else {
+                        "http-status"
+                    };
                     log::warn!(
-                        "[hhpanda] cover GET {} returned HTTP {}, retry {}/{}",
-                        short_url(url),
+                        "[video-source-1] cover HTTP {} ({class}) retry {}/{}",
                         response.status,
                         attempt + 1,
                         RETRY_MAX
@@ -217,9 +217,8 @@ async fn fetch_cover_with_retry<F: CoverFetcher>(
                 );
                 if retryable && attempt < RETRY_MAX {
                     log::warn!(
-                        "[hhpanda] cover GET {} failed ({:?}), retry {}/{}",
-                        short_url(url),
-                        error.kind,
+                        "[video-source-1] cover failed ({}) retry {}/{}: {error}",
+                        error.class(),
                         attempt + 1,
                         RETRY_MAX
                     );
@@ -229,7 +228,7 @@ async fn fetch_cover_with_retry<F: CoverFetcher>(
                 }
                 return Err(cover_error(
                     "cover_fetch",
-                    format!("GET {} failed: {error}", short_url(url)),
+                    format!("cover GET failed: {error}"),
                 ));
             }
         }
@@ -274,7 +273,7 @@ pub(crate) async fn cache_cover_in<F: CoverFetcher>(
         HhpandaError::new(
             ErrorCode::InvalidInput,
             "cover_url",
-            "cover URL must be HTTPS on hhpanda.st",
+            "cover URL must use the allowed HTTPS source",
         )
     })?;
     if let Some(existing) = existing_cover_path(root, &slug) {
@@ -283,20 +282,16 @@ pub(crate) async fn cache_cover_in<F: CoverFetcher>(
     let response = fetch_cover_with_retry(fetcher, &url).await?;
     if !(200..300).contains(&response.status) {
         if matches!(response.status, 404 | 410) {
-            log::debug!(
-                "[hhpanda] cover missing slug={} HTTP {}",
-                slug,
-                response.status
-            );
+            log::debug!("[video-source-1] cover missing HTTP {}", response.status);
             return Err(HhpandaError::new(
                 ErrorCode::CoverNotFound,
                 "cover_fetch",
-                format!("GET {} HTTP {}", short_url(&url), response.status),
+                format!("cover GET HTTP {}", response.status),
             ));
         }
         return Err(cover_error(
             "cover_fetch",
-            format!("GET {} HTTP {}", short_url(&url), response.status),
+            format!("cover GET HTTP {}", response.status),
         ));
     }
     if let Some(length) = response.content_length {
@@ -318,8 +313,7 @@ pub(crate) async fn cache_cover_in<F: CoverFetcher>(
     .await
     .map_err(|error| cover_error("cover_write", format!("write task failed: {error}")))??;
     log::info!(
-        "[hhpanda] cover cached slug={} ext={} bytes={}",
-        slug,
+        "[video-source-1] cover cached ext={} bytes={}",
         kind.ext(),
         byte_len
     );
@@ -338,7 +332,7 @@ pub(crate) async fn cache_cover_command(
         return Err(HhpandaError::new(
             ErrorCode::InvalidInput,
             "cover_url",
-            "cover URL must be HTTPS on hhpanda.st",
+            "cover URL must use the allowed HTTPS source",
         ));
     }
     let data_dir = app.path().app_data_dir().map_err(|error| {
@@ -425,8 +419,9 @@ fn classify_reqwest_error(error: reqwest::Error) -> TransportError {
     } else {
         TransportErrorKind::Other
     };
-    // Drop the URL so query strings never end up in logs.
-    TransportError::new(kind, error.without_url().to_string())
+    let class = crate::log_redaction::reqwest_error_class(&error);
+    let detail = crate::log_redaction::sanitized_reqwest_error(error);
+    TransportError::new(kind, detail).with_class(class)
 }
 
 impl CoverFetcher for ReqwestCoverFetcher {

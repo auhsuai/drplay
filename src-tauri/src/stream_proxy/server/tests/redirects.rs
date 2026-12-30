@@ -33,23 +33,22 @@ async fn redirect_hop_to_second_server_drops_authorization() {
 /// D1 (R05 fix-review F1): reqwest's Display appends " for url (...)" to
 /// send/body errors — on a redirect hop that URL is a signed
 /// googleusercontent URL whose query is credential-like. The redactor must
-/// keep origin+path, replace the query with `?<redacted>`, and leave
-/// URL-free text untouched.
+/// hide the whole URL (origin, path and query) and neutralize the raw library
+/// phrase; URL-free text passes through untouched.
 #[test]
-fn redact_urls_strips_query_keeps_origin_and_path() {
+fn redact_urls_hides_external_urls_and_library_phrase() {
     assert_eq!(
         redact_urls("upstream request failed: error sending request for url (https://x.googleusercontent.com/download/abc?Signature=SECRET&Expires=123)".to_string()),
-        "upstream request failed: error sending request for url (https://x.googleusercontent.com/download/abc?<redacted>)"
+        "upstream request failed: request failed for (<redacted-url>)"
     );
     // Every URL in the message is redacted, both schemes, whitespace-delimited.
     assert_eq!(
         redact_urls("a https://h1/p?x=1 b http://h2/q?y=2 c".to_string()),
-        "a https://h1/p?<redacted> b http://h2/q?<redacted> c"
+        "a <redacted-url> b <redacted-url> c"
     );
-    // No query → untouched; no URL → identity.
     assert_eq!(
         redact_urls("plain https://host/a/b failure".to_string()),
-        "plain https://host/a/b failure"
+        "plain <redacted-url> failure"
     );
     assert_eq!(redact_urls("no url here".to_string()), "no url here");
 }

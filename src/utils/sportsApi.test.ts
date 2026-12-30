@@ -52,9 +52,16 @@ afterEach(() => {
 describe("sports API", () => {
   it("invokes sports_list_matches and normalizes the result", async () => {
     mockedInvoke.mockResolvedValue({
-      matches: [RAW_MATCH, { id: "broken" }, { ...RAW_MATCH, id: "dup" }, RAW_MATCH],
+      matches: [
+        RAW_MATCH,
+        { id: "broken" },
+        { ...RAW_MATCH, id: "dup" },
+        RAW_MATCH,
+      ],
       sourcesOk: ["espn", "footybite"],
-      sourcesFailed: [{ source: "livescore", code: "network", message: "offline" }],
+      sourcesFailed: [
+        { source: "livescore", code: "network", message: "offline" },
+      ],
     });
     const result = await sportsListMatches();
     expect(mockedInvoke).toHaveBeenCalledWith(SPORTS_LIST_MATCHES_COMMAND, {});
@@ -72,6 +79,44 @@ describe("sports API", () => {
       { source: "livescore", code: "network", message: "offline" },
     ]);
     expect(mockedCapture).not.toHaveBeenCalled();
+  });
+
+  it("sanitizes provider failure messages and health reasons", async () => {
+    mockedInvoke.mockResolvedValue({
+      matches: [RAW_MATCH],
+      sourcesOk: ["espn"],
+      sourcesFailed: [
+        {
+          source: "livescore",
+          code: "network",
+          message:
+            "failed https://prod-public-api.livescore.com/v1/x?token=secret123 HTTP 503",
+        },
+      ],
+    });
+    const listed = await sportsListMatches();
+    const failureMessage = listed.sourcesFailed[0]?.message ?? "";
+    expect(failureMessage).not.toMatch(/livescore|secret123|https?:\/\//i);
+    expect(failureMessage).toContain("sports-source-3");
+
+    mockedInvoke.mockResolvedValue({
+      matchId: "abc123",
+      state: "available",
+      checkedAt: "2026-12-30T00:00:00Z",
+      sources: [
+        {
+          id: "s1",
+          name: "Alpha",
+          provider: "footybite",
+          health: "orange",
+          healthReason: "slow https://footybite.gd/a/b?token=xyz",
+        },
+      ],
+    });
+    const sources = await sportsMatchSources("abc123");
+    const reason = sources.sources[0]?.healthReason ?? "";
+    expect(reason).not.toMatch(/footybite|token=xyz|https?:\/\//i);
+    expect(reason).toContain("sports-source-2");
   });
 
   it("never invokes the command while the shared gate is off", async () => {
@@ -101,8 +146,12 @@ describe("sports API", () => {
 
   it("classifies command failures without logging raw error text", async () => {
     mockedInvoke.mockRejectedValue("sports_list_matches: all providers failed");
-    await expect(sportsListMatches()).rejects.toMatchObject({ kind: "command" });
-    const calls = mockedCapture.mock.calls.map((call) => call[0] as { message: string });
+    await expect(sportsListMatches()).rejects.toMatchObject({
+      kind: "command",
+    });
+    const calls = mockedCapture.mock.calls.map(
+      (call) => call[0] as { message: string },
+    );
     expect(calls[calls.length - 1]?.message).toBe(
       "sports-list-matches-failed:command",
     );
@@ -113,7 +162,9 @@ describe("sports API", () => {
     vi.useFakeTimers();
     mockedInvoke.mockReturnValue(new Promise(() => {}));
     const pending = sportsListMatches();
-    const expectation = expect(pending).rejects.toMatchObject({ kind: "timeout" });
+    const expectation = expect(pending).rejects.toMatchObject({
+      kind: "timeout",
+    });
     await vi.advanceTimersByTimeAsync(SPORTS_LIST_TIMEOUT_MS + 1);
     await expectation;
   });
@@ -147,7 +198,10 @@ describe("sports API", () => {
         },
       ],
     });
-    const result = await sportsMatchSources("abc123", "https://footybite.gd/a/b");
+    const result = await sportsMatchSources(
+      "abc123",
+      "https://footybite.gd/a/b",
+    );
     expect(mockedInvoke).toHaveBeenCalledWith(SPORTS_MATCH_SOURCES_COMMAND, {
       matchId: "abc123",
       footybiteUrl: "https://footybite.gd/a/b",
@@ -232,7 +286,10 @@ describe("sports API", () => {
       reason: "slow_segment",
       checkedAt: "2026-12-30T00:00:00Z",
     });
-    const health = await sportsProbeHealth("abc123", "https://footybite.gd/a/b");
+    const health = await sportsProbeHealth(
+      "abc123",
+      "https://footybite.gd/a/b",
+    );
     expect(mockedInvoke).toHaveBeenCalledWith(SPORTS_PROBE_HEALTH_COMMAND, {
       matchId: "abc123",
       footybiteUrl: "https://footybite.gd/a/b",
@@ -243,11 +300,17 @@ describe("sports API", () => {
       checkedAt: "2026-12-30T00:00:00Z",
     });
 
-    mockedInvoke.mockResolvedValue({ state: "purple", reason: "x", checkedAt: "y" });
+    mockedInvoke.mockResolvedValue({
+      state: "purple",
+      reason: "x",
+      checkedAt: "y",
+    });
     await expect(sportsProbeHealth("abc123")).rejects.toMatchObject({
       kind: "parse",
     });
-    await expect(sportsProbeHealth("  ")).rejects.toMatchObject({ kind: "parse" });
+    await expect(sportsProbeHealth("  ")).rejects.toMatchObject({
+      kind: "parse",
+    });
   });
 
   it("normalizes optional per-team identity fields and drops invalid ones", async () => {

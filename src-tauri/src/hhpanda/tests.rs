@@ -1538,7 +1538,10 @@ async fn fetch_show_http_404_fails_with_context_and_no_retry() {
         .expect_err("404 fails");
     assert_eq!(error.code, ErrorCode::ShowFetchFailed);
     assert!(error.to_string().contains("404"), "error={error}");
-    assert!(error.to_string().contains("khong-ton-tai"), "error={error}");
+    assert!(
+        !error.to_string().contains("khong-ton-tai"),
+        "slug must not leak in error: {error}"
+    );
     assert_eq!(transport.requests().len(), 1);
 }
 

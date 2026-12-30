@@ -20,7 +20,7 @@ pub async fn handle_cover_get(
     let _start = std::time::Instant::now();
 
     if let Err(e) = validate_file_id(raw_id) {
-        eprintln!("[PERF] handle_cover_get {} source=BAD_ID took {:?}", raw_id, _start.elapsed());
+        crate::redacted_eprintln!("[PERF] handle_cover_get {} source=BAD_ID took {:?}", raw_id, _start.elapsed());
         return Err(CoverError::BadId(e));
     }
 
@@ -30,10 +30,10 @@ pub async fn handle_cover_get(
     // path below without re-inserting the marker.
     if let Some(hit) = COVER_CACHE.get(&cache_key).await {
         if hit.0 == COVER_NOCOVER_ETAG {
-            eprintln!("[PERF] handle_cover_get {} source=NOCOVER_CACHE took {:?}", raw_id, _start.elapsed());
+            crate::redacted_eprintln!("[PERF] handle_cover_get {} source=NOCOVER_CACHE took {:?}", raw_id, _start.elapsed());
             return Err(CoverError::NoCover);
         }
-        eprintln!("[PERF] handle_cover_get {} source=CACHE_HIT took {:?}", raw_id, _start.elapsed());
+        crate::redacted_eprintln!("[PERF] handle_cover_get {} source=CACHE_HIT took {:?}", raw_id, _start.elapsed());
         return Ok((hit.0, hit.1, "image/jpeg"));
     }
 
@@ -51,7 +51,7 @@ pub async fn handle_cover_get(
                 // Waiter cap reached: self-serve instead of growing the waiter
                 // Vec without bound. A duplicate fetch is cheaper than unbounded
                 // memory held by waiters; both paths yield identical bytes.
-                eprintln!(
+                crate::redacted_eprintln!(
                     "[PERF] handle_cover_get {} source=IN_FLIGHT_WAITER_CAP \
                      ({} waiters, cap {}) — self-serving instead of waiting",
                     raw_id, waiters.len(), MAX_WAITERS_PER_KEY
@@ -68,7 +68,7 @@ pub async fn handle_cover_get(
         match rx.await {
             Ok(result) => return result,
             Err(_) => {
-                eprintln!("[PERF] handle_cover_get {} source=IN_FLIGHT_RETRY", raw_id);
+                crate::redacted_eprintln!("[PERF] handle_cover_get {} source=IN_FLIGHT_RETRY", raw_id);
                 // Re-assert leadership for future waiters without clobbering a
                 // concurrent retry's fresh entry (remove+insert would).
                 let mut in_flight = lock_in_flight();
@@ -105,18 +105,18 @@ pub async fn handle_cover_get(
             COVER_CACHE
                 .insert(cache_key.clone(), (etag.clone(), bytes.clone()))
                 .await;
-            eprintln!("[PERF] handle_cover_get {} source=DISK_HIT took {:?}", raw_id, _start.elapsed());
+            crate::redacted_eprintln!("[PERF] handle_cover_get {} source=DISK_HIT took {:?}", raw_id, _start.elapsed());
             Ok((etag, bytes, "image/jpeg"))
         }
         Err(CoverError::NoCover) => {
             COVER_CACHE
                 .insert(cache_key.clone(), (COVER_NOCOVER_ETAG.to_string(), Bytes::new()))
                 .await;
-            eprintln!("[PERF] handle_cover_get {} source=NOCOVER took {:?}", raw_id, _start.elapsed());
+            crate::redacted_eprintln!("[PERF] handle_cover_get {} source=NOCOVER took {:?}", raw_id, _start.elapsed());
             Err(CoverError::NoCover)
         }
         Err(e) => {
-            eprintln!("[PERF] handle_cover_get {} source=DISK_ERROR took {:?}", raw_id, _start.elapsed());
+            crate::redacted_eprintln!("[PERF] handle_cover_get {} source=DISK_ERROR took {:?}", raw_id, _start.elapsed());
             Err(e)
         }
     };
@@ -169,7 +169,7 @@ pub async fn get_cache_info(app: tauri::AppHandle) -> CacheInfo {
             tauri::async_runtime::spawn_blocking(move || directory_size(&covers_dir))
                 .await
                 .unwrap_or_else(|e| {
-                    eprintln!("[protocol] get_cache_info: size walk failed: {e}");
+                    crate::redacted_eprintln!("[protocol] get_cache_info: size walk failed: {e}");
                     0
                 })
         }

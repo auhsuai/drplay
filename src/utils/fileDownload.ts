@@ -3,7 +3,11 @@ import { fetchWithAuth } from "./apiClient";
 import { DRIVE_FILES_URL } from "./driveFiles";
 import { normalizeDriveResourceKey, withDriveResourceKeys } from "./driveTypes";
 import { captureError } from "./errorLog";
-import { isTelegramManifestErrorCode, manifestErrorKey } from "./telegramManifest";
+import { sanitizeString } from "./logRedaction";
+import {
+  isTelegramManifestErrorCode,
+  manifestErrorKey,
+} from "./telegramManifest";
 
 // Frontend edge of the Rust streaming download (`src-tauri/src/file_download.rs`).
 // The Rust command owns the network, the `.part` file, resume and verification;
@@ -356,7 +360,7 @@ export async function fetchMetadataBestEffort(
     void captureError({
       level: "warn",
       source: "fileDownload",
-      message: `Download metadata read failed, continuing without size/md5: ${String(err)}`,
+      message: `Download metadata read failed, continuing without size/md5: ${sanitizeString(String(err))}`,
     });
     return { metadata: {}, fileGone: false };
   }

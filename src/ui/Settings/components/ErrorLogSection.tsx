@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
@@ -7,6 +7,7 @@ import {
   exportErrorLogsSanitized,
   exportErrorLogsSanitizedForDate,
   groupLogsByDate,
+  sanitizeLogEntry,
   type ErrorLogEntry,
 } from "../../../utils/errorLog";
 import { db } from "../../../db/db";
@@ -102,7 +103,12 @@ export function ErrorLogSection() {
   // undefined until the first query resolves → same "Loading..." gate as the
   // old mount-only fetch (later live re-runs keep the last value, no flicker).
   const loading = logs === undefined;
-  const logList = logs ?? [];
+  const logList = useMemo(() => logs ?? [], [logs]);
+  // Entries saved before the redaction upgrade can still contain raw source
+  // URLs/names in Dexie. Sanitize a derived view (never mutate DB) and memoize
+  // it so unrelated UI state changes don't re-run the redactor (rerender-memo).
+  const safeLogList = useMemo(() => logList.map(sanitizeLogEntry), [logList]);
+  const dateGroups = useMemo(() => groupLogsByDate(safeLogList), [safeLogList]);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
@@ -281,7 +287,7 @@ export function ErrorLogSection() {
             </p>
           ) : selectedDate === null ? (
             <div className="flex flex-col gap-3">
-              {groupLogsByDate(logList).map((group) => {
+              {dateGroups.map((group) => {
                 const isOpen = isDayExpanded(group.dateKey);
                 return (
                   <button
@@ -330,7 +336,7 @@ export function ErrorLogSection() {
             </div>
           ) : (
             <div className="flex flex-col gap-3 select-text">
-              {groupLogsByDate(logList)
+              {dateGroups
                 .find((g) => g.dateKey === selectedDate)
                 ?.entries.map((entry) => (
                   <LogEntryCard key={entry.id} entry={entry} />

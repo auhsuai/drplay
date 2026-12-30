@@ -57,7 +57,7 @@ pub(crate) async fn fetch(
     let mut matches = Vec::new();
     let mut ok_count = 0usize;
     let mut first_error: Option<String> = None;
-    for (url, result) in responses {
+    for (_url, result) in responses {
         match result {
             Ok(response) if response.is_success() => {
                 match serde_json::from_slice::<Value>(&response.body) {
@@ -65,12 +65,12 @@ pub(crate) async fn fetch(
                         ok_count += 1;
                         matches.extend(parse_day_value(&root));
                     }
-                    Err(error) => {
-                        let detail = format!(
-                            "GET {} returned invalid json: {error}",
-                            client::short_url(&url)
+                    Err(_error) => {
+                        let detail = "fixtures returned invalid json (decode-parse)".to_string();
+                        log::warn!(
+                            "[{}] {detail}",
+                            crate::log_redaction::ALIAS_SPORTS_SOURCE_3
                         );
-                        log::warn!("[sports] livescore {detail}");
                         if first_error.is_none() {
                             first_error = Some(detail);
                         }
@@ -78,19 +78,24 @@ pub(crate) async fn fetch(
                 }
             }
             Ok(response) => {
-                let detail = format!(
-                    "GET {} returned HTTP {}",
-                    client::short_url(&url),
-                    response.status
+                let detail = format!("fixtures HTTP {} (http-status)", response.status);
+                log::warn!(
+                    "[{}] {detail}",
+                    crate::log_redaction::ALIAS_SPORTS_SOURCE_3
                 );
-                log::warn!("[sports] livescore {detail}");
                 if first_error.is_none() {
                     first_error = Some(detail);
                 }
             }
             Err(error) => {
-                let detail = format!("GET {} failed: {error}", client::short_url(&url));
-                log::warn!("[sports] livescore {detail}");
+                let detail = format!(
+                    "fixtures request failed ({}): {error}",
+                    error.class()
+                );
+                log::warn!(
+                    "[{}] {detail}",
+                    crate::log_redaction::ALIAS_SPORTS_SOURCE_3
+                );
                 if first_error.is_none() {
                     first_error = Some(detail);
                 }

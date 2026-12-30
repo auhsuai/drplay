@@ -29,7 +29,6 @@ const QUALITY_ORDER: &[&str] = &["1080p", "720p", "360p"];
 const MAX_SITEMAP_COMPRESSED_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SITEMAP_DECOMPRESSED_BYTES: usize = 64 * 1024 * 1024;
 const LOG_INPUT_LIMIT: usize = 60;
-const LOG_EP_LIMIT: usize = 16;
 
 fn truncate(value: &str, limit: usize) -> String {
     let mut out: String = value.chars().take(limit).collect();
@@ -159,7 +158,7 @@ pub(crate) fn select_source<'a>(
                 return Err(StpError::new(
                     ErrorCode::InvalidInput,
                     "quality",
-                    format!("unsupported quality {:?}", truncate(&value, LOG_EP_LIMIT)),
+                    "unsupported quality (expected 1080, 720 or 360)",
                 ));
             }
         },
@@ -306,7 +305,6 @@ async fn fetch_site_page<T: StpTransport>(
     context: &str,
 ) -> Result<(String, HttpResponse), StpError> {
     let first_request = site_request(&format!("{base}{path}"));
-    let first_url = first_request.url.clone();
     let first = send_with_retry(transport, &first_request, retry).await;
     if let Ok(response) = &first {
         if response.is_success() && looks_like_site_page(&response.body_text()) {
@@ -319,13 +317,11 @@ async fn fetch_site_page<T: StpTransport>(
         .is_some();
     if !has_override && should_rediscover_page(&first) {
         let reason = match &first {
-            Ok(response) => format!("HTTP {}", response.status),
-            Err(error) => error.to_string(),
+            Ok(response) => format!("HTTP {} (http-status)", response.status),
+            Err(error) => format!("({}): {error}", error.class()),
         };
         log::warn!(
-            "[sieutamphim] {context} request to {} failed ({}); rediscovering base",
-            client::short_url(&first_url),
-            reason
+            "[video-source-2] {context} request failed {reason}; rediscovering base"
         );
         cache.clear();
         let new_base = base_url::discover_base_url(transport, retry, cache).await?;
@@ -355,7 +351,7 @@ fn select_requested_server(server: Option<&str>) -> Result<Option<String>, StpEr
         _ => Err(StpError::new(
             ErrorCode::InvalidInput,
             "server",
-            format!("unsupported server {:?}", truncate(raw, 32)),
+            "unsupported server (expected hx or kp)",
         )),
     }
 }
@@ -392,12 +388,7 @@ pub(crate) async fn resolve_stream_with<T: StpTransport>(
     {
         Ok(result) => Ok(result),
         Err(hx_error) => {
-            log::warn!(
-                "[sieutamphim] hx failed for slug={} ep={}: {}",
-                truncate(&slug, LOG_INPUT_LIMIT),
-                truncate(&ep, LOG_EP_LIMIT),
-                hx_error
-            );
+            log::warn!("[video-source-2] hx playback failed: {hx_error}");
             match resolve_kp(transport, retry, cache, base, base_override, &slug, &ep).await {
                 Ok(result) => Ok(result),
                 Err(kp_error) => Err(StpError::new(
@@ -422,11 +413,7 @@ async fn resolve_hx<T: StpTransport>(
 ) -> Result<StpResolveResult, StpError> {
     let ep_segment = ep.to_ascii_lowercase();
     let episode_path = format!("/xem-phim/{slug}/tap-{ep_segment}-hx-server/");
-    let context = format!(
-        "hx slug={} ep={}",
-        truncate(slug, LOG_INPUT_LIMIT),
-        truncate(&ep_segment, LOG_EP_LIMIT)
-    );
+    let context = "hx episode".to_string();
     let (base, episode_response) = fetch_site_page(
         transport,
         retry,
@@ -540,11 +527,7 @@ async fn resolve_kp<T: StpTransport>(
 ) -> Result<StpResolveResult, StpError> {
     let ep_segment = ep.to_ascii_lowercase();
     let episode_path = format!("/xem-phim/{slug}/tap-{ep_segment}-kp-server/");
-    let context = format!(
-        "kp slug={} ep={}",
-        truncate(slug, LOG_INPUT_LIMIT),
-        truncate(&ep_segment, LOG_EP_LIMIT)
-    );
+    let context = "kp episode".to_string();
     let (base, episode_response) = fetch_site_page(
         transport,
         retry,
@@ -644,7 +627,7 @@ pub(crate) async fn fetch_show_with<T: StpTransport>(
     let slug = parse::normalize_show_slug_or_url(slug_or_url)?;
     let base = base_url::resolve_base_url_with(transport, retry, base_override, cache).await?;
     let show_path = format!("/xem-phim/{slug}/");
-    let context = format!("show slug={}", truncate(&slug, LOG_INPUT_LIMIT));
+    let context = "show detail".to_string();
     let (base, show_response) = fetch_site_page(
         transport,
         retry,
