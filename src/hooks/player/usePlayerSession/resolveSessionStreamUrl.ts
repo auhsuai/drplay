@@ -15,11 +15,16 @@ import { telegramManifestPlaybackTarget } from "../../../utils/telegramManifest"
 import { isHhpandaGateEnabled } from "../../../utils/hhpandaGate";
 import { isHhpandaTrack } from "../../../utils/hhpandaRoot";
 import { isStpTrack } from "../../../utils/sieutamphimRoot";
+import { isSource3Track } from "../../../utils/source3Root";
 import { resolveHhpandaPlaybackSource } from "../../../utils/hhpandaPlayback";
 import {
   resolveStpPlaybackSource,
   stpPlaybackErrorCode,
 } from "../../../utils/sieutamphimPlayback";
+import {
+  resolveSource3PlaybackSource,
+  source3PlaybackErrorCode,
+} from "../../../utils/source3Playback";
 import { PLAYER_SESSION_MODULE } from "./constants";
 
 export async function resolveSessionStreamUrl(
@@ -27,6 +32,23 @@ export async function resolveSessionStreamUrl(
   signal: AbortSignal,
   isAborted: () => boolean,
 ): Promise<string> {
+  if (isSource3Track(track)) {
+    if (!isHhpandaGateEnabled()) return "";
+    try {
+      const source = await resolveSource3PlaybackSource(track, { signal });
+      if (isAborted()) return "";
+      return source.url;
+    } catch (e: unknown) {
+      if (isAborted()) return "";
+      if (e instanceof Error && e.name === "AbortError") return "";
+      void captureError({
+        level: "warn",
+        source: PLAYER_SESSION_MODULE,
+        message: `session-restore-video-source-3-fail: ${source3PlaybackErrorCode(e)}`,
+      });
+      return "";
+    }
+  }
   if (isStpTrack(track)) {
     // Gate off: skip quietly (S3 already filters restored STP tracks).
     if (!isHhpandaGateEnabled()) return "";

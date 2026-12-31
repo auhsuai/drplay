@@ -11,7 +11,7 @@ use std::sync::{Mutex, OnceLock};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-const REGISTRY_VERSION: u32 = 1;
+const REGISTRY_VERSION: u32 = 2;
 const ID_HEX_CHARS: usize = 24;
 const MAX_SAFE_NAME_LEN: usize = 200;
 const PROTECTED_MAGIC: &[u8; 8] = b"DRPREG01";
@@ -171,6 +171,27 @@ pub(crate) struct EpisodeRecord {
     pub(crate) href: Option<String>,
 }
 
+/// Raw Video source 3 episode choice. Kept only server-side (DPAPI-protected
+/// registry); the webview sees only the opaque `ve3_` ID.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Source3EpisodeRecord {
+    pub(crate) show_id: String,
+    pub(crate) show_slug: String,
+    pub(crate) source_kind: String,
+    pub(crate) server_key: String,
+    pub(crate) server_label: String,
+    pub(crate) episode_key: String,
+    pub(crate) episode_slug: String,
+    pub(crate) episode_label: String,
+    pub(crate) media_kind: String,
+    #[serde(default)]
+    pub(crate) m3u8_url: Option<String>,
+    #[serde(default)]
+    pub(crate) embed_url: Option<String>,
+    #[serde(default)]
+    pub(crate) subtitle_url: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub(crate) struct SportsRecord {
     #[serde(default)]
@@ -187,6 +208,8 @@ struct RegistryData {
     #[serde(default)]
     episodes: HashMap<String, EpisodeRecord>,
     #[serde(default)]
+    source3_episodes: HashMap<String, Source3EpisodeRecord>,
+    #[serde(default)]
     sports: HashMap<String, SportsRecord>,
     #[serde(default)]
     logos: HashMap<String, String>,
@@ -198,6 +221,7 @@ impl Default for RegistryData {
             version: REGISTRY_VERSION,
             shows: HashMap::new(),
             episodes: HashMap::new(),
+            source3_episodes: HashMap::new(),
             sports: HashMap::new(),
             logos: HashMap::new(),
         }
@@ -444,6 +468,72 @@ pub(crate) fn stp_show_lookup(id: &str) -> Result<ShowRecord, LookupError> {
 
 pub(crate) fn stp_show(id: &str) -> Option<ShowRecord> {
     stp_show_lookup(id).ok()
+}
+
+pub(crate) fn register_source3_show(
+    slug: &str,
+    url: Option<&str>,
+    image_url: Option<&str>,
+) -> String {
+    let id = opaque_id("vs3", &["show", slug]);
+    register_show(id, "video-source-3", slug, url, image_url)
+}
+
+pub(crate) fn source3_show_lookup(id: &str) -> Result<ShowRecord, LookupError> {
+    lookup_show("vs3_", id)
+}
+
+#[allow(dead_code)]
+pub(crate) fn source3_show(id: &str) -> Option<ShowRecord> {
+    source3_show_lookup(id).ok()
+}
+
+pub(crate) fn register_source3_episode(record: Source3EpisodeRecord) -> String {
+    let id = opaque_id(
+        "ve3",
+        &[
+            "source3-episode",
+            &record.show_slug,
+            &record.source_kind,
+            &record.server_key,
+            &record.episode_slug,
+        ],
+    );
+    with_data(|data| {
+        data.source3_episodes.insert(id.clone(), record);
+    });
+    id
+}
+
+fn lookup_source3_episode(id: &str) -> Result<Source3EpisodeRecord, LookupError> {
+    if !valid_id_or_empty("ve3_", id) {
+        return Err(LookupError::InvalidIdFormat);
+    }
+    let Some(state) = STATE.get() else {
+        return Err(LookupError::RegistryUnavailable);
+    };
+    let guard = state
+        .data
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(record) = guard.source3_episodes.get(id) {
+        return Ok(record.clone());
+    }
+    Err(classify_miss(
+        LOAD_DEGRADED.load(Ordering::Acquire),
+        guard.source3_episodes.is_empty(),
+        false,
+    ))
+}
+
+pub(crate) fn source3_episode_lookup(id: &str) -> Result<Source3EpisodeRecord, LookupError> {
+    lookup_source3_episode(id)
+}
+
+/// Lookup helper used by M2 playback/download resolution.
+#[allow(dead_code)]
+pub(crate) fn source3_episode(id: &str) -> Option<Source3EpisodeRecord> {
+    source3_episode_lookup(id).ok()
 }
 
 pub(crate) fn register_sports_match(
@@ -969,5 +1059,188 @@ mod tests {
             classify_miss(false, true, true),
             LookupError::RegistryUnavailable
         );
+    }
+
+    fn sample_source3_episode(
+        show_id: &str,
+        show_slug: &str,
+        server_key: &str,
+        episode_slug: &str,
+    ) -> Source3EpisodeRecord {
+        Source3EpisodeRecord {
+            show_id: show_id.to_string(),
+            show_slug: show_slug.to_string(),
+            source_kind: "kk".to_string(),
+            server_key: server_key.to_string(),
+            server_label: "KK - Vietsub".to_string(),
+            episode_key: "11".to_string(),
+            episode_slug: episode_slug.to_string(),
+            episode_label: "Tập 11".to_string(),
+            media_kind: "hls".to_string(),
+            m3u8_url: Some("https://raw.invalid/hls/11/index.m3u8".to_string()),
+            embed_url: None,
+            subtitle_url: None,
+        }
+    }
+
+    #[test]
+    fn source3_ids_are_deterministic_canonical_and_distinct_across_servers() {
+        let show_a = opaque_id("vs3", &["show", "bay-vien-ngoc-rong-z-kai"]);
+        let show_b = opaque_id("vs3", &["show", "bay-vien-ngoc-rong-z-kai"]);
+        assert_eq!(show_a, show_b);
+        assert!(is_canonical_opaque_id("vs3_", &show_a));
+        assert!(!show_a.contains("bay-vien"));
+        assert_eq!(show_a.len(), 4 + ID_HEX_CHARS);
+
+        let registered = register_source3_show(
+            "source3-id-test-show",
+            None,
+            Some("https://raw.invalid/poster.webp"),
+        );
+        assert_eq!(
+            registered,
+            opaque_id("vs3", &["show", "source3-id-test-show"])
+        );
+        let show = source3_show(&registered).expect("registered show");
+        assert_eq!(show.source, "video-source-3");
+        assert_eq!(show.slug, "source3-id-test-show");
+        assert_eq!(
+            show.image_url.as_deref(),
+            Some("https://raw.invalid/poster.webp")
+        );
+
+        let ep_a = register_source3_episode(sample_source3_episode(
+            &registered,
+            "source3-id-test-show",
+            "kk:vietsub",
+            "tap-11",
+        ));
+        let ep_a_again = register_source3_episode(sample_source3_episode(
+            &registered,
+            "source3-id-test-show",
+            "kk:vietsub",
+            "tap-11",
+        ));
+        let ep_b = register_source3_episode(sample_source3_episode(
+            &registered,
+            "source3-id-test-show",
+            "kk:long-tieng",
+            "tap-11",
+        ));
+        assert_eq!(
+            ep_a, ep_a_again,
+            "same show/server/episode is deterministic"
+        );
+        assert_ne!(ep_a, ep_b, "server key must separate same episode slug");
+        assert!(is_canonical_opaque_id("ve3_", &ep_a));
+        assert!(is_canonical_opaque_id("ve3_", &ep_b));
+        assert!(!ep_a.contains("tap-11"));
+        assert!(!ep_a.contains("source3-id-test-show"));
+
+        let record = source3_episode_lookup(&ep_a).expect("registered episode");
+        assert_eq!(record.show_id, registered);
+        assert_eq!(record.source_kind, "kk");
+        assert_eq!(record.server_key, "kk:vietsub");
+        assert_eq!(record.episode_slug, "tap-11");
+        assert_eq!(
+            record.m3u8_url.as_deref(),
+            Some("https://raw.invalid/hls/11/index.m3u8")
+        );
+
+        assert_eq!(
+            source3_show_lookup("vs3_0123456789abcdef").unwrap_err(),
+            LookupError::InvalidIdFormat
+        );
+        assert_eq!(
+            source3_show_lookup("vs1_0123456789abcdef01234567").unwrap_err(),
+            LookupError::InvalidIdFormat
+        );
+        assert_eq!(
+            source3_show_lookup("vs3_ffffffffffffffffffffffff").unwrap_err(),
+            LookupError::UnknownId
+        );
+        assert_eq!(
+            source3_episode_lookup("ve3_0123456789abcdef").unwrap_err(),
+            LookupError::InvalidIdFormat
+        );
+        assert_eq!(
+            source3_episode_lookup("ve3_ffffffffffffffffffffffff").unwrap_err(),
+            LookupError::UnknownId
+        );
+    }
+
+    #[test]
+    fn source3_registry_roundtrips_dpapi_and_reads_v1_files() {
+        let path = temp_path("source3-protected");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+
+        let show_id = opaque_id("vs3", &["show", "roundtrip-show"]);
+        let record = sample_source3_episode(&show_id, "roundtrip-show", "kk:vietsub", "tap-11");
+        let ep_id = opaque_id(
+            "ve3",
+            &[
+                "source3-episode",
+                "roundtrip-show",
+                "kk",
+                "kk:vietsub",
+                "tap-11",
+            ],
+        );
+        let mut data = RegistryData::default();
+        data.shows.insert(
+            show_id.clone(),
+            ShowRecord {
+                source: "video-source-3".to_string(),
+                slug: "roundtrip-show".to_string(),
+                url: None,
+                image_url: Some("https://raw.invalid/secret-poster.webp".to_string()),
+            },
+        );
+        data.source3_episodes.insert(ep_id.clone(), record);
+        write_registry_file(&path, &serde_json::to_vec(&data).unwrap()).unwrap();
+
+        let raw = std::fs::read(&path).unwrap();
+        #[cfg(windows)]
+        {
+            assert!(raw.starts_with(PROTECTED_MAGIC));
+            let secret = b"raw.invalid/secret";
+            assert!(!raw.windows(secret.len()).any(|w| w == secret));
+            let slug = b"roundtrip-show";
+            assert!(!raw.windows(slug.len()).any(|w| w == slug));
+        }
+        let loaded = load_from_path(&path);
+        assert_eq!(loaded.version, REGISTRY_VERSION);
+        assert_eq!(loaded.source3_episodes[&ep_id].server_key, "kk:vietsub");
+        assert_eq!(
+            loaded.source3_episodes[&ep_id].m3u8_url.as_deref(),
+            Some("https://raw.invalid/hls/11/index.m3u8")
+        );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+
+        // Old v1 JSON without source3_episodes still loads other maps.
+        let old_path = temp_path("source3-old-v1");
+        let _ = std::fs::remove_dir_all(old_path.parent().unwrap());
+        std::fs::create_dir_all(old_path.parent().unwrap()).unwrap();
+        let old_json = serde_json::json!({
+            "version": 1,
+            "shows": {
+                show_id.clone(): {
+                    "source": "video-source-3",
+                    "slug": "old-show",
+                    "url": null,
+                    "image_url": null
+                }
+            },
+            "episodes": {},
+            "sports": {},
+            "logos": {}
+        });
+        std::fs::write(&old_path, serde_json::to_vec(&old_json).unwrap()).unwrap();
+        let old_loaded = load_from_path(&old_path);
+        assert_eq!(old_loaded.version, REGISTRY_VERSION);
+        assert_eq!(old_loaded.shows[&show_id].slug, "old-show");
+        assert!(old_loaded.source3_episodes.is_empty());
+        let _ = std::fs::remove_dir_all(old_path.parent().unwrap());
     }
 }

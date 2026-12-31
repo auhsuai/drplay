@@ -25,6 +25,13 @@ import { usePlayerTrackPlayback } from "./player/usePlayerTrackPlayback";
 import { telegramManifestPlaybackTarget } from "../utils/telegramManifest";
 import { isHhpandaTrack } from "../utils/hhpandaRoot";
 import { isStpTrack } from "../utils/sieutamphimRoot";
+import { isSource3Track } from "../utils/source3Root";
+import {
+  releaseSource3Playback,
+  resolveSource3PlaybackSource,
+  source3PlaybackMessageKey,
+  type Source3PlaybackSource,
+} from "../utils/source3Playback";
 import {
   hhpandaPlaybackMessageKey,
   resolveHhpandaPlaybackSource,
@@ -237,8 +244,9 @@ export const usePlayer = (accessToken: string | null) => {
         const intent = beginIntent("resume");
         const signal = intent.abortSignal;
         const telegram = isTelegramTrack(currentTrack);
-        const stp = isStpTrack(currentTrack);
-        const hhpanda = !stp && isHhpandaTrack(currentTrack);
+        const source3 = isSource3Track(currentTrack);
+        const stp = !source3 && isStpTrack(currentTrack);
+        const hhpanda = !source3 && !stp && isHhpandaTrack(currentTrack);
         const telegramTarget = telegram
           ? parseTelegramTrackId(currentTrack.id)
           : null;
@@ -251,7 +259,7 @@ export const usePlayer = (accessToken: string | null) => {
           return;
         }
         const prefetchedUrl =
-          telegram || hhpanda || stp
+          telegram || hhpanda || stp || source3
             ? undefined
             : getPrefetchedStreamUrl(currentTrack.id);
 
@@ -276,6 +284,7 @@ export const usePlayer = (accessToken: string | null) => {
         resumeIntentRef.current = intent;
         let hhpandaSource: HhpandaPlaybackSource | null = null;
         let stpSource: StpPlaybackSource | null = null;
+        let source3Source: Source3PlaybackSource | null = null;
         try {
           if (telegram && telegramTarget !== null) {
             await prepareTelegramTransfer(
@@ -290,6 +299,21 @@ export const usePlayer = (accessToken: string | null) => {
           } else if (manifestTarget !== null) {
             // Virtual manifest playback needs no per-message prepare; the
             // stream proxy fetches each part on demand.
+          } else if (source3) {
+            try {
+              source3Source = await resolveSource3PlaybackSource(currentTrack, {
+                signal,
+              });
+            } catch (e: unknown) {
+              if (isAbortError(e)) return;
+              void logUsePlayer(
+                "warn",
+                `video-source-3-resume-fail: ${errMsg(e)}`,
+              );
+              showErrorToast(t(source3PlaybackMessageKey(e)));
+              return;
+            }
+            if (signal.aborted) return;
           } else if (stp) {
             try {
               stpSource = await resolveStpPlaybackSource(currentTrack, {
@@ -332,10 +356,12 @@ export const usePlayer = (accessToken: string | null) => {
           if (isSignalAborted(signal)) return;
 
           const url =
-            stpSource !== null
-              ? stpSource.url
-              : hhpandaSource !== null
-                ? hhpandaSource.url
+            source3Source !== null
+              ? source3Source.url
+              : stpSource !== null
+                ? stpSource.url
+                : hhpandaSource !== null
+                  ? hhpandaSource.url
                 : telegram && telegramTarget !== null
                   ? (getPrefetchedStreamUrl(currentTrack.id) ??
                     buildTelegramStreamMarker(telegramTarget))
@@ -362,10 +388,21 @@ export const usePlayer = (accessToken: string | null) => {
                 ? {
                     ...prev,
                     ...(telegram ? { source: "telegram" as const } : {}),
+                    ...(source3 &&
+                    source3Source?.subtitleUrl !== undefined &&
+                    prev.source3 !== undefined
+                      ? {
+                          source3: {
+                            ...prev.source3,
+                            subtitle: source3Source.subtitleUrl,
+                          },
+                        }
+                      : {}),
                     streamUrl: url,
                   }
                 : prev,
             );
+            if (!source3) releaseSource3Playback();
             triggerReload();
             commitIsPlaying("intent", true);
             // R3.5: engine command at commit, same as the prefetched path.
@@ -378,11 +415,13 @@ export const usePlayer = (accessToken: string | null) => {
           if (isAbortError(e)) return;
           void logUsePlayer("error", `stream-url-resume-fail: ${errMsg(e)}`);
           showErrorToast(
-            stp
-              ? t(stpPlaybackMessageKey(e))
-              : hhpanda
-                ? t(hhpandaPlaybackMessageKey(e))
-                : t("player.playback_failed"),
+            source3
+              ? t(source3PlaybackMessageKey(e))
+              : stp
+                ? t(stpPlaybackMessageKey(e))
+                : hhpanda
+                  ? t(hhpandaPlaybackMessageKey(e))
+                  : t("player.playback_failed"),
           );
         } finally {
           if (resumeIntentRef.current === intent)

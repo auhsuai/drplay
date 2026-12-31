@@ -9,11 +9,11 @@ import {
   LIST_ROW_PADDING,
 } from "../MainContent/components/listColumnLayout";
 
-// HHPanda, SieuTamPhim and Sports are hidden shared-gate sources: never
-// offered in the manual add picker.
+// HHPanda, SieuTamPhim, Sports and Video source 3 are hidden shared-gate
+// sources: never offered in the manual add picker.
 export type PickerRootSource = Exclude<
   RootSource,
-  "hhpanda" | "sieutamphim" | "sports"
+  "hhpanda" | "sieutamphim" | "sports" | "source3"
 >;
 
 const SOURCE_OPTIONS = [

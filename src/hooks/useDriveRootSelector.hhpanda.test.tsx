@@ -86,15 +86,18 @@ describe("commitRootFolders HHPanda stripping", () => {
     expect(committed).toBe(true);
     expect(JSON.stringify(readStoredRoots())).not.toContain("hhpanda");
     expect(JSON.stringify(readStoredRoots())).not.toContain("sieutamphim");
+    expect(JSON.stringify(readStoredRoots())).not.toContain("source3");
     const saved = mockedSaveAppConfig.mock.calls[0]?.[1];
     expect(JSON.stringify(saved)).not.toContain("hhpanda");
     expect(JSON.stringify(saved)).not.toContain("sieutamphim");
+    expect(JSON.stringify(saved)).not.toContain("source3");
     const state = useDriveStore.getState();
     expect(state.rootFolders.map((root) => root.id)).toEqual([
       "root-A",
       "hhpanda",
       "sieutamphim",
       "sports",
+      "source3",
     ]);
     expect(state.appRootFolder).toBe("root-A");
     expect(state.currentFolderId).toBe(VIRTUAL_ROOT_ID);

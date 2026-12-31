@@ -86,6 +86,7 @@ describe("useDrive init HHPanda root injection", () => {
       HHPANDA_ROOT_ID,
       STP_ROOT_ID,
       SPORTS_ROOT_ID,
+      "source3",
     ]);
     expect(state.rootFolders[1]).toMatchObject({
       name: "Video source 1",
@@ -101,6 +102,7 @@ describe("useDrive init HHPanda root injection", () => {
     const stored = readStoredRoots();
     expect(JSON.stringify(stored)).not.toContain("hhpanda");
     expect(JSON.stringify(stored)).not.toContain("sieutamphim");
+    expect(JSON.stringify(stored)).not.toContain("source3");
   });
 
   it("lands on the virtual root when only the two hidden roots exist", async () => {
@@ -113,6 +115,7 @@ describe("useDrive init HHPanda root injection", () => {
       HHPANDA_ROOT_ID,
       STP_ROOT_ID,
       SPORTS_ROOT_ID,
+      "source3",
     ]);
     expect(state.appRootFolder).toBe(HHPANDA_ROOT_ID);
     expect(state.currentFolderId).toBe(VIRTUAL_ROOT_ID);

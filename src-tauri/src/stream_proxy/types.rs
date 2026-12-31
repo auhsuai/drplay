@@ -13,6 +13,7 @@ use http_body_util::combinators::UnsyncBoxBody;
 
 use super::hhpanda::HhpandaStreamHub;
 use super::sieutamphim::SieutamphimStreamHub;
+use super::source3::Source3StreamHub;
 use super::TokenSource;
 use crate::telegram::scheduler::FarSeekOutcome;
 use crate::telegram::transfer::{TelegramTransferMetadata, TransferError};
@@ -107,15 +108,16 @@ pub(crate) struct ProxyContext {
     pub(super) hhpanda: Arc<HhpandaStreamHub>,
     /// sieutamphim relay sessions + upstream client (shared with the Tauri commands).
     pub(super) sieutamphim: Arc<SieutamphimStreamHub>,
+    /// Video source 3 relay sessions + upstream client (shared with the Tauri commands).
+    pub(super) source3: Arc<Source3StreamHub>,
     /// Last Range start requested per `(peer_id, message_id)`; a new request
     /// at least `FAR_SEEK_THRESHOLD_BYTES` away triggers `far_seek`.
     pub(super) telegram_offsets: std::sync::Mutex<HashMap<(i64, i32), u64>>,
     /// Shared virtual multi-part cache instances keyed by the Telegram cache
     /// root they were opened for. Kept in the proxy so partial chunk fills
     /// survive across requests in this process.
-    pub(super) virtual_caches: std::sync::Mutex<
-        HashMap<PathBuf, Arc<super::virtual_file::VirtualCacheStore>>,
-    >,
+    pub(super) virtual_caches:
+        std::sync::Mutex<HashMap<PathBuf, Arc<super::virtual_file::VirtualCacheStore>>>,
     pub(super) retry: RetryPolicy,
 }
 

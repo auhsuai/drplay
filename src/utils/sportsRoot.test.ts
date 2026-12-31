@@ -129,6 +129,7 @@ describe("sports virtual root helpers", () => {
       "hhpanda",
       "sieutamphim",
       "sports",
+      "source3",
     ]);
     expect(once[3]?.name).toBe(SPORTS_ROOT_NAME);
     expect(withHhpandaRoot(once, true)).toEqual(once);
@@ -136,6 +137,7 @@ describe("sports virtual root helpers", () => {
       "hhpanda",
       "sieutamphim",
       "sports",
+      "source3",
     ]);
   });
 

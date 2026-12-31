@@ -125,7 +125,8 @@ export function resolveFolderPermissions(input: {
   if (
     source === "hhpanda" ||
     source === "sieutamphim" ||
-    source === "sports"
+    source === "sports" ||
+    source === "source3"
   ) {
     return HHPANDA_READ_ONLY;
   }

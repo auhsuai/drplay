@@ -115,7 +115,7 @@ describe("useDriveListing hhpanda virtual root", () => {
     });
     await waitFor(() => {
       expect(view.result.current.items.map((item) => item.id).sort()).toEqual(
-        ["hhpanda", "root-A", "sieutamphim", "sports"].sort(),
+        ["hhpanda", "root-A", "sieutamphim", "sports", "source3"].sort(),
       );
     });
     const hhpanda = view.result.current.items.find(

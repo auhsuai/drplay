@@ -1,0 +1,76 @@
+{
+ "success": true,
+ "data": {
+  "movie": {
+   "name": "Bảy Viên Ngọc Rồng Z Kai Chương Cuối",
+   "origin_name": "Dragon Ball Z Kai: The Final Chapters",
+   "poster_url": "https://raw.invalid/posters/mismatch-final.webp",
+   "thumb_url": "https://raw.invalid/thumbs/mismatch-final.webp",
+   "slug": "mismatch-final",
+   "content": "<p>Bảy Viên Ngọc Rồng Z Kai Chương Cuối — Dragon Ball Z Kai: The Final Chapters.</p>",
+   "lang": "Vietsub + Lồng Tiếng",
+   "quality": "FHD",
+   "episode_current": "Hoàn Tất (69/69)",
+   "episode_total": 69,
+   "category": [
+    {
+     "name": "Hành Động",
+     "slug": "hanh-dong",
+     "id": 1
+    },
+    {
+     "name": "Hoạt Hình",
+     "slug": "hoat-hinh",
+     "id": 2
+    }
+   ],
+   "country": [
+    {
+     "name": "Nhật Bản",
+     "slug": "nhat-ban",
+     "id": 1
+    }
+   ],
+   "year": 2009,
+   "actor": [
+    "A"
+   ],
+   "director": [
+    "B"
+   ],
+   "time": "26 phút/tập",
+   "tmdb": {
+    "id": 61709,
+    "type": "tv",
+    "season": 1,
+    "vote_average": 7.5,
+    "vote_count": 817
+   },
+   "imdb": {
+    "id": "tt1409055",
+    "vote_average": 8.3,
+    "vote_count": 27881
+   },
+   "tts_subtitle": "https://raw.invalid/subtitles?slug=mismatch-final"
+  },
+  "episodes": [
+   {
+    "source": "kk",
+    "episodes": [
+     {
+      "server_name": "Lồng Tiếng",
+      "server_data": [
+       {
+        "name": "Tập 01",
+        "slug": "tap-01",
+        "filename": "Show - 01",
+        "link_embed": "https://raw.invalid/player/f/1",
+        "link_m3u8": "https://raw.invalid/hls/f/1/index.m3u8"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

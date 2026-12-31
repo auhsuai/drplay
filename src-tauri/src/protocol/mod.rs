@@ -22,6 +22,7 @@ fn cors_response_builder(status: StatusCode) -> tauri::http::response::Builder {
 enum CoverRoute {
     Hhpanda(String),
     Stp(String),
+    Source3(String),
 }
 
 fn cover_path_param(parsed: &url::Url) -> String {
@@ -45,14 +46,17 @@ fn parse_cover_route(method: &str, parsed: &url::Url) -> Option<CoverRoute> {
     let route = match host {
         _ if path == "/v1-cover" => "v1-cover",
         _ if path == "/v2-cover" => "v2-cover",
+        _ if path == "/v3-cover" => "v3-cover",
         "v1-cover" if path.is_empty() || path == "/" => "v1-cover",
         "v2-cover" if path.is_empty() || path == "/" => "v2-cover",
+        "v3-cover" if path.is_empty() || path == "/" => "v3-cover",
         _ => return None,
     };
     let path_param = cover_path_param(parsed);
     Some(match route {
         "v1-cover" => CoverRoute::Hhpanda(path_param),
-        _ => CoverRoute::Stp(path_param),
+        "v2-cover" => CoverRoute::Stp(path_param),
+        _ => CoverRoute::Source3(path_param),
     })
 }
 
@@ -136,6 +140,10 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
                     CoverRoute::Stp(path_param) => (
                         crate::sieutamphim::read_stp_cover(&path_param),
                         "video-source-2 cover",
+                    ),
+                    CoverRoute::Source3(path_param) => (
+                        crate::source3::read_source3_cover(&path_param),
+                        "video-source-3 cover",
                     ),
                 };
                 match result {
@@ -313,6 +321,7 @@ mod tests {
         read_cover_from_root as read_hhpanda_cover_from_root, CoverReadError,
     };
     use crate::sieutamphim::cover::read_cover_from_root as read_stp_cover_from_root;
+    use crate::source3::cover::read_cover_from_root as read_source3_cover_from_root;
     use bytes::Bytes;
     use tauri::http::StatusCode;
 
@@ -375,6 +384,30 @@ mod tests {
     }
 
     #[test]
+    fn fe_source3_cover_url_routes_to_bytes_and_content_type() {
+        let encoded = "C%3A%5CUsers%5Cme%5CAppData%5CRoaming%5Ccom.drplay.app%5Csource3-covers%5Cvs3_0123456789abcdef01234567.webp";
+        for uri in [
+            format!("drplay://localhost/v3-cover?path={encoded}"),
+            format!("http://drplay.localhost/v3-cover?path={encoded}"),
+        ] {
+            let parsed = url::Url::parse(&uri).unwrap();
+            match parse_cover_route("GET", &parsed) {
+                Some(CoverRoute::Source3(path_param)) => {
+                    let dir = temp_cover_dir("source3");
+                    let bytes = b"RIFF\x10\x00\x00\x00WEBPVP8 ".to_vec();
+                    std::fs::write(dir.join("vs3_0123456789abcdef01234567.webp"), &bytes).unwrap();
+                    let (served, content_type) =
+                        read_source3_cover_from_root(&dir, &path_param).unwrap();
+                    assert_eq!(served, bytes);
+                    assert_eq!(content_type, "image/webp");
+                    let _ = std::fs::remove_dir_all(&dir);
+                }
+                other => panic!("expected source3 cover route for {uri}, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
     fn legacy_host_route_form_and_non_get_are_handled() {
         let parsed = url::Url::parse("drplay://v1-cover?path=a.jpg").unwrap();
         assert_eq!(
@@ -385,6 +418,14 @@ mod tests {
         assert_eq!(
             parse_cover_route("GET", &parsed),
             Some(CoverRoute::Stp("b.webp".to_string()))
+        );
+        let parsed =
+            url::Url::parse("drplay://v3-cover?path=vs3_0123456789abcdef01234567.png").unwrap();
+        assert_eq!(
+            parse_cover_route("GET", &parsed),
+            Some(CoverRoute::Source3(
+                "vs3_0123456789abcdef01234567.png".to_string()
+            ))
         );
         assert_eq!(parse_cover_route("POST", &parsed), None);
         let parsed = url::Url::parse("drplay://localhost/cover?id=x").unwrap();

@@ -1,0 +1,19 @@
+{
+ "success": true,
+ "data": [
+  {
+   "title": "7 Viên Ngọc Rồng Z Kai",
+   "image": "https://raw.invalid/wrong.webp",
+   "thumb": "https://raw.invalid/wrong-t.webp",
+   "path": "nc-wrong-target",
+   "year": 2009
+  },
+  {
+   "title": "Thám Tử Đã Chết (Phần 2)",
+   "image": "https://raw.invalid/vm.webp",
+   "thumb": "https://raw.invalid/vm-t.webp",
+   "path": "vm-show",
+   "year": 2026
+  }
+ ]
+}

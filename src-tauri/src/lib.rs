@@ -52,6 +52,8 @@ pub mod source_registry;
 pub mod hhpanda;
 // sieutamphim pure-HTTP resolver (Slice S1: base_url/show/list/resolve hx+kp).
 pub mod sieutamphim;
+// source3 / video-source-3 metadata resolver (Slice M1).
+pub mod source3;
 // Sports fixtures data layer (Slice Sports-A: multi-provider list + health probe).
 pub mod sports;
 // Audio editor backend (chunked Drive transfer, Symphonia decode/peaks,
@@ -374,6 +376,7 @@ pub fn run() {
                     // are never touched by cache cleanup / GC.
                     hhpanda::init_hhpanda_covers_root(data_dir.join("hhpanda-covers"));
                     sieutamphim::init_stp_covers_root(data_dir.join("stp-covers"));
+                    source3::init_source3_covers_root(data_dir.join("source3-covers"));
                     sports::init_sports_logos_root(data_dir.join(sports::SPORTS_LOGOS_DIR));
                     source_registry::init(data_dir.join("source-registry.json"));
                     app.manage(telegram::TelegramState::init(
@@ -505,6 +508,10 @@ pub fn run() {
             sieutamphim::video_source_2_search_shows,
             sieutamphim::video_source_2_cache_cover,
             sieutamphim::video_source_2_fetch_show,
+            source3::video_source_3_list_shows,
+            source3::video_source_3_search_shows,
+            source3::video_source_3_fetch_show,
+            source3::video_source_3_cache_cover,
             sports::sports_list_matches,
             sports::sports_probe_health,
             sports::sports_match_sources,
@@ -512,6 +519,8 @@ pub fn run() {
             stream_proxy::video_source_1_close_stream,
             stream_proxy::video_source_2_open_stream,
             stream_proxy::video_source_2_close_stream,
+            stream_proxy::video_source_3_open_stream,
+            stream_proxy::video_source_3_close_stream,
             stream_proxy::stream_proxy_start,
             stream_proxy::stream_proxy_clear_token,
             // Embedded chapter metadata: reads the chapter list of the track

@@ -1,0 +1,98 @@
+{
+ "success": true,
+ "data": {
+  "movie": {
+   "name": "Phim Chỉ Có Nguồn Khác",
+   "origin_name": "Other Sources Only",
+   "poster_url": "https://raw.invalid/posters/nc-of-only-fixture.webp",
+   "thumb_url": "https://raw.invalid/thumbs/nc-of-only-fixture.webp",
+   "slug": "nc-of-only-fixture",
+   "content": "<p>Phim Chỉ Có Nguồn Khác — Other Sources Only.</p>",
+   "lang": "Vietsub + Lồng Tiếng",
+   "quality": "FHD",
+   "episode_current": "Hoàn Tất (2/2)",
+   "episode_total": 2,
+   "category": [
+    {
+     "name": "Hành Động",
+     "slug": "hanh-dong",
+     "id": 1
+    },
+    {
+     "name": "Hoạt Hình",
+     "slug": "hoat-hinh",
+     "id": 2
+    }
+   ],
+   "country": [
+    {
+     "name": "Nhật Bản",
+     "slug": "nhat-ban",
+     "id": 1
+    }
+   ],
+   "year": 2024,
+   "actor": [
+    "A"
+   ],
+   "director": [
+    "B"
+   ],
+   "time": "26 phút/tập",
+   "tmdb": {
+    "id": 61709,
+    "type": "tv",
+    "season": 1,
+    "vote_average": 7.5,
+    "vote_count": 817
+   },
+   "imdb": {
+    "id": "tt1409055",
+    "vote_average": 8.3,
+    "vote_count": 27881
+   },
+   "tts_subtitle": "https://raw.invalid/subtitles?slug=nc-of-only-fixture"
+  },
+  "episodes": [
+   {
+    "source": "nc",
+    "episodes": [
+     {
+      "server_name": "Vietsub #1",
+      "server_data": [
+       {
+        "name": "1",
+        "slug": "tap-1",
+        "filename": "1",
+        "embed": "https://raw.invalid/nc-embed/1",
+        "link_embed": "https://raw.invalid/nc-embed/1",
+        "m3u8": "https://raw.invalid/nc-proxy/1",
+        "link_m3u8": "https://raw.invalid/nc-proxy/1"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "source": "OF",
+    "episodes": [
+     {
+      "server_name": "Vietsub",
+      "server_data": [
+       {
+        "episode_id": "of1",
+        "name": "1",
+        "slug": "1",
+        "filename": "1",
+        "link_embed": "https://raw.invalid/of/1",
+        "embed": "https://raw.invalid/of/1",
+        "m3u8": "",
+        "link_m3u8": ""
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -7,7 +7,8 @@ export type RootSource =
   | "shared"
   | "hhpanda"
   | "sieutamphim"
-  | "sports";
+  | "sports"
+  | "source3";
 
 // The subset of Drive file capabilities the library cares about. Fields are
 // optional because a source (e.g. Telegram) may not know all of them.
@@ -52,6 +53,7 @@ const ROOT_SOURCES: readonly RootSource[] = [
   "hhpanda",
   "sieutamphim",
   "sports",
+  "source3",
 ];
 
 function isRootSource(value: unknown): value is RootSource {

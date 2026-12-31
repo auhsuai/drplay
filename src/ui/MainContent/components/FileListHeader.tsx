@@ -7,6 +7,8 @@ import { useListColumnsConfig } from "../../../hooks/useListColumnsConfig";
 import { ListColumnsSettingsPanel } from "./ListColumnsSettingsPanel";
 import { HhpandaHeaderRefresh } from "./HhpandaListingStatus";
 import { SieutamphimHeaderRefresh } from "./SieutamphimListingStatus";
+import { Source3HeaderRefresh } from "./Source3ListingStatus";
+import type { Source3ListingRefreshState } from "../../../hooks/useSource3ListingRefresh";
 import type { HhpandaListingRefreshState } from "../../../hooks/useHhpandaListingRefresh";
 import type { StpListingRefreshState } from "../../../hooks/useSieutamphimListingRefresh";
 import {
@@ -40,6 +42,8 @@ export interface FileListHeaderProps {
   hhpandaRefresh?: HhpandaListingRefreshState | undefined;
   /** Shared SieuTamPhim refresh state; same leading-slot placement as HHPanda. */
   stpRefresh?: StpListingRefreshState | undefined;
+  /** Shared Video source 3 refresh state; same leading-slot placement. */
+  source3Refresh?: Source3ListingRefreshState | undefined;
 }
 
 const SETTINGS_PANEL_WIDTH_PX = 288;
@@ -130,6 +134,7 @@ export function FileListHeader({
   dateLabel,
   hhpandaRefresh,
   stpRefresh,
+  source3Refresh,
 }: FileListHeaderProps) {
   const { t } = useTranslation();
   const [config, setConfig] = useListColumnsConfig();
@@ -184,7 +189,12 @@ export function FileListHeader({
   const sizeDef = getListFieldDef("size");
   const showHhpandaRefresh = hhpandaRefresh?.active === true;
   const showStpRefresh = !showHhpandaRefresh && stpRefresh?.active === true;
-  const showRefresh = showHhpandaRefresh || showStpRefresh;
+  const showSource3Refresh =
+    !showHhpandaRefresh &&
+    !showStpRefresh &&
+    source3Refresh?.active === true;
+  const showRefresh =
+    showHhpandaRefresh || showStpRefresh || showSource3Refresh;
   const modifiedTrack = listFieldTrackClass(modifiedDef, "fixed");
   const sizeTrack = listFieldTrackClass(sizeDef, "fixed");
 
@@ -204,6 +214,8 @@ export function FileListHeader({
           <HhpandaHeaderRefresh refresh={hhpandaRefresh} />
         ) : showStpRefresh ? (
           <SieutamphimHeaderRefresh refresh={stpRefresh} />
+        ) : showSource3Refresh ? (
+          <Source3HeaderRefresh refresh={source3Refresh} />
         ) : null}
       </span>
       <span

@@ -1,0 +1,1962 @@
+{
+ "success": true,
+ "data": {
+  "movie": {
+   "name": "Bảy Viên Ngọc Rồng Z Kai",
+   "origin_name": "Dragon Ball Z Kai",
+   "poster_url": "https://raw.invalid/posters/bay-vien-ngoc-rong-z-kai.webp",
+   "thumb_url": "https://raw.invalid/thumbs/bay-vien-ngoc-rong-z-kai.webp",
+   "slug": "bay-vien-ngoc-rong-z-kai",
+   "content": "<p>Bảy Viên Ngọc Rồng Z Kai — Dragon Ball Z Kai.</p>",
+   "lang": "Vietsub + Lồng Tiếng",
+   "quality": "FHD",
+   "episode_current": "Hoàn Tất (167/167)",
+   "episode_total": 167,
+   "category": [
+    {
+     "name": "Hành Động",
+     "slug": "hanh-dong",
+     "id": 1
+    },
+    {
+     "name": "Hoạt Hình",
+     "slug": "hoat-hinh",
+     "id": 2
+    }
+   ],
+   "country": [
+    {
+     "name": "Nhật Bản",
+     "slug": "nhat-ban",
+     "id": 1
+    }
+   ],
+   "year": 2009,
+   "actor": [
+    "A"
+   ],
+   "director": [
+    "B"
+   ],
+   "time": "26 phút/tập",
+   "tmdb": {
+    "id": 61709,
+    "type": "tv",
+    "season": 1,
+    "vote_average": 7.5,
+    "vote_count": 817
+   },
+   "imdb": {
+    "id": "tt1409055",
+    "vote_average": 8.3,
+    "vote_count": 27881
+   },
+   "tts_subtitle": "https://raw.invalid/subtitles?slug=bay-vien-ngoc-rong-z-kai"
+  },
+  "episodes": [
+   {
+    "source": "kk",
+    "episodes": [
+     {
+      "server_name": "Vietsub",
+      "server_data": [
+       {
+        "name": "Tập 01",
+        "slug": "tap-01",
+        "filename": "Show - 01",
+        "link_embed": "https://raw.invalid/player/a/1",
+        "link_m3u8": "https://raw.invalid/hls/a/1/index.m3u8"
+       },
+       {
+        "name": "Tập 02",
+        "slug": "tap-02",
+        "filename": "Show - 02",
+        "link_embed": "https://raw.invalid/player/a/2",
+        "link_m3u8": "https://raw.invalid/hls/a/2/index.m3u8"
+       },
+       {
+        "name": "Tập 03",
+        "slug": "tap-03",
+        "filename": "Show - 03",
+        "link_embed": "https://raw.invalid/player/a/3",
+        "link_m3u8": "https://raw.invalid/hls/a/3/index.m3u8"
+       },
+       {
+        "name": "Tập 04",
+        "slug": "tap-04",
+        "filename": "Show - 04",
+        "link_embed": "https://raw.invalid/player/a/4",
+        "link_m3u8": "https://raw.invalid/hls/a/4/index.m3u8"
+       },
+       {
+        "name": "Tập 05",
+        "slug": "tap-05",
+        "filename": "Show - 05",
+        "link_embed": "https://raw.invalid/player/a/5",
+        "link_m3u8": "https://raw.invalid/hls/a/5/index.m3u8"
+       },
+       {
+        "name": "Tập 06",
+        "slug": "tap-06",
+        "filename": "Show - 06",
+        "link_embed": "https://raw.invalid/player/a/6",
+        "link_m3u8": "https://raw.invalid/hls/a/6/index.m3u8"
+       },
+       {
+        "name": "Tập 07",
+        "slug": "tap-07",
+        "filename": "Show - 07",
+        "link_embed": "https://raw.invalid/player/a/7",
+        "link_m3u8": "https://raw.invalid/hls/a/7/index.m3u8"
+       },
+       {
+        "name": "Tập 08",
+        "slug": "tap-08",
+        "filename": "Show - 08",
+        "link_embed": "https://raw.invalid/player/a/8",
+        "link_m3u8": "https://raw.invalid/hls/a/8/index.m3u8"
+       },
+       {
+        "name": "Tập 09",
+        "slug": "tap-09",
+        "filename": "Show - 09",
+        "link_embed": "https://raw.invalid/player/a/9",
+        "link_m3u8": "https://raw.invalid/hls/a/9/index.m3u8"
+       },
+       {
+        "name": "Tập 10",
+        "slug": "tap-10",
+        "filename": "Show - 10",
+        "link_embed": "https://raw.invalid/player/a/10",
+        "link_m3u8": "https://raw.invalid/hls/a/10/index.m3u8"
+       },
+       {
+        "name": "Tập 11",
+        "slug": "tap-11",
+        "filename": "Show - 11",
+        "link_embed": "https://raw.invalid/player/a/11",
+        "link_m3u8": "https://raw.invalid/hls/a/11/index.m3u8"
+       },
+       {
+        "name": "Tập 12",
+        "slug": "tap-12",
+        "filename": "Show - 12",
+        "link_embed": "https://raw.invalid/player/a/12",
+        "link_m3u8": "https://raw.invalid/hls/a/12/index.m3u8"
+       },
+       {
+        "name": "Tập 13",
+        "slug": "tap-13",
+        "filename": "Show - 13",
+        "link_embed": "https://raw.invalid/player/a/13",
+        "link_m3u8": "https://raw.invalid/hls/a/13/index.m3u8"
+       },
+       {
+        "name": "Tập 14",
+        "slug": "tap-14",
+        "filename": "Show - 14",
+        "link_embed": "https://raw.invalid/player/a/14",
+        "link_m3u8": "https://raw.invalid/hls/a/14/index.m3u8"
+       },
+       {
+        "name": "Tập 15",
+        "slug": "tap-15",
+        "filename": "Show - 15",
+        "link_embed": "https://raw.invalid/player/a/15",
+        "link_m3u8": "https://raw.invalid/hls/a/15/index.m3u8"
+       },
+       {
+        "name": "Tập 16",
+        "slug": "tap-16",
+        "filename": "Show - 16",
+        "link_embed": "https://raw.invalid/player/a/16",
+        "link_m3u8": "https://raw.invalid/hls/a/16/index.m3u8"
+       },
+       {
+        "name": "Tập 17",
+        "slug": "tap-17",
+        "filename": "Show - 17",
+        "link_embed": "https://raw.invalid/player/a/17",
+        "link_m3u8": "https://raw.invalid/hls/a/17/index.m3u8"
+       },
+       {
+        "name": "Tập 18",
+        "slug": "tap-18",
+        "filename": "Show - 18",
+        "link_embed": "https://raw.invalid/player/a/18",
+        "link_m3u8": "https://raw.invalid/hls/a/18/index.m3u8"
+       },
+       {
+        "name": "Tập 19",
+        "slug": "tap-19",
+        "filename": "Show - 19",
+        "link_embed": "https://raw.invalid/player/a/19",
+        "link_m3u8": "https://raw.invalid/hls/a/19/index.m3u8"
+       },
+       {
+        "name": "Tập 20",
+        "slug": "tap-20",
+        "filename": "Show - 20",
+        "link_embed": "https://raw.invalid/player/a/20",
+        "link_m3u8": "https://raw.invalid/hls/a/20/index.m3u8"
+       },
+       {
+        "name": "Tập 21",
+        "slug": "tap-21",
+        "filename": "Show - 21",
+        "link_embed": "https://raw.invalid/player/a/21",
+        "link_m3u8": "https://raw.invalid/hls/a/21/index.m3u8"
+       },
+       {
+        "name": "Tập 22",
+        "slug": "tap-22",
+        "filename": "Show - 22",
+        "link_embed": "https://raw.invalid/player/a/22",
+        "link_m3u8": "https://raw.invalid/hls/a/22/index.m3u8"
+       },
+       {
+        "name": "Tập 23",
+        "slug": "tap-23",
+        "filename": "Show - 23",
+        "link_embed": "https://raw.invalid/player/a/23",
+        "link_m3u8": "https://raw.invalid/hls/a/23/index.m3u8"
+       },
+       {
+        "name": "Tập 24",
+        "slug": "tap-24",
+        "filename": "Show - 24",
+        "link_embed": "https://raw.invalid/player/a/24",
+        "link_m3u8": "https://raw.invalid/hls/a/24/index.m3u8"
+       },
+       {
+        "name": "Tập 25",
+        "slug": "tap-25",
+        "filename": "Show - 25",
+        "link_embed": "https://raw.invalid/player/a/25",
+        "link_m3u8": "https://raw.invalid/hls/a/25/index.m3u8"
+       },
+       {
+        "name": "Tập 26",
+        "slug": "tap-26",
+        "filename": "Show - 26",
+        "link_embed": "https://raw.invalid/player/a/26",
+        "link_m3u8": "https://raw.invalid/hls/a/26/index.m3u8"
+       },
+       {
+        "name": "Tập 27",
+        "slug": "tap-27",
+        "filename": "Show - 27",
+        "link_embed": "https://raw.invalid/player/a/27",
+        "link_m3u8": "https://raw.invalid/hls/a/27/index.m3u8"
+       },
+       {
+        "name": "Tập 28",
+        "slug": "tap-28",
+        "filename": "Show - 28",
+        "link_embed": "https://raw.invalid/player/a/28",
+        "link_m3u8": "https://raw.invalid/hls/a/28/index.m3u8"
+       },
+       {
+        "name": "Tập 29",
+        "slug": "tap-29",
+        "filename": "Show - 29",
+        "link_embed": "https://raw.invalid/player/a/29",
+        "link_m3u8": "https://raw.invalid/hls/a/29/index.m3u8"
+       },
+       {
+        "name": "Tập 30",
+        "slug": "tap-30",
+        "filename": "Show - 30",
+        "link_embed": "https://raw.invalid/player/a/30",
+        "link_m3u8": "https://raw.invalid/hls/a/30/index.m3u8"
+       },
+       {
+        "name": "Tập 31",
+        "slug": "tap-31",
+        "filename": "Show - 31",
+        "link_embed": "https://raw.invalid/player/a/31",
+        "link_m3u8": "https://raw.invalid/hls/a/31/index.m3u8"
+       },
+       {
+        "name": "Tập 32",
+        "slug": "tap-32",
+        "filename": "Show - 32",
+        "link_embed": "https://raw.invalid/player/a/32",
+        "link_m3u8": "https://raw.invalid/hls/a/32/index.m3u8"
+       },
+       {
+        "name": "Tập 33",
+        "slug": "tap-33",
+        "filename": "Show - 33",
+        "link_embed": "https://raw.invalid/player/a/33",
+        "link_m3u8": "https://raw.invalid/hls/a/33/index.m3u8"
+       },
+       {
+        "name": "Tập 34",
+        "slug": "tap-34",
+        "filename": "Show - 34",
+        "link_embed": "https://raw.invalid/player/a/34",
+        "link_m3u8": "https://raw.invalid/hls/a/34/index.m3u8"
+       },
+       {
+        "name": "Tập 35",
+        "slug": "tap-35",
+        "filename": "Show - 35",
+        "link_embed": "https://raw.invalid/player/a/35",
+        "link_m3u8": "https://raw.invalid/hls/a/35/index.m3u8"
+       },
+       {
+        "name": "Tập 36",
+        "slug": "tap-36",
+        "filename": "Show - 36",
+        "link_embed": "https://raw.invalid/player/a/36",
+        "link_m3u8": "https://raw.invalid/hls/a/36/index.m3u8"
+       },
+       {
+        "name": "Tập 37",
+        "slug": "tap-37",
+        "filename": "Show - 37",
+        "link_embed": "https://raw.invalid/player/a/37",
+        "link_m3u8": "https://raw.invalid/hls/a/37/index.m3u8"
+       },
+       {
+        "name": "Tập 38",
+        "slug": "tap-38",
+        "filename": "Show - 38",
+        "link_embed": "https://raw.invalid/player/a/38",
+        "link_m3u8": "https://raw.invalid/hls/a/38/index.m3u8"
+       },
+       {
+        "name": "Tập 39",
+        "slug": "tap-39",
+        "filename": "Show - 39",
+        "link_embed": "https://raw.invalid/player/a/39",
+        "link_m3u8": "https://raw.invalid/hls/a/39/index.m3u8"
+       },
+       {
+        "name": "Tập 40",
+        "slug": "tap-40",
+        "filename": "Show - 40",
+        "link_embed": "https://raw.invalid/player/a/40",
+        "link_m3u8": "https://raw.invalid/hls/a/40/index.m3u8"
+       },
+       {
+        "name": "Tập 41",
+        "slug": "tap-41",
+        "filename": "Show - 41",
+        "link_embed": "https://raw.invalid/player/a/41",
+        "link_m3u8": "https://raw.invalid/hls/a/41/index.m3u8"
+       },
+       {
+        "name": "Tập 42",
+        "slug": "tap-42",
+        "filename": "Show - 42",
+        "link_embed": "https://raw.invalid/player/a/42",
+        "link_m3u8": "https://raw.invalid/hls/a/42/index.m3u8"
+       },
+       {
+        "name": "Tập 43",
+        "slug": "tap-43",
+        "filename": "Show - 43",
+        "link_embed": "https://raw.invalid/player/a/43",
+        "link_m3u8": "https://raw.invalid/hls/a/43/index.m3u8"
+       },
+       {
+        "name": "Tập 44",
+        "slug": "tap-44",
+        "filename": "Show - 44",
+        "link_embed": "https://raw.invalid/player/a/44",
+        "link_m3u8": "https://raw.invalid/hls/a/44/index.m3u8"
+       },
+       {
+        "name": "Tập 45",
+        "slug": "tap-45",
+        "filename": "Show - 45",
+        "link_embed": "https://raw.invalid/player/a/45",
+        "link_m3u8": "https://raw.invalid/hls/a/45/index.m3u8"
+       },
+       {
+        "name": "Tập 46",
+        "slug": "tap-46",
+        "filename": "Show - 46",
+        "link_embed": "https://raw.invalid/player/a/46",
+        "link_m3u8": "https://raw.invalid/hls/a/46/index.m3u8"
+       },
+       {
+        "name": "Tập 47",
+        "slug": "tap-47",
+        "filename": "Show - 47",
+        "link_embed": "https://raw.invalid/player/a/47",
+        "link_m3u8": "https://raw.invalid/hls/a/47/index.m3u8"
+       },
+       {
+        "name": "Tập 48",
+        "slug": "tap-48",
+        "filename": "Show - 48",
+        "link_embed": "https://raw.invalid/player/a/48",
+        "link_m3u8": "https://raw.invalid/hls/a/48/index.m3u8"
+       },
+       {
+        "name": "Tập 49",
+        "slug": "tap-49",
+        "filename": "Show - 49",
+        "link_embed": "https://raw.invalid/player/a/49",
+        "link_m3u8": "https://raw.invalid/hls/a/49/index.m3u8"
+       },
+       {
+        "name": "Tập 50",
+        "slug": "tap-50",
+        "filename": "Show - 50",
+        "link_embed": "https://raw.invalid/player/a/50",
+        "link_m3u8": "https://raw.invalid/hls/a/50/index.m3u8"
+       },
+       {
+        "name": "Tập 51",
+        "slug": "tap-51",
+        "filename": "Show - 51",
+        "link_embed": "https://raw.invalid/player/a/51",
+        "link_m3u8": "https://raw.invalid/hls/a/51/index.m3u8"
+       },
+       {
+        "name": "Tập 52",
+        "slug": "tap-52",
+        "filename": "Show - 52",
+        "link_embed": "https://raw.invalid/player/a/52",
+        "link_m3u8": "https://raw.invalid/hls/a/52/index.m3u8"
+       },
+       {
+        "name": "Tập 53",
+        "slug": "tap-53",
+        "filename": "Show - 53",
+        "link_embed": "https://raw.invalid/player/a/53",
+        "link_m3u8": "https://raw.invalid/hls/a/53/index.m3u8"
+       },
+       {
+        "name": "Tập 54",
+        "slug": "tap-54",
+        "filename": "Show - 54",
+        "link_embed": "https://raw.invalid/player/a/54",
+        "link_m3u8": "https://raw.invalid/hls/a/54/index.m3u8"
+       },
+       {
+        "name": "Tập 55",
+        "slug": "tap-55",
+        "filename": "Show - 55",
+        "link_embed": "https://raw.invalid/player/a/55",
+        "link_m3u8": "https://raw.invalid/hls/a/55/index.m3u8"
+       },
+       {
+        "name": "Tập 56",
+        "slug": "tap-56",
+        "filename": "Show - 56",
+        "link_embed": "https://raw.invalid/player/a/56",
+        "link_m3u8": "https://raw.invalid/hls/a/56/index.m3u8"
+       },
+       {
+        "name": "Tập 57",
+        "slug": "tap-57",
+        "filename": "Show - 57",
+        "link_embed": "https://raw.invalid/player/a/57",
+        "link_m3u8": "https://raw.invalid/hls/a/57/index.m3u8"
+       },
+       {
+        "name": "Tập 58",
+        "slug": "tap-58",
+        "filename": "Show - 58",
+        "link_embed": "https://raw.invalid/player/a/58",
+        "link_m3u8": "https://raw.invalid/hls/a/58/index.m3u8"
+       },
+       {
+        "name": "Tập 59",
+        "slug": "tap-59",
+        "filename": "Show - 59",
+        "link_embed": "https://raw.invalid/player/a/59",
+        "link_m3u8": "https://raw.invalid/hls/a/59/index.m3u8"
+       },
+       {
+        "name": "Tập 60",
+        "slug": "tap-60",
+        "filename": "Show - 60",
+        "link_embed": "https://raw.invalid/player/a/60",
+        "link_m3u8": "https://raw.invalid/hls/a/60/index.m3u8"
+       },
+       {
+        "name": "Tập 61",
+        "slug": "tap-61",
+        "filename": "Show - 61",
+        "link_embed": "https://raw.invalid/player/a/61",
+        "link_m3u8": "https://raw.invalid/hls/a/61/index.m3u8"
+       },
+       {
+        "name": "Tập 62",
+        "slug": "tap-62",
+        "filename": "Show - 62",
+        "link_embed": "https://raw.invalid/player/a/62",
+        "link_m3u8": "https://raw.invalid/hls/a/62/index.m3u8"
+       },
+       {
+        "name": "Tập 63",
+        "slug": "tap-63",
+        "filename": "Show - 63",
+        "link_embed": "https://raw.invalid/player/a/63",
+        "link_m3u8": "https://raw.invalid/hls/a/63/index.m3u8"
+       },
+       {
+        "name": "Tập 64",
+        "slug": "tap-64",
+        "filename": "Show - 64",
+        "link_embed": "https://raw.invalid/player/a/64",
+        "link_m3u8": "https://raw.invalid/hls/a/64/index.m3u8"
+       },
+       {
+        "name": "Tập 65",
+        "slug": "tap-65",
+        "filename": "Show - 65",
+        "link_embed": "https://raw.invalid/player/a/65",
+        "link_m3u8": "https://raw.invalid/hls/a/65/index.m3u8"
+       },
+       {
+        "name": "Tập 66",
+        "slug": "tap-66",
+        "filename": "Show - 66",
+        "link_embed": "https://raw.invalid/player/a/66",
+        "link_m3u8": "https://raw.invalid/hls/a/66/index.m3u8"
+       },
+       {
+        "name": "Tập 67",
+        "slug": "tap-67",
+        "filename": "Show - 67",
+        "link_embed": "https://raw.invalid/player/a/67",
+        "link_m3u8": "https://raw.invalid/hls/a/67/index.m3u8"
+       },
+       {
+        "name": "Tập 68",
+        "slug": "tap-68",
+        "filename": "Show - 68",
+        "link_embed": "https://raw.invalid/player/a/68",
+        "link_m3u8": "https://raw.invalid/hls/a/68/index.m3u8"
+       },
+       {
+        "name": "Tập 69",
+        "slug": "tap-69",
+        "filename": "Show - 69",
+        "link_embed": "https://raw.invalid/player/a/69",
+        "link_m3u8": "https://raw.invalid/hls/a/69/index.m3u8"
+       },
+       {
+        "name": "Tập 70",
+        "slug": "tap-70",
+        "filename": "Show - 70",
+        "link_embed": "https://raw.invalid/player/a/70",
+        "link_m3u8": "https://raw.invalid/hls/a/70/index.m3u8"
+       },
+       {
+        "name": "Tập 71",
+        "slug": "tap-71",
+        "filename": "Show - 71",
+        "link_embed": "https://raw.invalid/player/a/71",
+        "link_m3u8": "https://raw.invalid/hls/a/71/index.m3u8"
+       },
+       {
+        "name": "Tập 72",
+        "slug": "tap-72",
+        "filename": "Show - 72",
+        "link_embed": "https://raw.invalid/player/a/72",
+        "link_m3u8": "https://raw.invalid/hls/a/72/index.m3u8"
+       },
+       {
+        "name": "Tập 73",
+        "slug": "tap-73",
+        "filename": "Show - 73",
+        "link_embed": "https://raw.invalid/player/a/73",
+        "link_m3u8": "https://raw.invalid/hls/a/73/index.m3u8"
+       },
+       {
+        "name": "Tập 74",
+        "slug": "tap-74",
+        "filename": "Show - 74",
+        "link_embed": "https://raw.invalid/player/a/74",
+        "link_m3u8": "https://raw.invalid/hls/a/74/index.m3u8"
+       },
+       {
+        "name": "Tập 75",
+        "slug": "tap-75",
+        "filename": "Show - 75",
+        "link_embed": "https://raw.invalid/player/a/75",
+        "link_m3u8": "https://raw.invalid/hls/a/75/index.m3u8"
+       },
+       {
+        "name": "Tập 76",
+        "slug": "tap-76",
+        "filename": "Show - 76",
+        "link_embed": "https://raw.invalid/player/a/76",
+        "link_m3u8": "https://raw.invalid/hls/a/76/index.m3u8"
+       },
+       {
+        "name": "Tập 77",
+        "slug": "tap-77",
+        "filename": "Show - 77",
+        "link_embed": "https://raw.invalid/player/a/77",
+        "link_m3u8": "https://raw.invalid/hls/a/77/index.m3u8"
+       },
+       {
+        "name": "Tập 78",
+        "slug": "tap-78",
+        "filename": "Show - 78",
+        "link_embed": "https://raw.invalid/player/a/78",
+        "link_m3u8": "https://raw.invalid/hls/a/78/index.m3u8"
+       },
+       {
+        "name": "Tập 79",
+        "slug": "tap-79",
+        "filename": "Show - 79",
+        "link_embed": "https://raw.invalid/player/a/79",
+        "link_m3u8": "https://raw.invalid/hls/a/79/index.m3u8"
+       },
+       {
+        "name": "Tập 80",
+        "slug": "tap-80",
+        "filename": "Show - 80",
+        "link_embed": "https://raw.invalid/player/a/80",
+        "link_m3u8": "https://raw.invalid/hls/a/80/index.m3u8"
+       },
+       {
+        "name": "Tập 81",
+        "slug": "tap-81",
+        "filename": "Show - 81",
+        "link_embed": "https://raw.invalid/player/a/81",
+        "link_m3u8": "https://raw.invalid/hls/a/81/index.m3u8"
+       },
+       {
+        "name": "Tập 82",
+        "slug": "tap-82",
+        "filename": "Show - 82",
+        "link_embed": "https://raw.invalid/player/a/82",
+        "link_m3u8": "https://raw.invalid/hls/a/82/index.m3u8"
+       },
+       {
+        "name": "Tập 83",
+        "slug": "tap-83",
+        "filename": "Show - 83",
+        "link_embed": "https://raw.invalid/player/a/83",
+        "link_m3u8": "https://raw.invalid/hls/a/83/index.m3u8"
+       },
+       {
+        "name": "Tập 84",
+        "slug": "tap-84",
+        "filename": "Show - 84",
+        "link_embed": "https://raw.invalid/player/a/84",
+        "link_m3u8": "https://raw.invalid/hls/a/84/index.m3u8"
+       },
+       {
+        "name": "Tập 85",
+        "slug": "tap-85",
+        "filename": "Show - 85",
+        "link_embed": "https://raw.invalid/player/a/85",
+        "link_m3u8": "https://raw.invalid/hls/a/85/index.m3u8"
+       },
+       {
+        "name": "Tập 86",
+        "slug": "tap-86",
+        "filename": "Show - 86",
+        "link_embed": "https://raw.invalid/player/a/86",
+        "link_m3u8": "https://raw.invalid/hls/a/86/index.m3u8"
+       },
+       {
+        "name": "Tập 87",
+        "slug": "tap-87",
+        "filename": "Show - 87",
+        "link_embed": "https://raw.invalid/player/a/87",
+        "link_m3u8": "https://raw.invalid/hls/a/87/index.m3u8"
+       },
+       {
+        "name": "Tập 88",
+        "slug": "tap-88",
+        "filename": "Show - 88",
+        "link_embed": "https://raw.invalid/player/a/88",
+        "link_m3u8": "https://raw.invalid/hls/a/88/index.m3u8"
+       },
+       {
+        "name": "Tập 89",
+        "slug": "tap-89",
+        "filename": "Show - 89",
+        "link_embed": "https://raw.invalid/player/a/89",
+        "link_m3u8": "https://raw.invalid/hls/a/89/index.m3u8"
+       },
+       {
+        "name": "Tập 90",
+        "slug": "tap-90",
+        "filename": "Show - 90",
+        "link_embed": "https://raw.invalid/player/a/90",
+        "link_m3u8": "https://raw.invalid/hls/a/90/index.m3u8"
+       },
+       {
+        "name": "Tập 91",
+        "slug": "tap-91",
+        "filename": "Show - 91",
+        "link_embed": "https://raw.invalid/player/a/91",
+        "link_m3u8": "https://raw.invalid/hls/a/91/index.m3u8"
+       },
+       {
+        "name": "Tập 92",
+        "slug": "tap-92",
+        "filename": "Show - 92",
+        "link_embed": "https://raw.invalid/player/a/92",
+        "link_m3u8": "https://raw.invalid/hls/a/92/index.m3u8"
+       },
+       {
+        "name": "Tập 93",
+        "slug": "tap-93",
+        "filename": "Show - 93",
+        "link_embed": "https://raw.invalid/player/a/93",
+        "link_m3u8": "https://raw.invalid/hls/a/93/index.m3u8"
+       },
+       {
+        "name": "Tập 94",
+        "slug": "tap-94",
+        "filename": "Show - 94",
+        "link_embed": "https://raw.invalid/player/a/94",
+        "link_m3u8": "https://raw.invalid/hls/a/94/index.m3u8"
+       },
+       {
+        "name": "Tập 95",
+        "slug": "tap-95",
+        "filename": "Show - 95",
+        "link_embed": "https://raw.invalid/player/a/95",
+        "link_m3u8": "https://raw.invalid/hls/a/95/index.m3u8"
+       },
+       {
+        "name": "Tập 96",
+        "slug": "tap-96",
+        "filename": "Show - 96",
+        "link_embed": "https://raw.invalid/player/a/96",
+        "link_m3u8": "https://raw.invalid/hls/a/96/index.m3u8"
+       },
+       {
+        "name": "Tập 97",
+        "slug": "tap-97",
+        "filename": "Show - 97",
+        "link_embed": "https://raw.invalid/player/a/97",
+        "link_m3u8": "https://raw.invalid/hls/a/97/index.m3u8"
+       },
+       {
+        "name": "Tập 98",
+        "slug": "tap-98",
+        "filename": "Show - 98",
+        "link_embed": "https://raw.invalid/player/a/98",
+        "link_m3u8": "https://raw.invalid/hls/a/98/index.m3u8"
+       },
+       {
+        "name": "Tập 99",
+        "slug": "tap-99",
+        "filename": "Show - 99",
+        "link_embed": "https://raw.invalid/player/a/99",
+        "link_m3u8": "https://raw.invalid/hls/a/99/index.m3u8"
+       },
+       {
+        "name": "Tập 100",
+        "slug": "tap-100",
+        "filename": "Show - 100",
+        "link_embed": "https://raw.invalid/player/a/100",
+        "link_m3u8": "https://raw.invalid/hls/a/100/index.m3u8"
+       },
+       {
+        "name": "Tập 101",
+        "slug": "tap-101",
+        "filename": "Show - 101",
+        "link_embed": "https://raw.invalid/player/a/101",
+        "link_m3u8": "https://raw.invalid/hls/a/101/index.m3u8"
+       },
+       {
+        "name": "Tập 102",
+        "slug": "tap-102",
+        "filename": "Show - 102",
+        "link_embed": "https://raw.invalid/player/a/102",
+        "link_m3u8": "https://raw.invalid/hls/a/102/index.m3u8"
+       },
+       {
+        "name": "Tập 103",
+        "slug": "tap-103",
+        "filename": "Show - 103",
+        "link_embed": "https://raw.invalid/player/a/103",
+        "link_m3u8": "https://raw.invalid/hls/a/103/index.m3u8"
+       },
+       {
+        "name": "Tập 104",
+        "slug": "tap-104",
+        "filename": "Show - 104",
+        "link_embed": "https://raw.invalid/player/a/104",
+        "link_m3u8": "https://raw.invalid/hls/a/104/index.m3u8"
+       },
+       {
+        "name": "Tập 105",
+        "slug": "tap-105",
+        "filename": "Show - 105",
+        "link_embed": "https://raw.invalid/player/a/105",
+        "link_m3u8": "https://raw.invalid/hls/a/105/index.m3u8"
+       },
+       {
+        "name": "Tập 106",
+        "slug": "tap-106",
+        "filename": "Show - 106",
+        "link_embed": "https://raw.invalid/player/a/106",
+        "link_m3u8": "https://raw.invalid/hls/a/106/index.m3u8"
+       },
+       {
+        "name": "Tập 107",
+        "slug": "tap-107",
+        "filename": "Show - 107",
+        "link_embed": "https://raw.invalid/player/a/107",
+        "link_m3u8": "https://raw.invalid/hls/a/107/index.m3u8"
+       },
+       {
+        "name": "Tập 108",
+        "slug": "tap-108",
+        "filename": "Show - 108",
+        "link_embed": "https://raw.invalid/player/a/108",
+        "link_m3u8": "https://raw.invalid/hls/a/108/index.m3u8"
+       },
+       {
+        "name": "Tập 109",
+        "slug": "tap-109",
+        "filename": "Show - 109",
+        "link_embed": "https://raw.invalid/player/a/109",
+        "link_m3u8": "https://raw.invalid/hls/a/109/index.m3u8"
+       },
+       {
+        "name": "Tập 110",
+        "slug": "tap-110",
+        "filename": "Show - 110",
+        "link_embed": "https://raw.invalid/player/a/110",
+        "link_m3u8": "https://raw.invalid/hls/a/110/index.m3u8"
+       },
+       {
+        "name": "Tập 111",
+        "slug": "tap-111",
+        "filename": "Show - 111",
+        "link_embed": "https://raw.invalid/player/a/111",
+        "link_m3u8": "https://raw.invalid/hls/a/111/index.m3u8"
+       },
+       {
+        "name": "Tập 112",
+        "slug": "tap-112",
+        "filename": "Show - 112",
+        "link_embed": "https://raw.invalid/player/a/112",
+        "link_m3u8": "https://raw.invalid/hls/a/112/index.m3u8"
+       },
+       {
+        "name": "Tập 113",
+        "slug": "tap-113",
+        "filename": "Show - 113",
+        "link_embed": "https://raw.invalid/player/a/113",
+        "link_m3u8": "https://raw.invalid/hls/a/113/index.m3u8"
+       },
+       {
+        "name": "Tập 114",
+        "slug": "tap-114",
+        "filename": "Show - 114",
+        "link_embed": "https://raw.invalid/player/a/114",
+        "link_m3u8": "https://raw.invalid/hls/a/114/index.m3u8"
+       },
+       {
+        "name": "Tập 115",
+        "slug": "tap-115",
+        "filename": "Show - 115",
+        "link_embed": "https://raw.invalid/player/a/115",
+        "link_m3u8": "https://raw.invalid/hls/a/115/index.m3u8"
+       },
+       {
+        "name": "Tập 116",
+        "slug": "tap-116",
+        "filename": "Show - 116",
+        "link_embed": "https://raw.invalid/player/a/116",
+        "link_m3u8": "https://raw.invalid/hls/a/116/index.m3u8"
+       },
+       {
+        "name": "Tập 117",
+        "slug": "tap-117",
+        "filename": "Show - 117",
+        "link_embed": "https://raw.invalid/player/a/117",
+        "link_m3u8": "https://raw.invalid/hls/a/117/index.m3u8"
+       },
+       {
+        "name": "Tập 118",
+        "slug": "tap-118",
+        "filename": "Show - 118",
+        "link_embed": "https://raw.invalid/player/a/118",
+        "link_m3u8": "https://raw.invalid/hls/a/118/index.m3u8"
+       },
+       {
+        "name": "Tập 119",
+        "slug": "tap-119",
+        "filename": "Show - 119",
+        "link_embed": "https://raw.invalid/player/a/119",
+        "link_m3u8": "https://raw.invalid/hls/a/119/index.m3u8"
+       },
+       {
+        "name": "Tập 120",
+        "slug": "tap-120",
+        "filename": "Show - 120",
+        "link_embed": "https://raw.invalid/player/a/120",
+        "link_m3u8": "https://raw.invalid/hls/a/120/index.m3u8"
+       },
+       {
+        "name": "Tập 121",
+        "slug": "tap-121",
+        "filename": "Show - 121",
+        "link_embed": "https://raw.invalid/player/a/121",
+        "link_m3u8": "https://raw.invalid/hls/a/121/index.m3u8"
+       },
+       {
+        "name": "Tập 122",
+        "slug": "tap-122",
+        "filename": "Show - 122",
+        "link_embed": "https://raw.invalid/player/a/122",
+        "link_m3u8": "https://raw.invalid/hls/a/122/index.m3u8"
+       },
+       {
+        "name": "Tập 123",
+        "slug": "tap-123",
+        "filename": "Show - 123",
+        "link_embed": "https://raw.invalid/player/a/123",
+        "link_m3u8": "https://raw.invalid/hls/a/123/index.m3u8"
+       },
+       {
+        "name": "Tập 124",
+        "slug": "tap-124",
+        "filename": "Show - 124",
+        "link_embed": "https://raw.invalid/player/a/124",
+        "link_m3u8": "https://raw.invalid/hls/a/124/index.m3u8"
+       },
+       {
+        "name": "Tập 125",
+        "slug": "tap-125",
+        "filename": "Show - 125",
+        "link_embed": "https://raw.invalid/player/a/125",
+        "link_m3u8": "https://raw.invalid/hls/a/125/index.m3u8"
+       },
+       {
+        "name": "Tập 126",
+        "slug": "tap-126",
+        "filename": "Show - 126",
+        "link_embed": "https://raw.invalid/player/a/126",
+        "link_m3u8": "https://raw.invalid/hls/a/126/index.m3u8"
+       },
+       {
+        "name": "Tập 127",
+        "slug": "tap-127",
+        "filename": "Show - 127",
+        "link_embed": "https://raw.invalid/player/a/127",
+        "link_m3u8": "https://raw.invalid/hls/a/127/index.m3u8"
+       },
+       {
+        "name": "Tập 128",
+        "slug": "tap-128",
+        "filename": "Show - 128",
+        "link_embed": "https://raw.invalid/player/a/128",
+        "link_m3u8": "https://raw.invalid/hls/a/128/index.m3u8"
+       },
+       {
+        "name": "Tập 129",
+        "slug": "tap-129",
+        "filename": "Show - 129",
+        "link_embed": "https://raw.invalid/player/a/129",
+        "link_m3u8": "https://raw.invalid/hls/a/129/index.m3u8"
+       },
+       {
+        "name": "Tập 130",
+        "slug": "tap-130",
+        "filename": "Show - 130",
+        "link_embed": "https://raw.invalid/player/a/130",
+        "link_m3u8": "https://raw.invalid/hls/a/130/index.m3u8"
+       },
+       {
+        "name": "Tập 131",
+        "slug": "tap-131",
+        "filename": "Show - 131",
+        "link_embed": "https://raw.invalid/player/a/131",
+        "link_m3u8": "https://raw.invalid/hls/a/131/index.m3u8"
+       },
+       {
+        "name": "Tập 132",
+        "slug": "tap-132",
+        "filename": "Show - 132",
+        "link_embed": "https://raw.invalid/player/a/132",
+        "link_m3u8": "https://raw.invalid/hls/a/132/index.m3u8"
+       },
+       {
+        "name": "Tập 133",
+        "slug": "tap-133",
+        "filename": "Show - 133",
+        "link_embed": "https://raw.invalid/player/a/133",
+        "link_m3u8": "https://raw.invalid/hls/a/133/index.m3u8"
+       },
+       {
+        "name": "Tập 134",
+        "slug": "tap-134",
+        "filename": "Show - 134",
+        "link_embed": "https://raw.invalid/player/a/134",
+        "link_m3u8": "https://raw.invalid/hls/a/134/index.m3u8"
+       },
+       {
+        "name": "Tập 135",
+        "slug": "tap-135",
+        "filename": "Show - 135",
+        "link_embed": "https://raw.invalid/player/a/135",
+        "link_m3u8": "https://raw.invalid/hls/a/135/index.m3u8"
+       },
+       {
+        "name": "Tập 136",
+        "slug": "tap-136",
+        "filename": "Show - 136",
+        "link_embed": "https://raw.invalid/player/a/136",
+        "link_m3u8": "https://raw.invalid/hls/a/136/index.m3u8"
+       },
+       {
+        "name": "Tập 137",
+        "slug": "tap-137",
+        "filename": "Show - 137",
+        "link_embed": "https://raw.invalid/player/a/137",
+        "link_m3u8": "https://raw.invalid/hls/a/137/index.m3u8"
+       },
+       {
+        "name": "Tập 138",
+        "slug": "tap-138",
+        "filename": "Show - 138",
+        "link_embed": "https://raw.invalid/player/a/138",
+        "link_m3u8": "https://raw.invalid/hls/a/138/index.m3u8"
+       },
+       {
+        "name": "Tập 139",
+        "slug": "tap-139",
+        "filename": "Show - 139",
+        "link_embed": "https://raw.invalid/player/a/139",
+        "link_m3u8": "https://raw.invalid/hls/a/139/index.m3u8"
+       },
+       {
+        "name": "Tập 140",
+        "slug": "tap-140",
+        "filename": "Show - 140",
+        "link_embed": "https://raw.invalid/player/a/140",
+        "link_m3u8": "https://raw.invalid/hls/a/140/index.m3u8"
+       },
+       {
+        "name": "Tập 141",
+        "slug": "tap-141",
+        "filename": "Show - 141",
+        "link_embed": "https://raw.invalid/player/a/141",
+        "link_m3u8": "https://raw.invalid/hls/a/141/index.m3u8"
+       },
+       {
+        "name": "Tập 142",
+        "slug": "tap-142",
+        "filename": "Show - 142",
+        "link_embed": "https://raw.invalid/player/a/142",
+        "link_m3u8": "https://raw.invalid/hls/a/142/index.m3u8"
+       },
+       {
+        "name": "Tập 143",
+        "slug": "tap-143",
+        "filename": "Show - 143",
+        "link_embed": "https://raw.invalid/player/a/143",
+        "link_m3u8": "https://raw.invalid/hls/a/143/index.m3u8"
+       },
+       {
+        "name": "Tập 144",
+        "slug": "tap-144",
+        "filename": "Show - 144",
+        "link_embed": "https://raw.invalid/player/a/144",
+        "link_m3u8": "https://raw.invalid/hls/a/144/index.m3u8"
+       },
+       {
+        "name": "Tập 145",
+        "slug": "tap-145",
+        "filename": "Show - 145",
+        "link_embed": "https://raw.invalid/player/a/145",
+        "link_m3u8": "https://raw.invalid/hls/a/145/index.m3u8"
+       },
+       {
+        "name": "Tập 146",
+        "slug": "tap-146",
+        "filename": "Show - 146",
+        "link_embed": "https://raw.invalid/player/a/146",
+        "link_m3u8": "https://raw.invalid/hls/a/146/index.m3u8"
+       },
+       {
+        "name": "Tập 147",
+        "slug": "tap-147",
+        "filename": "Show - 147",
+        "link_embed": "https://raw.invalid/player/a/147",
+        "link_m3u8": "https://raw.invalid/hls/a/147/index.m3u8"
+       },
+       {
+        "name": "Tập 148",
+        "slug": "tap-148",
+        "filename": "Show - 148",
+        "link_embed": "https://raw.invalid/player/a/148",
+        "link_m3u8": "https://raw.invalid/hls/a/148/index.m3u8"
+       },
+       {
+        "name": "Tập 149",
+        "slug": "tap-149",
+        "filename": "Show - 149",
+        "link_embed": "https://raw.invalid/player/a/149",
+        "link_m3u8": "https://raw.invalid/hls/a/149/index.m3u8"
+       },
+       {
+        "name": "Tập 150",
+        "slug": "tap-150",
+        "filename": "Show - 150",
+        "link_embed": "https://raw.invalid/player/a/150",
+        "link_m3u8": "https://raw.invalid/hls/a/150/index.m3u8"
+       },
+       {
+        "name": "Tập 151",
+        "slug": "tap-151",
+        "filename": "Show - 151",
+        "link_embed": "https://raw.invalid/player/a/151",
+        "link_m3u8": "https://raw.invalid/hls/a/151/index.m3u8"
+       },
+       {
+        "name": "Tập 152",
+        "slug": "tap-152",
+        "filename": "Show - 152",
+        "link_embed": "https://raw.invalid/player/a/152",
+        "link_m3u8": "https://raw.invalid/hls/a/152/index.m3u8"
+       },
+       {
+        "name": "Tập 153",
+        "slug": "tap-153",
+        "filename": "Show - 153",
+        "link_embed": "https://raw.invalid/player/a/153",
+        "link_m3u8": "https://raw.invalid/hls/a/153/index.m3u8"
+       },
+       {
+        "name": "Tập 154",
+        "slug": "tap-154",
+        "filename": "Show - 154",
+        "link_embed": "https://raw.invalid/player/a/154",
+        "link_m3u8": "https://raw.invalid/hls/a/154/index.m3u8"
+       },
+       {
+        "name": "Tập 155",
+        "slug": "tap-155",
+        "filename": "Show - 155",
+        "link_embed": "https://raw.invalid/player/a/155",
+        "link_m3u8": "https://raw.invalid/hls/a/155/index.m3u8"
+       },
+       {
+        "name": "Tập 156",
+        "slug": "tap-156",
+        "filename": "Show - 156",
+        "link_embed": "https://raw.invalid/player/a/156",
+        "link_m3u8": "https://raw.invalid/hls/a/156/index.m3u8"
+       },
+       {
+        "name": "Tập 157",
+        "slug": "tap-157",
+        "filename": "Show - 157",
+        "link_embed": "https://raw.invalid/player/a/157",
+        "link_m3u8": "https://raw.invalid/hls/a/157/index.m3u8"
+       },
+       {
+        "name": "Tập 158",
+        "slug": "tap-158",
+        "filename": "Show - 158",
+        "link_embed": "https://raw.invalid/player/a/158",
+        "link_m3u8": "https://raw.invalid/hls/a/158/index.m3u8"
+       },
+       {
+        "name": "Tập 159",
+        "slug": "tap-159",
+        "filename": "Show - 159",
+        "link_embed": "https://raw.invalid/player/a/159",
+        "link_m3u8": "https://raw.invalid/hls/a/159/index.m3u8"
+       },
+       {
+        "name": "Tập 160",
+        "slug": "tap-160",
+        "filename": "Show - 160",
+        "link_embed": "https://raw.invalid/player/a/160",
+        "link_m3u8": "https://raw.invalid/hls/a/160/index.m3u8"
+       },
+       {
+        "name": "Tập 161",
+        "slug": "tap-161",
+        "filename": "Show - 161",
+        "link_embed": "https://raw.invalid/player/a/161",
+        "link_m3u8": "https://raw.invalid/hls/a/161/index.m3u8"
+       },
+       {
+        "name": "Tập 162",
+        "slug": "tap-162",
+        "filename": "Show - 162",
+        "link_embed": "https://raw.invalid/player/a/162",
+        "link_m3u8": "https://raw.invalid/hls/a/162/index.m3u8"
+       },
+       {
+        "name": "Tập 163",
+        "slug": "tap-163",
+        "filename": "Show - 163",
+        "link_embed": "https://raw.invalid/player/a/163",
+        "link_m3u8": "https://raw.invalid/hls/a/163/index.m3u8"
+       },
+       {
+        "name": "Tập 164",
+        "slug": "tap-164",
+        "filename": "Show - 164",
+        "link_embed": "https://raw.invalid/player/a/164",
+        "link_m3u8": "https://raw.invalid/hls/a/164/index.m3u8"
+       },
+       {
+        "name": "Tập 165",
+        "slug": "tap-165",
+        "filename": "Show - 165",
+        "link_embed": "https://raw.invalid/player/a/165",
+        "link_m3u8": "https://raw.invalid/hls/a/165/index.m3u8"
+       },
+       {
+        "name": "Tập 166",
+        "slug": "tap-166",
+        "filename": "Show - 166",
+        "link_embed": "https://raw.invalid/player/a/166",
+        "link_m3u8": "https://raw.invalid/hls/a/166/index.m3u8"
+       },
+       {
+        "name": "Tập 167",
+        "slug": "tap-167",
+        "filename": "Show - 167",
+        "link_embed": "https://raw.invalid/player/a/167",
+        "link_m3u8": "https://raw.invalid/hls/a/167/index.m3u8"
+       }
+      ]
+     },
+     {
+      "server_name": "Lồng Tiếng",
+      "server_data": [
+       {
+        "name": "Tập 01",
+        "slug": "tap-01",
+        "filename": "Show - 01",
+        "link_embed": "https://raw.invalid/player/b/1",
+        "link_m3u8": "https://raw.invalid/hls/b/1/index.m3u8"
+       },
+       {
+        "name": "Tập 02",
+        "slug": "tap-02",
+        "filename": "Show - 02",
+        "link_embed": "https://raw.invalid/player/b/2",
+        "link_m3u8": "https://raw.invalid/hls/b/2/index.m3u8"
+       },
+       {
+        "name": "Tập 03",
+        "slug": "tap-03",
+        "filename": "Show - 03",
+        "link_embed": "https://raw.invalid/player/b/3",
+        "link_m3u8": "https://raw.invalid/hls/b/3/index.m3u8"
+       },
+       {
+        "name": "Tập 04",
+        "slug": "tap-04",
+        "filename": "Show - 04",
+        "link_embed": "https://raw.invalid/player/b/4",
+        "link_m3u8": "https://raw.invalid/hls/b/4/index.m3u8"
+       },
+       {
+        "name": "Tập 05",
+        "slug": "tap-05",
+        "filename": "Show - 05",
+        "link_embed": "https://raw.invalid/player/b/5",
+        "link_m3u8": "https://raw.invalid/hls/b/5/index.m3u8"
+       },
+       {
+        "name": "Tập 06",
+        "slug": "tap-06",
+        "filename": "Show - 06",
+        "link_embed": "https://raw.invalid/player/b/6",
+        "link_m3u8": "https://raw.invalid/hls/b/6/index.m3u8"
+       },
+       {
+        "name": "Tập 07",
+        "slug": "tap-07",
+        "filename": "Show - 07",
+        "link_embed": "https://raw.invalid/player/b/7",
+        "link_m3u8": "https://raw.invalid/hls/b/7/index.m3u8"
+       },
+       {
+        "name": "Tập 08",
+        "slug": "tap-08",
+        "filename": "Show - 08",
+        "link_embed": "https://raw.invalid/player/b/8",
+        "link_m3u8": "https://raw.invalid/hls/b/8/index.m3u8"
+       },
+       {
+        "name": "Tập 09",
+        "slug": "tap-09",
+        "filename": "Show - 09",
+        "link_embed": "https://raw.invalid/player/b/9",
+        "link_m3u8": "https://raw.invalid/hls/b/9/index.m3u8"
+       },
+       {
+        "name": "Tập 10",
+        "slug": "tap-10",
+        "filename": "Show - 10",
+        "link_embed": "https://raw.invalid/player/b/10",
+        "link_m3u8": "https://raw.invalid/hls/b/10/index.m3u8"
+       },
+       {
+        "name": "Tập 11",
+        "slug": "tap-11",
+        "filename": "Show - 11",
+        "link_embed": "https://raw.invalid/player/b/11",
+        "link_m3u8": "https://raw.invalid/hls/b/11/index.m3u8"
+       },
+       {
+        "name": "Tập 12",
+        "slug": "tap-12",
+        "filename": "Show - 12",
+        "link_embed": "https://raw.invalid/player/b/12",
+        "link_m3u8": "https://raw.invalid/hls/b/12/index.m3u8"
+       },
+       {
+        "name": "Tập 13",
+        "slug": "tap-13",
+        "filename": "Show - 13",
+        "link_embed": "https://raw.invalid/player/b/13",
+        "link_m3u8": "https://raw.invalid/hls/b/13/index.m3u8"
+       },
+       {
+        "name": "Tập 14",
+        "slug": "tap-14",
+        "filename": "Show - 14",
+        "link_embed": "https://raw.invalid/player/b/14",
+        "link_m3u8": "https://raw.invalid/hls/b/14/index.m3u8"
+       },
+       {
+        "name": "Tập 15",
+        "slug": "tap-15",
+        "filename": "Show - 15",
+        "link_embed": "https://raw.invalid/player/b/15",
+        "link_m3u8": "https://raw.invalid/hls/b/15/index.m3u8"
+       },
+       {
+        "name": "Tập 16",
+        "slug": "tap-16",
+        "filename": "Show - 16",
+        "link_embed": "https://raw.invalid/player/b/16",
+        "link_m3u8": "https://raw.invalid/hls/b/16/index.m3u8"
+       },
+       {
+        "name": "Tập 17",
+        "slug": "tap-17",
+        "filename": "Show - 17",
+        "link_embed": "https://raw.invalid/player/b/17",
+        "link_m3u8": "https://raw.invalid/hls/b/17/index.m3u8"
+       },
+       {
+        "name": "Tập 18",
+        "slug": "tap-18",
+        "filename": "Show - 18",
+        "link_embed": "https://raw.invalid/player/b/18",
+        "link_m3u8": "https://raw.invalid/hls/b/18/index.m3u8"
+       },
+       {
+        "name": "Tập 19",
+        "slug": "tap-19",
+        "filename": "Show - 19",
+        "link_embed": "https://raw.invalid/player/b/19",
+        "link_m3u8": "https://raw.invalid/hls/b/19/index.m3u8"
+       },
+       {
+        "name": "Tập 20",
+        "slug": "tap-20",
+        "filename": "Show - 20",
+        "link_embed": "https://raw.invalid/player/b/20",
+        "link_m3u8": "https://raw.invalid/hls/b/20/index.m3u8"
+       },
+       {
+        "name": "Tập 21",
+        "slug": "tap-21",
+        "filename": "Show - 21",
+        "link_embed": "https://raw.invalid/player/b/21",
+        "link_m3u8": "https://raw.invalid/hls/b/21/index.m3u8"
+       },
+       {
+        "name": "Tập 22",
+        "slug": "tap-22",
+        "filename": "Show - 22",
+        "link_embed": "https://raw.invalid/player/b/22",
+        "link_m3u8": "https://raw.invalid/hls/b/22/index.m3u8"
+       },
+       {
+        "name": "Tập 23",
+        "slug": "tap-23",
+        "filename": "Show - 23",
+        "link_embed": "https://raw.invalid/player/b/23",
+        "link_m3u8": "https://raw.invalid/hls/b/23/index.m3u8"
+       },
+       {
+        "name": "Tập 24",
+        "slug": "tap-24",
+        "filename": "Show - 24",
+        "link_embed": "https://raw.invalid/player/b/24",
+        "link_m3u8": "https://raw.invalid/hls/b/24/index.m3u8"
+       },
+       {
+        "name": "Tập 25",
+        "slug": "tap-25",
+        "filename": "Show - 25",
+        "link_embed": "https://raw.invalid/player/b/25",
+        "link_m3u8": "https://raw.invalid/hls/b/25/index.m3u8"
+       },
+       {
+        "name": "Tập 26",
+        "slug": "tap-26",
+        "filename": "Show - 26",
+        "link_embed": "https://raw.invalid/player/b/26",
+        "link_m3u8": "https://raw.invalid/hls/b/26/index.m3u8"
+       },
+       {
+        "name": "Tập 27",
+        "slug": "tap-27",
+        "filename": "Show - 27",
+        "link_embed": "https://raw.invalid/player/b/27",
+        "link_m3u8": "https://raw.invalid/hls/b/27/index.m3u8"
+       },
+       {
+        "name": "Tập 28",
+        "slug": "tap-28",
+        "filename": "Show - 28",
+        "link_embed": "https://raw.invalid/player/b/28",
+        "link_m3u8": "https://raw.invalid/hls/b/28/index.m3u8"
+       },
+       {
+        "name": "Tập 29",
+        "slug": "tap-29",
+        "filename": "Show - 29",
+        "link_embed": "https://raw.invalid/player/b/29",
+        "link_m3u8": "https://raw.invalid/hls/b/29/index.m3u8"
+       },
+       {
+        "name": "Tập 30",
+        "slug": "tap-30",
+        "filename": "Show - 30",
+        "link_embed": "https://raw.invalid/player/b/30",
+        "link_m3u8": "https://raw.invalid/hls/b/30/index.m3u8"
+       },
+       {
+        "name": "Tập 31",
+        "slug": "tap-31",
+        "filename": "Show - 31",
+        "link_embed": "https://raw.invalid/player/b/31",
+        "link_m3u8": "https://raw.invalid/hls/b/31/index.m3u8"
+       },
+       {
+        "name": "Tập 32",
+        "slug": "tap-32",
+        "filename": "Show - 32",
+        "link_embed": "https://raw.invalid/player/b/32",
+        "link_m3u8": "https://raw.invalid/hls/b/32/index.m3u8"
+       },
+       {
+        "name": "Tập 33",
+        "slug": "tap-33",
+        "filename": "Show - 33",
+        "link_embed": "https://raw.invalid/player/b/33",
+        "link_m3u8": "https://raw.invalid/hls/b/33/index.m3u8"
+       },
+       {
+        "name": "Tập 34",
+        "slug": "tap-34",
+        "filename": "Show - 34",
+        "link_embed": "https://raw.invalid/player/b/34",
+        "link_m3u8": "https://raw.invalid/hls/b/34/index.m3u8"
+       },
+       {
+        "name": "Tập 35",
+        "slug": "tap-35",
+        "filename": "Show - 35",
+        "link_embed": "https://raw.invalid/player/b/35",
+        "link_m3u8": "https://raw.invalid/hls/b/35/index.m3u8"
+       },
+       {
+        "name": "Tập 36",
+        "slug": "tap-36",
+        "filename": "Show - 36",
+        "link_embed": "https://raw.invalid/player/b/36",
+        "link_m3u8": "https://raw.invalid/hls/b/36/index.m3u8"
+       },
+       {
+        "name": "Tập 37",
+        "slug": "tap-37",
+        "filename": "Show - 37",
+        "link_embed": "https://raw.invalid/player/b/37",
+        "link_m3u8": "https://raw.invalid/hls/b/37/index.m3u8"
+       },
+       {
+        "name": "Tập 38",
+        "slug": "tap-38",
+        "filename": "Show - 38",
+        "link_embed": "https://raw.invalid/player/b/38",
+        "link_m3u8": "https://raw.invalid/hls/b/38/index.m3u8"
+       },
+       {
+        "name": "Tập 39",
+        "slug": "tap-39",
+        "filename": "Show - 39",
+        "link_embed": "https://raw.invalid/player/b/39",
+        "link_m3u8": "https://raw.invalid/hls/b/39/index.m3u8"
+       },
+       {
+        "name": "Tập 40",
+        "slug": "tap-40",
+        "filename": "Show - 40",
+        "link_embed": "https://raw.invalid/player/b/40",
+        "link_m3u8": "https://raw.invalid/hls/b/40/index.m3u8"
+       },
+       {
+        "name": "Tập 41",
+        "slug": "tap-41",
+        "filename": "Show - 41",
+        "link_embed": "https://raw.invalid/player/b/41",
+        "link_m3u8": "https://raw.invalid/hls/b/41/index.m3u8"
+       },
+       {
+        "name": "Tập 42",
+        "slug": "tap-42",
+        "filename": "Show - 42",
+        "link_embed": "https://raw.invalid/player/b/42",
+        "link_m3u8": "https://raw.invalid/hls/b/42/index.m3u8"
+       },
+       {
+        "name": "Tập 43",
+        "slug": "tap-43",
+        "filename": "Show - 43",
+        "link_embed": "https://raw.invalid/player/b/43",
+        "link_m3u8": "https://raw.invalid/hls/b/43/index.m3u8"
+       },
+       {
+        "name": "Tập 44",
+        "slug": "tap-44",
+        "filename": "Show - 44",
+        "link_embed": "https://raw.invalid/player/b/44",
+        "link_m3u8": "https://raw.invalid/hls/b/44/index.m3u8"
+       },
+       {
+        "name": "Tập 45",
+        "slug": "tap-45",
+        "filename": "Show - 45",
+        "link_embed": "https://raw.invalid/player/b/45",
+        "link_m3u8": "https://raw.invalid/hls/b/45/index.m3u8"
+       },
+       {
+        "name": "Tập 46",
+        "slug": "tap-46",
+        "filename": "Show - 46",
+        "link_embed": "https://raw.invalid/player/b/46",
+        "link_m3u8": "https://raw.invalid/hls/b/46/index.m3u8"
+       },
+       {
+        "name": "Tập 47",
+        "slug": "tap-47",
+        "filename": "Show - 47",
+        "link_embed": "https://raw.invalid/player/b/47",
+        "link_m3u8": "https://raw.invalid/hls/b/47/index.m3u8"
+       },
+       {
+        "name": "Tập 48",
+        "slug": "tap-48",
+        "filename": "Show - 48",
+        "link_embed": "https://raw.invalid/player/b/48",
+        "link_m3u8": "https://raw.invalid/hls/b/48/index.m3u8"
+       },
+       {
+        "name": "Tập 49",
+        "slug": "tap-49",
+        "filename": "Show - 49",
+        "link_embed": "https://raw.invalid/player/b/49",
+        "link_m3u8": "https://raw.invalid/hls/b/49/index.m3u8"
+       },
+       {
+        "name": "Tập 50",
+        "slug": "tap-50",
+        "filename": "Show - 50",
+        "link_embed": "https://raw.invalid/player/b/50",
+        "link_m3u8": "https://raw.invalid/hls/b/50/index.m3u8"
+       },
+       {
+        "name": "Tập 51",
+        "slug": "tap-51",
+        "filename": "Show - 51",
+        "link_embed": "https://raw.invalid/player/b/51",
+        "link_m3u8": "https://raw.invalid/hls/b/51/index.m3u8"
+       },
+       {
+        "name": "Tập 52",
+        "slug": "tap-52",
+        "filename": "Show - 52",
+        "link_embed": "https://raw.invalid/player/b/52",
+        "link_m3u8": "https://raw.invalid/hls/b/52/index.m3u8"
+       },
+       {
+        "name": "Tập 53",
+        "slug": "tap-53",
+        "filename": "Show - 53",
+        "link_embed": "https://raw.invalid/player/b/53",
+        "link_m3u8": "https://raw.invalid/hls/b/53/index.m3u8"
+       },
+       {
+        "name": "Tập 54",
+        "slug": "tap-54",
+        "filename": "Show - 54",
+        "link_embed": "https://raw.invalid/player/b/54",
+        "link_m3u8": "https://raw.invalid/hls/b/54/index.m3u8"
+       },
+       {
+        "name": "Tập 55",
+        "slug": "tap-55",
+        "filename": "Show - 55",
+        "link_embed": "https://raw.invalid/player/b/55",
+        "link_m3u8": "https://raw.invalid/hls/b/55/index.m3u8"
+       },
+       {
+        "name": "Tập 56",
+        "slug": "tap-56",
+        "filename": "Show - 56",
+        "link_embed": "https://raw.invalid/player/b/56",
+        "link_m3u8": "https://raw.invalid/hls/b/56/index.m3u8"
+       },
+       {
+        "name": "Tập 57",
+        "slug": "tap-57",
+        "filename": "Show - 57",
+        "link_embed": "https://raw.invalid/player/b/57",
+        "link_m3u8": "https://raw.invalid/hls/b/57/index.m3u8"
+       },
+       {
+        "name": "Tập 58",
+        "slug": "tap-58",
+        "filename": "Show - 58",
+        "link_embed": "https://raw.invalid/player/b/58",
+        "link_m3u8": "https://raw.invalid/hls/b/58/index.m3u8"
+       },
+       {
+        "name": "Tập 59",
+        "slug": "tap-59",
+        "filename": "Show - 59",
+        "link_embed": "https://raw.invalid/player/b/59",
+        "link_m3u8": "https://raw.invalid/hls/b/59/index.m3u8"
+       },
+       {
+        "name": "Tập 60",
+        "slug": "tap-60",
+        "filename": "Show - 60",
+        "link_embed": "https://raw.invalid/player/b/60",
+        "link_m3u8": "https://raw.invalid/hls/b/60/index.m3u8"
+       },
+       {
+        "name": "Tập 61",
+        "slug": "tap-61",
+        "filename": "Show - 61",
+        "link_embed": "https://raw.invalid/player/b/61",
+        "link_m3u8": "https://raw.invalid/hls/b/61/index.m3u8"
+       },
+       {
+        "name": "Tập 62",
+        "slug": "tap-62",
+        "filename": "Show - 62",
+        "link_embed": "https://raw.invalid/player/b/62",
+        "link_m3u8": "https://raw.invalid/hls/b/62/index.m3u8"
+       },
+       {
+        "name": "Tập 63",
+        "slug": "tap-63",
+        "filename": "Show - 63",
+        "link_embed": "https://raw.invalid/player/b/63",
+        "link_m3u8": "https://raw.invalid/hls/b/63/index.m3u8"
+       },
+       {
+        "name": "Tập 64",
+        "slug": "tap-64",
+        "filename": "Show - 64",
+        "link_embed": "https://raw.invalid/player/b/64",
+        "link_m3u8": "https://raw.invalid/hls/b/64/index.m3u8"
+       },
+       {
+        "name": "Tập 65",
+        "slug": "tap-65",
+        "filename": "Show - 65",
+        "link_embed": "https://raw.invalid/player/b/65",
+        "link_m3u8": "https://raw.invalid/hls/b/65/index.m3u8"
+       },
+       {
+        "name": "Tập 66",
+        "slug": "tap-66",
+        "filename": "Show - 66",
+        "link_embed": "https://raw.invalid/player/b/66",
+        "link_m3u8": "https://raw.invalid/hls/b/66/index.m3u8"
+       },
+       {
+        "name": "Tập 67",
+        "slug": "tap-67",
+        "filename": "Show - 67",
+        "link_embed": "https://raw.invalid/player/b/67",
+        "link_m3u8": "https://raw.invalid/hls/b/67/index.m3u8"
+       },
+       {
+        "name": "Tập 68",
+        "slug": "tap-68",
+        "filename": "Show - 68",
+        "link_embed": "https://raw.invalid/player/b/68",
+        "link_m3u8": "https://raw.invalid/hls/b/68/index.m3u8"
+       },
+       {
+        "name": "Tập 69",
+        "slug": "tap-69",
+        "filename": "Show - 69",
+        "link_embed": "https://raw.invalid/player/b/69",
+        "link_m3u8": "https://raw.invalid/hls/b/69/index.m3u8"
+       },
+       {
+        "name": "Tập 70",
+        "slug": "tap-70",
+        "filename": "Show - 70",
+        "link_embed": "https://raw.invalid/player/b/70",
+        "link_m3u8": "https://raw.invalid/hls/b/70/index.m3u8"
+       },
+       {
+        "name": "Tập 71",
+        "slug": "tap-71",
+        "filename": "Show - 71",
+        "link_embed": "https://raw.invalid/player/b/71",
+        "link_m3u8": "https://raw.invalid/hls/b/71/index.m3u8"
+       },
+       {
+        "name": "Tập 72",
+        "slug": "tap-72",
+        "filename": "Show - 72",
+        "link_embed": "https://raw.invalid/player/b/72",
+        "link_m3u8": "https://raw.invalid/hls/b/72/index.m3u8"
+       },
+       {
+        "name": "Tập 73",
+        "slug": "tap-73",
+        "filename": "Show - 73",
+        "link_embed": "https://raw.invalid/player/b/73",
+        "link_m3u8": "https://raw.invalid/hls/b/73/index.m3u8"
+       },
+       {
+        "name": "Tập 74",
+        "slug": "tap-74",
+        "filename": "Show - 74",
+        "link_embed": "https://raw.invalid/player/b/74",
+        "link_m3u8": "https://raw.invalid/hls/b/74/index.m3u8"
+       },
+       {
+        "name": "Tập 75",
+        "slug": "tap-75",
+        "filename": "Show - 75",
+        "link_embed": "https://raw.invalid/player/b/75",
+        "link_m3u8": "https://raw.invalid/hls/b/75/index.m3u8"
+       },
+       {
+        "name": "Tập 76",
+        "slug": "tap-76",
+        "filename": "Show - 76",
+        "link_embed": "https://raw.invalid/player/b/76",
+        "link_m3u8": "https://raw.invalid/hls/b/76/index.m3u8"
+       },
+       {
+        "name": "Tập 77",
+        "slug": "tap-77",
+        "filename": "Show - 77",
+        "link_embed": "https://raw.invalid/player/b/77",
+        "link_m3u8": "https://raw.invalid/hls/b/77/index.m3u8"
+       },
+       {
+        "name": "Tập 78",
+        "slug": "tap-78",
+        "filename": "Show - 78",
+        "link_embed": "https://raw.invalid/player/b/78",
+        "link_m3u8": "https://raw.invalid/hls/b/78/index.m3u8"
+       },
+       {
+        "name": "Tập 79",
+        "slug": "tap-79",
+        "filename": "Show - 79",
+        "link_embed": "https://raw.invalid/player/b/79",
+        "link_m3u8": "https://raw.invalid/hls/b/79/index.m3u8"
+       },
+       {
+        "name": "Tập 80",
+        "slug": "tap-80",
+        "filename": "Show - 80",
+        "link_embed": "https://raw.invalid/player/b/80",
+        "link_m3u8": "https://raw.invalid/hls/b/80/index.m3u8"
+       },
+       {
+        "name": "Tập 81",
+        "slug": "tap-81",
+        "filename": "Show - 81",
+        "link_embed": "https://raw.invalid/player/b/81",
+        "link_m3u8": "https://raw.invalid/hls/b/81/index.m3u8"
+       },
+       {
+        "name": "Tập 82",
+        "slug": "tap-82",
+        "filename": "Show - 82",
+        "link_embed": "https://raw.invalid/player/b/82",
+        "link_m3u8": "https://raw.invalid/hls/b/82/index.m3u8"
+       },
+       {
+        "name": "Tập 83",
+        "slug": "tap-83",
+        "filename": "Show - 83",
+        "link_embed": "https://raw.invalid/player/b/83",
+        "link_m3u8": "https://raw.invalid/hls/b/83/index.m3u8"
+       },
+       {
+        "name": "Tập 84",
+        "slug": "tap-84",
+        "filename": "Show - 84",
+        "link_embed": "https://raw.invalid/player/b/84",
+        "link_m3u8": "https://raw.invalid/hls/b/84/index.m3u8"
+       },
+       {
+        "name": "Tập 85",
+        "slug": "tap-85",
+        "filename": "Show - 85",
+        "link_embed": "https://raw.invalid/player/b/85",
+        "link_m3u8": "https://raw.invalid/hls/b/85/index.m3u8"
+       },
+       {
+        "name": "Tập 86",
+        "slug": "tap-86",
+        "filename": "Show - 86",
+        "link_embed": "https://raw.invalid/player/b/86",
+        "link_m3u8": "https://raw.invalid/hls/b/86/index.m3u8"
+       },
+       {
+        "name": "Tập 87",
+        "slug": "tap-87",
+        "filename": "Show - 87",
+        "link_embed": "https://raw.invalid/player/b/87",
+        "link_m3u8": "https://raw.invalid/hls/b/87/index.m3u8"
+       },
+       {
+        "name": "Tập 88",
+        "slug": "tap-88",
+        "filename": "Show - 88",
+        "link_embed": "https://raw.invalid/player/b/88",
+        "link_m3u8": "https://raw.invalid/hls/b/88/index.m3u8"
+       },
+       {
+        "name": "Tập 89",
+        "slug": "tap-89",
+        "filename": "Show - 89",
+        "link_embed": "https://raw.invalid/player/b/89",
+        "link_m3u8": "https://raw.invalid/hls/b/89/index.m3u8"
+       },
+       {
+        "name": "Tập 90",
+        "slug": "tap-90",
+        "filename": "Show - 90",
+        "link_embed": "https://raw.invalid/player/b/90",
+        "link_m3u8": "https://raw.invalid/hls/b/90/index.m3u8"
+       },
+       {
+        "name": "Tập 91",
+        "slug": "tap-91",
+        "filename": "Show - 91",
+        "link_embed": "https://raw.invalid/player/b/91",
+        "link_m3u8": "https://raw.invalid/hls/b/91/index.m3u8"
+       },
+       {
+        "name": "Tập 92",
+        "slug": "tap-92",
+        "filename": "Show - 92",
+        "link_embed": "https://raw.invalid/player/b/92",
+        "link_m3u8": "https://raw.invalid/hls/b/92/index.m3u8"
+       },
+       {
+        "name": "Tập 93",
+        "slug": "tap-93",
+        "filename": "Show - 93",
+        "link_embed": "https://raw.invalid/player/b/93",
+        "link_m3u8": "https://raw.invalid/hls/b/93/index.m3u8"
+       },
+       {
+        "name": "Tập 94",
+        "slug": "tap-94",
+        "filename": "Show - 94",
+        "link_embed": "https://raw.invalid/player/b/94",
+        "link_m3u8": "https://raw.invalid/hls/b/94/index.m3u8"
+       },
+       {
+        "name": "Tập 95",
+        "slug": "tap-95",
+        "filename": "Show - 95",
+        "link_embed": "https://raw.invalid/player/b/95",
+        "link_m3u8": "https://raw.invalid/hls/b/95/index.m3u8"
+       },
+       {
+        "name": "Tập 96",
+        "slug": "tap-96",
+        "filename": "Show - 96",
+        "link_embed": "https://raw.invalid/player/b/96",
+        "link_m3u8": "https://raw.invalid/hls/b/96/index.m3u8"
+       },
+       {
+        "name": "Tập 97",
+        "slug": "tap-97",
+        "filename": "Show - 97",
+        "link_embed": "https://raw.invalid/player/b/97",
+        "link_m3u8": "https://raw.invalid/hls/b/97/index.m3u8"
+       },
+       {
+        "name": "Tập 98",
+        "slug": "tap-98",
+        "filename": "Show - 98",
+        "link_embed": "https://raw.invalid/player/b/98",
+        "link_m3u8": "https://raw.invalid/hls/b/98/index.m3u8"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "source": "nc",
+    "episodes": [
+     {
+      "server_name": "Vietsub #1",
+      "server_data": [
+       {
+        "name": "11",
+        "slug": "tap-11",
+        "filename": "11",
+        "embed": "https://raw.invalid/nc-embed/11",
+        "link_embed": "https://raw.invalid/nc-embed/11",
+        "m3u8": "https://raw.invalid/nc-proxy/11",
+        "link_m3u8": "https://raw.invalid/nc-proxy/11"
+       }
+      ]
+     },
+     {
+      "server_name": "Lồng Tiếng #1",
+      "server_data": [
+       {
+        "name": "11",
+        "slug": "tap-11",
+        "filename": "11",
+        "embed": "https://raw.invalid/nc-embed/lt-11",
+        "link_embed": "https://raw.invalid/nc-embed/lt-11",
+        "m3u8": "https://raw.invalid/nc-proxy/lt-11",
+        "link_m3u8": "https://raw.invalid/nc-proxy/lt-11"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

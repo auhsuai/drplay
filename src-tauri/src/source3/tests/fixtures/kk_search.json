@@ -1,0 +1,41 @@
+{
+ "status": true,
+ "message": "",
+ "data": {
+  "items": [
+   {
+    "name": "Bảy Viên Ngọc Rồng Z Kai",
+    "origin_name": "Dragon Ball Z Kai",
+    "slug": "bay-vien-ngoc-rong-z-kai",
+    "year": 2009,
+    "episode_current": "Hoàn Tất (167/167)",
+    "quality": "FHD",
+    "lang": "Vietsub + Lồng Tiếng",
+    "poster_url": "https://raw.invalid/posters/bay-vien-ngoc-rong-z-kai.webp",
+    "thumb_url": "https://raw.invalid/thumbs/bay-vien-ngoc-rong-z-kai.webp"
+   },
+   {
+    "name": "Bảy Viên Ngọc Rồng Z Kai",
+    "origin_name": "Dragon Ball Z Kai",
+    "slug": "bay-vien-ngoc-rong-z-kai",
+    "year": 2009,
+    "episode_current": "Hoàn Tất (167/167)",
+    "quality": "FHD",
+    "lang": "Vietsub + Lồng Tiếng",
+    "poster_url": "https://raw.invalid/posters/bay-vien-ngoc-rong-z-kai.webp",
+    "thumb_url": "https://raw.invalid/thumbs/bay-vien-ngoc-rong-z-kai.webp"
+   },
+   {
+    "name": "Phim Không Khớp",
+    "origin_name": "Mismatch",
+    "slug": "mismatch-final",
+    "year": 2009,
+    "episode_current": "Hoàn Tất (69/69)",
+    "quality": "FHD",
+    "lang": "Lồng Tiếng",
+    "poster_url": "https://raw.invalid/posters/mismatch-final.webp",
+    "thumb_url": "https://raw.invalid/thumbs/mismatch-final.webp"
+   }
+  ]
+ }
+}

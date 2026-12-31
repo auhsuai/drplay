@@ -61,6 +61,7 @@ describe("useHhpandaRootSync", () => {
         "hhpanda",
         "sieutamphim",
         "sports",
+        "source3",
       ]);
     });
 

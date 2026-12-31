@@ -20,6 +20,13 @@ import {
   isSportsTrack,
   SPORTS_ROOT_SOURCE,
 } from "./sportsRoot";
+import {
+  buildSource3RootFolder,
+  isSource3Root,
+  isSource3SyntheticId,
+  isSource3Track,
+  SOURCE3_ROOT_SOURCE,
+} from "./source3Root";
 
 // Hidden HHPanda virtual root: injected into the live root list only while the
 // gate is enabled, never persisted to localStorage/Drive config.
@@ -116,13 +123,18 @@ export function isHhpandaSyntheticId(id: string | null | undefined): boolean {
     id.startsWith(HHPANDA_EPISODE_ID_PREFIX) ||
     id.startsWith(HHPANDA_LEGACY_ID_PREFIX) ||
     isStpSyntheticId(id) ||
-    isSportsSyntheticId(id)
+    isSportsSyntheticId(id) ||
+    isSource3SyntheticId(id)
   );
 }
 
 export function stripHhpandaRoots(roots: readonly RootFolder[]): RootFolder[] {
   return roots.filter(
-    (root) => !isHhpandaRoot(root) && !isStpRoot(root) && !isSportsRoot(root),
+    (root) =>
+      !isHhpandaRoot(root) &&
+      !isStpRoot(root) &&
+      !isSportsRoot(root) &&
+      !isSource3Root(root),
   );
 }
 
@@ -138,6 +150,7 @@ export function withHhpandaRoot(
     buildHhpandaRootFolder(name),
     buildStpRootFolder(),
     buildSportsRootFolder(),
+    buildSource3RootFolder(),
   ];
 }
 
@@ -186,16 +199,20 @@ export function isHhpandaTrack(track: {
   hhpanda?: unknown;
   stp?: unknown;
   sports?: unknown;
+  source3?: unknown;
 }): boolean {
   return (
     track.source === HHPANDA_ROOT_SOURCE ||
     track.source === STP_ROOT_SOURCE ||
     track.source === SPORTS_ROOT_SOURCE ||
+    track.source === SOURCE3_ROOT_SOURCE ||
     track.hhpanda !== undefined ||
     track.stp !== undefined ||
     track.sports !== undefined ||
+    track.source3 !== undefined ||
     isStpTrack(track) ||
     isSportsTrack(track) ||
+    isSource3Track(track) ||
     (typeof track.id === "string" && isHhpandaSyntheticId(track.id))
   );
 }
@@ -210,9 +227,11 @@ export function isHhpandaItem(item: {
     item.sourceKind === HHPANDA_ROOT_SOURCE ||
     item.sourceKind === STP_ROOT_SOURCE ||
     item.sourceKind === SPORTS_ROOT_SOURCE ||
+    item.sourceKind === SOURCE3_ROOT_SOURCE ||
     item.trackInfo?.source === HHPANDA_ROOT_SOURCE ||
     item.trackInfo?.source === STP_ROOT_SOURCE ||
-    item.trackInfo?.source === SPORTS_ROOT_SOURCE
+    item.trackInfo?.source === SPORTS_ROOT_SOURCE ||
+    item.trackInfo?.source === SOURCE3_ROOT_SOURCE
   ) {
     return true;
   }

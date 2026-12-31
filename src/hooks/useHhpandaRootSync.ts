@@ -6,6 +6,8 @@ import { PLAYER_STOP_EVENT } from "./player/usePlayerLifecycle";
 import { releaseHhpandaPlayback } from "../utils/hhpandaPlayback";
 import { releaseStpPlayback } from "../utils/sieutamphimPlayback";
 import { isStpTrack, STP_ROOT_ID } from "../utils/sieutamphimRoot";
+import { releaseSource3Playback } from "../utils/source3Playback";
+import { isSource3Track, SOURCE3_ROOT_ID } from "../utils/source3Root";
 import { SPORTS_ROOT_ID } from "../utils/sportsRoot";
 import {
   hhpandaGateFallbackTarget,
@@ -66,6 +68,9 @@ export function useHhpandaRootSync(isLoggedIn: boolean): void {
       if (isStpTrack(player.currentTrack)) {
         releaseStpPlayback();
       }
+      if (isSource3Track(player.currentTrack)) {
+        releaseSource3Playback();
+      }
       window.dispatchEvent(new Event(PLAYER_STOP_EVENT));
     }
     const afterStop = usePlayerStore.getState();
@@ -92,7 +97,8 @@ export function useHhpandaRootSync(isLoggedIn: boolean): void {
       isHhpandaSyntheticId(state.currentFolderId) ||
       state.appRootFolder === HHPANDA_ROOT_ID ||
       state.appRootFolder === STP_ROOT_ID ||
-      state.appRootFolder === SPORTS_ROOT_ID;
+      state.appRootFolder === SPORTS_ROOT_ID ||
+      state.appRootFolder === SOURCE3_ROOT_ID;
     if (!insideHhpanda) return;
 
     const target = hhpandaGateFallbackTarget(nextRoots);

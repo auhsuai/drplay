@@ -33,6 +33,10 @@ import type { HhpandaShowSummary } from "../../../../utils/hhpandaApi";
 import { STP_ROOT_ID, stpShowFolderId } from "../../../../utils/sieutamphimRoot";
 import { upsertStpShowSummary } from "../../../../utils/sieutamphimIndex";
 import type { StpShowSummary } from "../../../../utils/sieutamphimApi";
+import { useSource3Search } from "../../../../hooks/useSource3Search";
+import { SOURCE3_ROOT_ID, source3ShowFolderId } from "../../../../utils/source3Root";
+import { upsertSource3ShowSummary } from "../../../../utils/source3Index";
+import type { Source3ShowSummary } from "../../../../utils/source3Api";
 
 export interface MainContentProps {
   activeTab: TabKey;
@@ -180,6 +184,7 @@ export function useMainContentState({
     typeof explorer.searchQuery === "string" ? explorer.searchQuery : "";
   const hhpandaSearch = useHhpandaSearch(searchQuery, currentFolderId);
   const stpSearch = useSieutamphimSearch(searchQuery, currentFolderId);
+  const source3Search = useSource3Search(searchQuery, currentFolderId);
   const explorerSetSearchQuery = explorer.setSearchQuery;
   const handleHhpandaShowSelect = useCallback(
     (show: HhpandaShowSummary): void => {
@@ -206,6 +211,20 @@ export function useMainContentState({
       });
       explorerSetSearchQuery("");
       onOpenFolder(stpShowFolderId(show.slug), show.title, STP_ROOT_ID);
+    },
+    [explorerSetSearchQuery, onOpenFolder],
+  );
+  const handleSource3ShowSelect = useCallback(
+    (show: Source3ShowSummary): void => {
+      void upsertSource3ShowSummary(getActiveAccountId(), show).catch(() => {
+        // Already logged by source3Index; navigation still proceeds.
+      });
+      explorerSetSearchQuery("");
+      onOpenFolder(
+        source3ShowFolderId(show.slug),
+        show.title,
+        SOURCE3_ROOT_ID,
+      );
     },
     [explorerSetSearchQuery, onOpenFolder],
   );
@@ -444,5 +463,7 @@ export function useMainContentState({
     handleHhpandaShowSelect,
     stpSearch,
     handleStpShowSelect,
+    source3Search,
+    handleSource3ShowSelect,
   };
 }

@@ -261,6 +261,66 @@ export interface StpSyncStateRow {
   updatedAt: number;
 }
 
+/** Cached Video source 3 show summary (schema v26). Keyed by [accountId+slug]. */
+export interface Source3ShowRow {
+  accountId: string;
+  /** Opaque Rust-side show ID (`vs3_` + 24 hex). */
+  slug: string;
+  title: string;
+  originTitle?: string | undefined;
+  year?: number | undefined;
+  episodeBadge?: string | undefined;
+  langBadge?: string | undefined;
+  hasCover?: boolean | undefined;
+  coverPath?: string | undefined;
+  unopenable?: boolean | undefined;
+  sourceUnavailable?: boolean | undefined;
+  updatedAt: number;
+}
+
+/** Cached Video source 3 server folder (schema v26). */
+export interface Source3ServerRow {
+  accountId: string;
+  showSlug: string;
+  serverKey: string;
+  label: string;
+  kind: "hls" | "wrapped_hls";
+  episodeCount: number;
+  unopenable?: boolean | undefined;
+  updatedAt: number;
+}
+
+export interface Source3ChoiceRecord {
+  id: string;
+  serverKey: string;
+  serverLabel: string;
+  kind: "hls" | "wrapped_hls";
+  playable: boolean;
+}
+
+/** Cached Video source 3 episode row per show+server+episode key (schema v26). */
+export interface Source3EpisodeRow {
+  accountId: string;
+  showSlug: string;
+  serverKey: string;
+  epKey: string;
+  label?: string | undefined;
+  choices: Source3ChoiceRecord[];
+  isNew?: boolean | undefined;
+  unopenable?: boolean | undefined;
+  updatedAt: number;
+}
+
+/** Account-scoped Video source 3 refresh state (schema v26). */
+export interface Source3SyncStateRow {
+  accountId: string;
+  /** `shows` for the root listing, `show:<showId>` for one show's cache. */
+  scope: string;
+  lastSyncedAt: number;
+  cursor?: string | null | undefined;
+  updatedAt: number;
+}
+
 /**
  * One cached sports match fixture + per-match live health (schema v22).
  * Keyed by [accountId+id]; `kickoff` is epoch ms (indexed for the active-window

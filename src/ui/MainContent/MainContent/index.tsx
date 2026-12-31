@@ -9,6 +9,7 @@ import { MainContentHeader } from "./MainContentHeader";
 import { MainContentBody } from "./MainContentBody";
 import { useHhpandaListingRefresh } from "../../../hooks/useHhpandaListingRefresh";
 import { useSieutamphimListingRefresh } from "../../../hooks/useSieutamphimListingRefresh";
+import { useSource3ListingRefresh } from "../../../hooks/useSource3ListingRefresh";
 import { useSportsListingRefresh } from "../../../hooks/useSportsListingRefresh";
 import { useHhpandaGateEnabled } from "../../../hooks/useHhpandaGateEnabled";
 import {
@@ -109,6 +110,8 @@ export const MainContent = React.memo(function MainContent(
     handleHhpandaShowSelect,
     stpSearch,
     handleStpShowSelect,
+    source3Search,
+    handleSource3ShowSelect,
   } = useMainContentState(props);
 
   // One shared refresh state drives both the header button and the body
@@ -117,6 +120,9 @@ export const MainContent = React.memo(function MainContent(
     hasSearchQuery ? "" : currentFolderId,
   );
   const stpRefresh = useSieutamphimListingRefresh(
+    hasSearchQuery ? "" : currentFolderId,
+  );
+  const source3Refresh = useSource3ListingRefresh(
     hasSearchQuery ? "" : currentFolderId,
   );
   const sportsRefresh = useSportsListingRefresh(
@@ -210,6 +216,7 @@ export const MainContent = React.memo(function MainContent(
           isVirtualRoot={isVirtualRoot}
           hhpandaRefresh={hasSearchQuery ? undefined : hhpandaRefresh}
           stpRefresh={hasSearchQuery ? undefined : stpRefresh}
+          source3Refresh={hasSearchQuery ? undefined : source3Refresh}
           sportsRefresh={hasSearchQuery ? undefined : sportsRefresh}
           sportsRootActive={sportsRootActive}
           sportsMatchActive={sportsMatchActive}
@@ -251,8 +258,11 @@ export const MainContent = React.memo(function MainContent(
           onHhpandaShowSelect={handleHhpandaShowSelect}
           stpSearch={stpSearch}
           onStpShowSelect={handleStpShowSelect}
+          source3Search={source3Search}
+          onSource3ShowSelect={handleSource3ShowSelect}
           hhpandaRefresh={hhpandaRefresh}
           stpRefresh={stpRefresh}
+          source3Refresh={source3Refresh}
           sportsRefresh={sportsRefresh}
           onPlay={onPlay}
           onOpenFolder={onOpenFolder}

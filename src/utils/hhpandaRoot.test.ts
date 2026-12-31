@@ -63,14 +63,17 @@ describe("hhpanda virtual root helpers", () => {
       "hhpanda",
       "sieutamphim",
       "sports",
+      "source3",
     ]);
     expect(once[1]?.name).toBe("Video source 1");
     expect(once[2]?.name).toBe("Video source 2");
+    expect(once[4]?.name).toBe("Video source 3");
     expect(withHhpandaRoot(once, true)).toEqual(once);
     expect(withHhpandaRoot([], true).map((root) => root.id)).toEqual([
       "hhpanda",
       "sieutamphim",
       "sports",
+      "source3",
     ]);
   });
 

@@ -38,6 +38,15 @@ import {
   STP_ROOT_NAME,
   stpShowFolderId,
 } from "../utils/sieutamphimRoot";
+import {
+  isSource3SyntheticId,
+  parseSource3EpisodeId,
+  parseSource3ServerFolderId,
+  parseSource3ShowFolderId,
+  SOURCE3_ROOT_ID,
+  SOURCE3_ROOT_NAME,
+  source3ShowFolderId,
+} from "../utils/source3Root";
 
 function positiveTopicId(value: unknown): number | null {
   return typeof value === "number" &&
@@ -111,6 +120,21 @@ async function readStpShowTitle(
       stpShows?: HhpandaLocateTables["hhpandaShows"];
     }
   ).stpShows;
+  if (table === undefined) return null;
+  const row = await table.get([accountId, slug]);
+  const title = typeof row?.title === "string" ? row.title.trim() : "";
+  return title === "" ? null : title;
+}
+
+async function readSource3ShowTitle(
+  accountId: string,
+  slug: string,
+): Promise<string | null> {
+  const table = (
+    db as unknown as {
+      source3Shows?: HhpandaLocateTables["hhpandaShows"];
+    }
+  ).source3Shows;
   if (table === undefined) return null;
   const row = await table.get([accountId, slug]);
   const title = typeof row?.title === "string" ? row.title.trim() : "";
@@ -202,6 +226,70 @@ export function useLocateFile(
       // They resolve inside the virtual HHPanda tree instead.
       if (isHhpandaSyntheticId(fileId)) {
         if (!isHhpandaGateEnabled()) return;
+        if (isSource3SyntheticId(fileId)) {
+          const episode = parseSource3EpisodeId(fileId);
+          const server = parseSource3ServerFolderId(fileId);
+          const show = parseSource3ShowFolderId(fileId);
+          const showId = episode?.showId ?? server?.showId ?? show;
+          if (showId === null) return;
+          const { rootFolders } = useDriveStore.getState();
+          const rootName =
+            rootFolders.find(
+              (entry) =>
+                entry.id === SOURCE3_ROOT_ID || entry.source === "source3",
+            )?.name ?? SOURCE3_ROOT_NAME;
+          if (show !== null && currentFolderId !== SOURCE3_ROOT_ID) {
+            setFolderHistory(
+              rootFolders.length > 1
+                ? [{ id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME }]
+                : [],
+            );
+            setCurrentFolderId(SOURCE3_ROOT_ID);
+            setCurrentFolderName(rootName);
+            setActiveTab(MY_DRIVE_TAB);
+            setHighlightedFileId({
+              id: fileId,
+              ts: Date.now(),
+              folderId: SOURCE3_ROOT_ID,
+            });
+            scheduleHighlightClear();
+            return;
+          }
+          const showFolderId = source3ShowFolderId(showId);
+          let showTitle: string | null = null;
+          try {
+            showTitle = await readSource3ShowTitle(getActiveAccountId(), showId);
+          } catch (e: unknown) {
+            void captureError({
+              level: "warn",
+              source: "useLocateFile",
+              message: `Video source 3 show title lookup failed: ${
+                e instanceof Error ? e.name : typeof e
+              }`,
+            });
+          }
+          if (!stillMounted()) return;
+          if (currentFolderId !== showFolderId) {
+            setFolderHistory(
+              rootFolders.length > 1
+                ? [
+                    { id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME },
+                    { id: SOURCE3_ROOT_ID, name: rootName },
+                  ]
+                : [{ id: SOURCE3_ROOT_ID, name: rootName }],
+            );
+            setCurrentFolderId(showFolderId);
+            setCurrentFolderName(showTitle ?? showFolderId);
+          }
+          setActiveTab(MY_DRIVE_TAB);
+          setHighlightedFileId({
+            id: fileId,
+            ts: Date.now(),
+            folderId: showFolderId,
+          });
+          scheduleHighlightClear();
+          return;
+        }
         if (isStpSyntheticId(fileId)) {
           const stpEpisode = parseStpEpisodeId(fileId);
           if (stpEpisode !== null) {

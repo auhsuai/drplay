@@ -281,7 +281,8 @@
     "source_sieutamphim": "Video source 2",
     "source_sports": "Sports",
     "service_unavailable": "This service is unavailable",
-    "needs_login": "Needs login"
+    "needs_login": "Needs login",
+    "source_source3": "Video source 3"
   },
   "liked_songs": {
     "title": "Liked",
@@ -1486,5 +1487,32 @@
     "disable_confirm_body": "Video source 1 will be hidden until the access key is entered again.",
     "disable_confirm_ok": "Turn off",
     "disable_confirm_cancel": "Cancel"
+  },
+  "source3": {
+    "loading": "Loading Video source 3…",
+    "load_failed": "Couldn't load Video source 3. Please try again.",
+    "show_unopenable": "This show can't be opened because its saved source data is incomplete or unavailable.",
+    "show_open_failed": "Couldn't open this show. Refresh Video source 3 and try again.",
+    "refresh": "Refresh Video source 3",
+    "refreshing": "Refreshing Video source 3…",
+    "badge": {
+      "new_episode": "New",
+      "new_count": "{{count}} new",
+      "new_count_one": "{{count}} new",
+      "new_count_other": "{{count}} new"
+    },
+    "search": {
+      "heading": "Video source 3",
+      "loading": "Searching Video source 3…",
+      "empty": "No results on Video source 3.",
+      "error": "Couldn't search Video source 3. Please try again."
+    },
+    "playback": {
+      "unavailable": "This Video source 3 episode can't be played.",
+      "gate_disabled": "Video source 3 is turned off.",
+      "network_error": "Video source 3 network error. Please try again.",
+      "proxy_failed": "Couldn't start the local stream proxy for Video source 3.",
+      "playback_failed": "Couldn't play this Video source 3 episode. Please try again."
+    }
   }
 }

@@ -35,6 +35,7 @@ import type { TFunction } from "i18next";
 import { isHhpandaTrack } from "../utils/hhpandaRoot";
 import { isHhpandaGateEnabled } from "../utils/hhpandaGate";
 import { isStpTrack } from "../utils/sieutamphimRoot";
+import { isSource3Track } from "../utils/source3Root";
 import { buildHhpandaDownloadCandidates } from "../utils/hhpandaPlayback";
 import { toMediaDownloadCooldownPayload } from "../utils/mediaDownloadCooldown";
 import { useMediaDownloadCooldownConfig } from "./useMediaDownloadCooldown";
@@ -150,6 +151,13 @@ export function useMenuDownload(t: TFunction) {
       setIsOpen(false);
       return;
     }
+    // Video source 3 never supports downloading; refuse loudly.
+    if (isSource3Track(track)) {
+      setDownloadMessage(t("menu.download_failed_media"));
+      setDownloadMessageKind("error");
+      setIsOpen(false);
+      return;
+    }
     // HHPanda / SieuTamPhim synthetic tracks only exist behind the shared
     // gate; with the gate off refuse loudly instead of silently doing nothing.
     if (isHhpandaTrack(track) && !isHhpandaGateEnabled()) {
@@ -246,6 +254,9 @@ export function useMenuDownload(t: TFunction) {
     setDownloadPaused(false);
 
     const track = downloadTrack;
+    if (isSource3Track(track)) {
+      throw new Error("media_unavailable: Video source 3 download is not supported");
+    }
     const manifestTarget = parseTelegramManifestTrackId(track.id);
     const telegram = isTelegramTrack(track) || manifestTarget !== null;
     isTelegramDownloadRef.current = telegram;

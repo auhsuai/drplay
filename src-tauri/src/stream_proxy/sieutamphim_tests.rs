@@ -17,6 +17,7 @@ use crate::stream_proxy::server::{
     spawn_proxy_with_sieutamphim_and_retry, spawn_proxy_with_telegram_and_relays, ErrorSink,
     RetryPolicy,
 };
+use crate::stream_proxy::Source3StreamHub;
 use crate::stream_proxy::TokenSource;
 
 use super::sieutamphim::{
@@ -1693,6 +1694,7 @@ async fn sieutamphim_relay_live_hx_and_kp() {
         None,
         hhpanda,
         Arc::clone(&hub),
+        Source3StreamHub::new().expect("source3 hub"),
     )
     .expect("live proxy");
     let client = reqwest::Client::builder()

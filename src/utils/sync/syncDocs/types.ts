@@ -47,7 +47,8 @@ export type SyncedTrack = {
     | "shared"
     | "hhpanda"
     | "sieutamphim"
-    | "sports";
+    | "sports"
+    | "source3";
   durationSecs?: number;
 };
 

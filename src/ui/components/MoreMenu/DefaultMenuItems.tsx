@@ -24,6 +24,7 @@ import {
 } from "../../../utils/hhpandaRoot";
 import { isHhpandaGateEnabled } from "../../../utils/hhpandaGate";
 import { parseStpEpisodeId } from "../../../utils/sieutamphimRoot";
+import { isSource3Track } from "../../../utils/source3Root";
 import { MENU_ITEM_BASE_CLASS, MENU_ITEM_DELETE_CLASS } from "./constants";
 import { CopyLinkMenuItem } from "./CopyLinkMenuItem";
 import { MoreMenuItem } from "./MoreMenuItem";
@@ -117,7 +118,11 @@ export function DefaultMenuItems({
       track.stp !== undefined ||
       parseHhpandaEpisodeId(track.id) !== null ||
       parseStpEpisodeId(track.id) !== null);
+  const isSource3 =
+    driveItem?.sourceKind === "source3" ||
+    (track !== undefined && isSource3Track(track));
   const canDownload =
+    !isSource3 &&
     canActOnSharedItem(driveItem, "canDownload", sharedContext) &&
     (!isHhpanda || (isMediaEpisodeTrack && isHhpandaGateEnabled()));
   const isTelegram =

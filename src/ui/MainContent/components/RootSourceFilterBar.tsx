@@ -9,6 +9,7 @@ const SOURCE_OPTIONS = [
   { source: "hhpanda", labelKey: "drive.source_hhpanda" },
   { source: "sieutamphim", labelKey: "drive.source_sieutamphim" },
   { source: "sports", labelKey: "drive.source_sports" },
+  { source: "source3", labelKey: "drive.source_source3" },
 ] as const satisfies readonly { source: RootSource; labelKey: string }[];
 
 interface RootSourceFilterBarProps {

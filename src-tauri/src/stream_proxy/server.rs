@@ -21,6 +21,7 @@ use hyper_util::rt::TokioIo;
 use super::hhpanda::HhpandaStreamHub;
 use super::response::{message_response, stream_response};
 use super::sieutamphim::SieutamphimStreamHub;
+use super::source3::Source3StreamHub;
 use super::timing::{self, SharedTiming, TimingEnd, TimingRecord};
 pub(super) use super::types::RetryPolicy;
 use super::types::{ProxyBody, ProxyContext, TelegramStreamSource};
@@ -84,6 +85,7 @@ pub(super) fn spawn_proxy_with_retry(
         None,
         HhpandaStreamHub::new()?,
         SieutamphimStreamHub::new()?,
+        Source3StreamHub::new()?,
         retry,
     )
 }
@@ -109,6 +111,7 @@ pub(crate) fn spawn_proxy_with_telegram(
         telegram,
         HhpandaStreamHub::new()?,
         SieutamphimStreamHub::new()?,
+        Source3StreamHub::new()?,
         RetryPolicy::default(),
     )
 }
@@ -137,6 +140,7 @@ pub(crate) fn spawn_proxy_with_telegram_and_hhpanda(
         telegram,
         hhpanda,
         SieutamphimStreamHub::new()?,
+        Source3StreamHub::new()?,
         RetryPolicy::default(),
     )
 }
@@ -154,6 +158,7 @@ pub(crate) fn spawn_proxy_with_telegram_and_relays(
     telegram: Option<Arc<dyn TelegramStreamSource>>,
     hhpanda: Arc<HhpandaStreamHub>,
     sieutamphim: Arc<SieutamphimStreamHub>,
+    source3: Arc<Source3StreamHub>,
 ) -> Result<u16, String> {
     spawn_proxy_inner(
         sink,
@@ -165,6 +170,7 @@ pub(crate) fn spawn_proxy_with_telegram_and_relays(
         telegram,
         hhpanda,
         sieutamphim,
+        source3,
         RetryPolicy::default(),
     )
 }
@@ -193,6 +199,7 @@ pub(super) fn spawn_proxy_with_hhpanda_and_retry(
         telegram,
         hhpanda,
         SieutamphimStreamHub::new()?,
+        Source3StreamHub::new()?,
         retry,
     )
 }
@@ -220,6 +227,35 @@ pub(super) fn spawn_proxy_with_sieutamphim_and_retry(
         None,
         HhpandaStreamHub::new()?,
         sieutamphim,
+        Source3StreamHub::new()?,
+        retry,
+    )
+}
+
+/// Test entry point for the Video source 3 relay: injected hub, shrunk retry.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn spawn_proxy_with_source3_and_retry(
+    sink: ErrorSink,
+    drive_base_url: String,
+    tokens: Arc<dyn TokenSource>,
+    upstream_headers_timeout: Duration,
+    upstream_body_idle_timeout: Duration,
+    capability: String,
+    source3: Arc<Source3StreamHub>,
+    retry: RetryPolicy,
+) -> Result<u16, String> {
+    spawn_proxy_inner(
+        sink,
+        drive_base_url,
+        tokens,
+        upstream_headers_timeout,
+        upstream_body_idle_timeout,
+        capability,
+        None,
+        HhpandaStreamHub::new()?,
+        SieutamphimStreamHub::new()?,
+        source3,
         retry,
     )
 }
@@ -235,6 +271,7 @@ fn spawn_proxy_inner(
     telegram: Option<Arc<dyn TelegramStreamSource>>,
     hhpanda: Arc<HhpandaStreamHub>,
     sieutamphim: Arc<SieutamphimStreamHub>,
+    source3: Arc<Source3StreamHub>,
     retry: RetryPolicy,
 ) -> Result<u16, String> {
     // Bind synchronously so the port is live the moment spawn_proxy returns.
@@ -266,6 +303,7 @@ fn spawn_proxy_inner(
         telegram,
         hhpanda,
         sieutamphim,
+        source3,
         telegram_offsets: std::sync::Mutex::new(std::collections::HashMap::new()),
         virtual_caches: std::sync::Mutex::new(std::collections::HashMap::new()),
         retry,
@@ -309,13 +347,13 @@ async fn handle_request(
     request: Request<Incoming>,
     context: Arc<ProxyContext>,
 ) -> Response<ProxyBody> {
-    // HEAD is accepted only by the sieutamphim (`stp/`) relay route; every
-    // other path keeps the GET-only contract and answers 405 exactly as before.
+    // HEAD is accepted by the v2 (`stp/`) and v3 (`source3/`) relay routes;
+    // every other path keeps the GET-only contract and answers 405 as before.
     let is_head = request.method() == Method::HEAD;
-    let stp_head = is_head
+    let relay_head = is_head
         && request.uri().path().starts_with("/stream/")
-        && request.uri().path().contains("/v2/");
-    if request.method() != Method::GET && !stp_head {
+        && (request.uri().path().contains("/v2/") || request.uri().path().contains("/v3/"));
+    if request.method() != Method::GET && !relay_head {
         return message_response(StatusCode::METHOD_NOT_ALLOWED, "only GET is supported");
     }
     // uri().path() already excludes the query string. A stream request must be
@@ -358,6 +396,10 @@ async fn handle_request(
     if let Some(tail) = file_id.strip_prefix("v2/") {
         let range = request.headers().get(header::RANGE).cloned();
         return super::sieutamphim::handle_stp_request(&context, tail, range, is_head).await;
+    }
+    if let Some(tail) = file_id.strip_prefix("v3/") {
+        let range = request.headers().get(header::RANGE).cloned();
+        return super::source3::handle_source3_request(&context, tail, range, is_head).await;
     }
     if is_head {
         return message_response(StatusCode::METHOD_NOT_ALLOWED, "only GET is supported");

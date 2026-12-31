@@ -7,6 +7,7 @@ import {
 import type { RootFolder } from "../../utils/rootFolders";
 import { HHPANDA_ROOT_ID, HHPANDA_ROOT_NAME } from "../../utils/hhpandaRoot";
 import { STP_ROOT_ID, STP_ROOT_NAME } from "../../utils/sieutamphimRoot";
+import { SOURCE3_ROOT_ID, SOURCE3_ROOT_NAME } from "../../utils/source3Root";
 import { SPORTS_ROOT_ID, SPORTS_ROOT_NAME } from "../../utils/sportsRoot";
 
 export type NavHistoryEntry = { id: string; name: string };
@@ -37,7 +38,9 @@ export function buildFallbackNavTarget(
           ? STP_ROOT_NAME
           : primaryId === SPORTS_ROOT_ID
             ? SPORTS_ROOT_NAME
-            : MY_DRIVE_TAB,
+            : primaryId === SOURCE3_ROOT_ID
+              ? SOURCE3_ROOT_NAME
+              : MY_DRIVE_TAB,
   };
 }
 
@@ -169,7 +172,9 @@ export function computeNavResume(input: NavResumeInput): NavTarget {
             ? STP_ROOT_NAME
             : primaryId === SPORTS_ROOT_ID
               ? SPORTS_ROOT_NAME
-              : MY_DRIVE_TAB
+              : primaryId === SOURCE3_ROOT_ID
+                ? SOURCE3_ROOT_NAME
+                : MY_DRIVE_TAB
         : savedName,
     history: savedHistory.filter((entry) => entry.id !== VIRTUAL_ROOT_ID),
   };

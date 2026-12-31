@@ -1,0 +1,18 @@
+<!doctype html><html><body>
+<div id="rp-player"></div>
+<script>
+  const playerOptions = {
+    subtitles: [{"name":"vie","type":"local","url":"/video/id-a/subtitle/vie.vtt","code":"vie"}],
+    enableSignedUrl: false,
+    signedMasterUrl: "",
+    segmentCdnHosts: ["cdn-a.invalid"]
+  };
+  const baseUrl = "https://embed-a.invalid";
+  const videoHash = "id-a-00000000000000000000000000000000";
+  let playerSource = playerOptions.signedMasterUrl;
+  if (!playerOptions.enableSignedUrl || !playerSource) {
+    playerSource = baseUrl + '/stream/' + videoHash + '/master.m3u8';
+  }
+  window.videoSrc = playerSource;
+</script>
+</body></html>

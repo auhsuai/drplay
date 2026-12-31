@@ -281,7 +281,8 @@
     "source_sieutamphim": "Nguồn video 2",
     "source_sports": "Thể thao",
     "service_unavailable": "Dịch vụ này không khả dụng",
-    "needs_login": "Cần đăng nhập"
+    "needs_login": "Cần đăng nhập",
+    "source_source3": "Nguồn video 3"
   },
   "liked_songs": {
     "title": "Đã thích",
@@ -1486,5 +1487,32 @@
     "disable_confirm_body": "Nguồn video 1 sẽ bị ẩn cho đến khi nhập lại mã truy cập.",
     "disable_confirm_ok": "Tắt",
     "disable_confirm_cancel": "Hủy"
+  },
+  "source3": {
+    "loading": "Đang tải Nguồn video 3…",
+    "load_failed": "Không thể tải Nguồn video 3. Vui lòng thử lại.",
+    "show_unopenable": "Không thể mở chương trình này vì dữ liệu nguồn đã lưu chưa đầy đủ hoặc không còn khả dụng.",
+    "show_open_failed": "Không thể mở chương trình này. Hãy làm mới Nguồn video 3 rồi thử lại.",
+    "refresh": "Làm mới Nguồn video 3",
+    "refreshing": "Đang làm mới Nguồn video 3…",
+    "badge": {
+      "new_episode": "Mới",
+      "new_count": "{{count}} mới",
+      "new_count_one": "{{count}} mới",
+      "new_count_other": "{{count}} mới"
+    },
+    "search": {
+      "heading": "Nguồn video 3",
+      "loading": "Đang tìm trên Nguồn video 3…",
+      "empty": "Không tìm thấy trên Nguồn video 3.",
+      "error": "Không thể tìm kiếm Nguồn video 3. Vui lòng thử lại."
+    },
+    "playback": {
+      "unavailable": "Không thể phát tập Nguồn video 3 này.",
+      "gate_disabled": "Nguồn video 3 đang tắt.",
+      "network_error": "Lỗi mạng Nguồn video 3. Vui lòng thử lại.",
+      "proxy_failed": "Không thể khởi động proxy phát trực tuyến cho Nguồn video 3.",
+      "playback_failed": "Không thể phát tập Nguồn video 3 này. Vui lòng thử lại."
+    }
   }
 }

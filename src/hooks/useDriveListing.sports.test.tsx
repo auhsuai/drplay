@@ -97,7 +97,9 @@ describe("useDriveListing sports root", () => {
     await waitFor(() => {
       expect(
         view.result.current.items.map((item) => item.id).sort(),
-      ).toEqual(["hhpanda", "root-A", "sports", "sieutamphim"].sort());
+      ).toEqual(
+        ["hhpanda", "root-A", "sports", "sieutamphim", "source3"].sort(),
+      );
     });
     const sports = view.result.current.items.find(
       (item) => item.id === SPORTS_ROOT_ID,

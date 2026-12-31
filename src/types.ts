@@ -63,6 +63,19 @@ export type TrackStpMeta = {
   isNew?: boolean | undefined;
 };
 
+/** Video source 3 episode metadata carried onto the synthetic Track (Slice M3). */
+export type TrackSource3Meta = {
+  /** Opaque Rust-side show ID (`vs3_` + 24 hex). */
+  showId: string;
+  /** Opaque Rust-side episode choice ID (`ve3_` + 24 hex). */
+  episodeId: string;
+  epKey: string;
+  serverKey: string;
+  serverLabel: string;
+  /** Optional localhost subtitle URL from open_stream (never a raw URL). */
+  subtitle?: string | undefined;
+};
+
 export type Track = {
   id: string;
   title: string;
@@ -122,6 +135,8 @@ export type Track = {
   hhpanda?: TrackHhpandaMeta | undefined;
   /** Present on virtual SieuTamPhim episode items (Slice S3+). */
   stp?: TrackStpMeta | undefined;
+  /** Present on virtual Video source 3 episode items (Slice M3). */
+  source3?: TrackSource3Meta | undefined;
   /** Legacy record could not be mapped to a Rust registry ID. */
   sourceUnavailable?: boolean | undefined;
   restoreTime?: number;
@@ -177,7 +192,7 @@ export type DriveItem = {
   hhpandaNewCount?: number | undefined;
   /** Count of unseen new SieuTamPhim episodes on a show folder row (badge only). */
   stpNewCount?: number | undefined;
-  /** Local cover URL for show folders (drplay protocol `/v1-cover` or `/v2-cover`). */
+  /** Local cover URL for show folders (drplay protocol `/v1-cover`, `/v2-cover` or `/v3-cover`). */
   coverUrl?: string | undefined;
   /** Sports root flat match row (display-only; rendered by SportsMatchCard). */
   sportsMatch?: SportsFixtureRow | undefined;

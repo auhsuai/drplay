@@ -11,11 +11,19 @@ export function isCanonicalOpaqueId(id: string, prefix: string): boolean {
 }
 
 export function isLegacyFallbackId(id: string): boolean {
-  if (!/^(vs1|vs2|ve1)_/.test(id)) return false;
+  if (!/^(vs1|vs2|vs3|ve1|ve3)_/.test(id)) return false;
   const prefix = id.slice(0, id.indexOf("_"));
   return !isCanonicalOpaqueId(id, prefix);
 }
 
 export function isCanonicalStpShowId(id: string): boolean {
   return isCanonicalOpaqueId(id, "vs2");
+}
+
+export function isCanonicalSource3ShowId(id: string): boolean {
+  return isCanonicalOpaqueId(id, "vs3");
+}
+
+export function isCanonicalSource3EpisodeId(id: string): boolean {
+  return isCanonicalOpaqueId(id, "ve3");
 }

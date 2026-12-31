@@ -5,6 +5,7 @@ import type { SearchMode } from "../../../hooks/useDriveSearch";
 import type { useBulkDownload } from "../../../hooks/useBulkDownload";
 import type { HhpandaListingRefreshState } from "../../../hooks/useHhpandaListingRefresh";
 import type { StpListingRefreshState } from "../../../hooks/useSieutamphimListingRefresh";
+import type { Source3ListingRefreshState } from "../../../hooks/useSource3ListingRefresh";
 import type { SportsListingRefreshState } from "../../../hooks/useSportsListingRefresh";
 import { TopNavigationBar } from "./TopNavigationBar";
 import { SelectionToolbar } from "./SelectionToolbar";
@@ -54,6 +55,7 @@ interface MainHeaderChromeProps {
   isSearchActive: boolean;
   hhpandaRefresh?: HhpandaListingRefreshState | undefined;
   stpRefresh?: StpListingRefreshState | undefined;
+  source3Refresh?: Source3ListingRefreshState | undefined;
   sportsRefresh?: SportsListingRefreshState | undefined;
   sportsRootActive?: boolean | undefined;
   sportsMatchActive?: boolean | undefined;
@@ -94,6 +96,7 @@ export function MainHeaderChrome({
   isSearchActive,
   hhpandaRefresh,
   stpRefresh,
+  source3Refresh,
   sportsRefresh,
   sportsRootActive = false,
   sportsMatchActive = false,
@@ -199,6 +202,7 @@ export function MainHeaderChrome({
                 onSortChange={headerOnSortChange}
                 hhpandaRefresh={isSearchActive ? undefined : hhpandaRefresh}
                 stpRefresh={isSearchActive ? undefined : stpRefresh}
+                source3Refresh={isSearchActive ? undefined : source3Refresh}
               />
             )}
           </>

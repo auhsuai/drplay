@@ -21,6 +21,10 @@ import type {
   PlaylistRow,
   RecentTrackRow,
   SkipSegmentRow,
+  Source3EpisodeRow,
+  Source3ServerRow,
+  Source3ShowRow,
+  Source3SyncStateRow,
   StpEpisodeRow,
   StpShowRow,
   StpSyncStateRow,
@@ -66,6 +70,10 @@ export class DriveDatabase extends Dexie {
   stpShows!: Table<StpShowRow, [string, string]>; // (schema v21)
   stpEpisodes!: Table<StpEpisodeRow, [string, string, string]>; // (schema v21)
   stpSync!: Table<StpSyncStateRow, [string, string]>; // (schema v21)
+  source3Shows!: Table<Source3ShowRow, [string, string]>; // (schema v26)
+  source3Servers!: Table<Source3ServerRow, [string, string, string]>; // (schema v26)
+  source3Episodes!: Table<Source3EpisodeRow, [string, string, string, string]>; // (schema v26)
+  source3Sync!: Table<Source3SyncStateRow, [string, string]>; // (schema v26)
   sportsFixtures!: Table<SportsFixtureRow, [string, string]>; // (schema v22)
   sportsSync!: Table<SportsSyncStateRow, [string, string]>; // (schema v22)
   errorLogs!: Table<ErrorLogEntry, string>; // Primary key is 'id', index on 'ts'
@@ -440,6 +448,18 @@ export class DriveDatabase extends Dexie {
       .upgrade(async (tx) => {
         await repairLegacyFallbackIds(tx);
       });
+
+    // Version 26 adds the Video source 3 cache (show/server/episode rows and
+    // refresh state). Plain add: no existing table is touched and there is
+    // nothing to copy.
+    this.version(26).stores({
+      source3Shows: "[accountId+slug], accountId",
+      source3Servers:
+        "[accountId+showSlug+serverKey], [accountId+showSlug], accountId",
+      source3Episodes:
+        "[accountId+showSlug+serverKey+epKey], [accountId+showSlug+serverKey], [accountId+showSlug], accountId",
+      source3Sync: "[accountId+scope], accountId",
+    });
 
     // Bind the public table names to the new compound-key tables so app code
     // (history.ts / favorites.ts) keeps talking to db.recentTracks etc.

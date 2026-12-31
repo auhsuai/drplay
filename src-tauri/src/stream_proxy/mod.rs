@@ -21,6 +21,7 @@ mod hhpanda;
 mod response;
 pub(crate) mod server;
 mod sieutamphim;
+mod source3;
 mod telegram;
 mod timing;
 mod types;
@@ -31,6 +32,8 @@ pub use hhpanda::HhpandaStreamHandle;
 pub(crate) use hhpanda::HhpandaStreamHub;
 pub(crate) use sieutamphim::SieutamphimStreamHub;
 pub use sieutamphim::StpStreamHandle;
+pub use source3::Source3StreamHandle;
+pub(crate) use source3::Source3StreamHub;
 
 // The credential policy for one upstream hop is shared with the download
 // transport (src/file_download.rs): both follow redirects manually, and both
@@ -313,6 +316,8 @@ struct StartedProxy {
     hhpanda: Arc<HhpandaStreamHub>,
     /// sieutamphim relay session hub shared with the running server.
     sieutamphim: Arc<SieutamphimStreamHub>,
+    /// Video source 3 relay session hub shared with the running server.
+    source3: Arc<Source3StreamHub>,
 }
 
 /// Serialized shape of `stream_proxy_start`: the frontend needs the capability
@@ -376,6 +381,8 @@ pub async fn stream_proxy_start(app: tauri::AppHandle) -> Result<StreamProxyInfo
         HhpandaStreamHub::new().map_err(|error| crate::log_redaction::redact_text(&error))?;
     let sieutamphim =
         SieutamphimStreamHub::new().map_err(|error| crate::log_redaction::redact_text(&error))?;
+    let source3 =
+        Source3StreamHub::new().map_err(|error| crate::log_redaction::redact_text(&error))?;
     let port = server::spawn_proxy_with_telegram_and_relays(
         sink,
         DRIVE_BASE_URL.to_string(),
@@ -389,6 +396,7 @@ pub async fn stream_proxy_start(app: tauri::AppHandle) -> Result<StreamProxyInfo
         telegram,
         Arc::clone(&hhpanda),
         Arc::clone(&sieutamphim),
+        Arc::clone(&source3),
     )
     .map_err(|error| crate::log_redaction::redact_text(&error))?;
     *guard = Some(StartedProxy {
@@ -397,6 +405,7 @@ pub async fn stream_proxy_start(app: tauri::AppHandle) -> Result<StreamProxyInfo
         tokens,
         hhpanda,
         sieutamphim,
+        source3,
     });
     log::info!("[stream-proxy] started on 127.0.0.1:{port}");
     Ok(StreamProxyInfo { port, capability })
@@ -616,6 +625,76 @@ fn sieutamphim_session_id_from_url(url: &str) -> Option<&str> {
     }
 }
 
+pub(crate) fn lookup_source3_episode_for_open_stream(
+    episode_id: &str,
+) -> Result<crate::source_registry::Source3EpisodeRecord, String> {
+    match crate::source_registry::source3_episode_lookup(episode_id) {
+        Ok(record) => Ok(record),
+        Err(crate::source_registry::LookupError::InvalidIdFormat) => {
+            Err("invalid_id_format [episode_id] legacy or malformed episode id".to_string())
+        }
+        Err(crate::source_registry::LookupError::UnknownId) => {
+            Err("unknown_episode_id [episode_id] episode not in registry".to_string())
+        }
+        Err(crate::source_registry::LookupError::RegistryUnavailable) => {
+            Err("registry_unavailable [registry] registry unavailable".to_string())
+        }
+    }
+}
+
+/// Opens a Video source 3 relay session from a validated opaque `ve3_` id.
+#[tauri::command]
+pub async fn video_source_3_open_stream(
+    app: tauri::AppHandle,
+    episode_id: String,
+) -> Result<Source3StreamHandle, String> {
+    let record = lookup_source3_episode_for_open_stream(&episode_id)?;
+    let state = proxy_state(&app);
+    let (port, capability, hub) = {
+        let guard = lock_state(&state)?;
+        let started = guard
+            .as_ref()
+            .ok_or_else(|| "stream proxy is not started".to_string())?;
+        (
+            started.port,
+            started.capability.clone(),
+            Arc::clone(&started.source3),
+        )
+    };
+    hub.open_stream(&record, port, &capability)
+        .await
+        .map_err(|error| {
+            let clean = crate::log_redaction::redact_text(&error);
+            log::warn!("[video-source-3] open_stream failed: {clean}");
+            clean
+        })
+}
+
+/// Releases a Video source 3 relay session identified by the handle URL.
+#[tauri::command]
+pub fn video_source_3_close_stream(app: tauri::AppHandle, url: String) -> Result<bool, String> {
+    let Some(sid) = source3_session_id_from_url(&url) else {
+        return Ok(false);
+    };
+    let state = proxy_state(&app);
+    let guard = lock_state(&state)?;
+    let Some(started) = guard.as_ref() else {
+        return Ok(false);
+    };
+    Ok(started.source3.close_session(sid))
+}
+
+/// Extracts `{sid}` from `http://127.0.0.1:{port}/stream/{capability}/v3/{sid}/...`.
+pub(crate) fn source3_session_id_from_url(url: &str) -> Option<&str> {
+    let (_, tail) = url.split_once("/v3/")?;
+    let sid = tail.split('/').next()?;
+    if sid.is_empty() {
+        None
+    } else {
+        Some(sid)
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -630,3 +709,7 @@ mod hhpanda_tests;
 
 #[cfg(test)]
 mod sieutamphim_tests;
+#[cfg(test)]
+mod source3_integration_tests;
+#[cfg(test)]
+mod source3_tests;

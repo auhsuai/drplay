@@ -10,6 +10,7 @@ import {
   isHhpandaSyntheticId,
   isHhpandaTrack,
 } from "../../../utils/hhpandaRoot";
+import { isSource3Item, isSource3Track } from "../../../utils/source3Root";
 import { MENU_ITEM_BASE_CLASS } from "./constants";
 import { MoreMenuItem } from "./MoreMenuItem";
 
@@ -44,7 +45,8 @@ export function CopyLinkMenuItem({
   // Synthetic HHPanda ids have no Drive web link to share.
   if (
     isHhpandaSyntheticId(fileId) ||
-    (track !== undefined && isHhpandaTrack(track))
+    isSource3Item({ id: fileId }) ||
+    (track !== undefined && (isHhpandaTrack(track) || isSource3Track(track)))
   ) {
     return null;
   }

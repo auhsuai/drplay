@@ -49,7 +49,8 @@ function isHhpandaFolderId(folderId: string): boolean {
     root !== undefined &&
     (rootSource(root) === "hhpanda" ||
       rootSource(root) === "sieutamphim" ||
-      rootSource(root) === "sports")
+      rootSource(root) === "sports" ||
+      rootSource(root) === "source3")
   );
 }
 
@@ -84,7 +85,8 @@ function selectableRootFolders(ownDriveOnly: boolean): RootFolder[] {
       rootSource(root) === "telegram" ||
       rootSource(root) === "hhpanda" ||
       rootSource(root) === "sieutamphim" ||
-      rootSource(root) === "sports"
+      rootSource(root) === "sports" ||
+      rootSource(root) === "source3"
     ) {
       return false;
     }

@@ -4,6 +4,9 @@ import type {
   DriveFile,
   HhpandaEpisodeRow,
   HhpandaShowRow,
+  Source3EpisodeRow,
+  Source3ServerRow,
+  Source3ShowRow,
   SportsFixtureRow,
   StpEpisodeRow,
   StpShowRow,
@@ -26,6 +29,27 @@ import {
 } from "../utils/hhpandaIndex";
 import { cacheHhpandaCoversForShows } from "../utils/hhpandaCovers";
 import { cacheStpCoversForShows } from "../utils/sieutamphimCovers";
+import { cacheSource3CoversForShows } from "../utils/source3Covers";
+import {
+  getSource3Show,
+  getSource3SyncState,
+  listSource3ServerEpisodes,
+  listSource3Servers,
+  listSource3Shows,
+  source3ShowScope,
+  SOURCE3_SHOWS_SCOPE,
+} from "../utils/source3Index";
+import {
+  source3EpisodeDisplays,
+  source3EpisodeToDriveItem,
+  source3ServerToDriveItem,
+  source3ShowToDriveItem,
+} from "../utils/source3Mapping";
+import {
+  parseSource3ServerFolderId,
+  parseSource3ShowFolderId,
+  SOURCE3_ROOT_ID,
+} from "../utils/source3Root";
 import {
   clearStpEpisodesNew,
   countStpNewEpisodesByShow,
@@ -307,6 +331,16 @@ export function useDriveListing({
     (currentFolderId === STP_ROOT_ID ||
       (currentRoot !== undefined &&
         rootSource(currentRoot) === "sieutamphim"));
+  const source3ShowId = hhpandaGateEnabled
+    ? parseSource3ShowFolderId(currentFolderId)
+    : null;
+  const source3ServerRef = hhpandaGateEnabled
+    ? parseSource3ServerFolderId(currentFolderId)
+    : null;
+  const isSource3Root =
+    hhpandaGateEnabled &&
+    (currentFolderId === SOURCE3_ROOT_ID ||
+      (currentRoot !== undefined && rootSource(currentRoot) === "source3"));
   const sportsSort = useSyncExternalStore(
     subscribeSportsSort,
     getSportsSort,
@@ -442,6 +476,29 @@ export function useDriveListing({
     | {
         email: string;
         folderId: string;
+        kind: "source3-shows";
+        rows: Source3ShowRow[];
+        synced: boolean;
+      }
+    | {
+        email: string;
+        folderId: string;
+        kind: "source3-servers";
+        rows: Source3ServerRow[];
+        show: Source3ShowRow | undefined;
+        synced: boolean;
+      }
+    | {
+        email: string;
+        folderId: string;
+        kind: "source3-episodes";
+        rows: Source3EpisodeRow[];
+        show: Source3ShowRow | undefined;
+        synced: boolean;
+      }
+    | {
+        email: string;
+        folderId: string;
         kind: "sports-fixtures";
         rows: SportsFixtureRow[];
         synced: boolean;
@@ -461,9 +518,15 @@ export function useDriveListing({
                 ? "stp-shows"
                 : stpShowSlug !== null
                   ? "stp-episodes"
-                  : isSportsRoot
-                    ? "sports-fixtures"
-                    : isTelegramTopic
+                  : isSource3Root
+                    ? "source3-shows"
+                    : source3ShowId !== null
+                      ? "source3-servers"
+                      : source3ServerRef !== null
+                        ? "source3-episodes"
+                        : isSportsRoot
+                          ? "sports-fixtures"
+                          : isTelegramTopic
                       ? "telegram-topic"
                       : isTelegramRoot
                         ? telegramPeerId === undefined
@@ -624,6 +687,88 @@ export function useDriveListing({
         };
       }
     }
+    if (isSource3Root) {
+      try {
+        const [rows, sync] = await Promise.all([
+          listSource3Shows(accountEmail),
+          getSource3SyncState(accountEmail, SOURCE3_SHOWS_SCOPE),
+        ]);
+        return {
+          email: accountEmail,
+          folderId: currentFolderId,
+          kind: "source3-shows",
+          rows,
+          synced: sync !== null,
+        };
+      } catch {
+        return {
+          email: accountEmail,
+          folderId: currentFolderId,
+          kind: "source3-shows",
+          rows: [] as Source3ShowRow[],
+          synced: false,
+        };
+      }
+    }
+    if (source3ShowId !== null) {
+      try {
+        const [rows, sync, show] = await Promise.all([
+          listSource3Servers(accountEmail, source3ShowId),
+          getSource3SyncState(accountEmail, source3ShowScope(source3ShowId)),
+          getSource3Show(accountEmail, source3ShowId),
+        ]);
+        return {
+          email: accountEmail,
+          folderId: currentFolderId,
+          kind: "source3-servers",
+          rows,
+          show: show ?? undefined,
+          synced: sync !== null,
+        };
+      } catch {
+        return {
+          email: accountEmail,
+          folderId: currentFolderId,
+          kind: "source3-servers",
+          rows: [] as Source3ServerRow[],
+          show: undefined,
+          synced: false,
+        };
+      }
+    }
+    if (source3ServerRef !== null) {
+      try {
+        const [rows, sync, show] = await Promise.all([
+          listSource3ServerEpisodes(
+            accountEmail,
+            source3ServerRef.showId,
+            source3ServerRef.serverKey,
+          ),
+          getSource3SyncState(
+            accountEmail,
+            source3ShowScope(source3ServerRef.showId),
+          ),
+          getSource3Show(accountEmail, source3ServerRef.showId),
+        ]);
+        return {
+          email: accountEmail,
+          folderId: currentFolderId,
+          kind: "source3-episodes",
+          rows,
+          show: show ?? undefined,
+          synced: sync !== null,
+        };
+      } catch {
+        return {
+          email: accountEmail,
+          folderId: currentFolderId,
+          kind: "source3-episodes",
+          rows: [] as Source3EpisodeRow[],
+          show: undefined,
+          synced: false,
+        };
+      }
+    }
     if (isTelegramTopic && topicPeerId !== null && topicId !== null) {
       const [rows, topic, manifests] = await Promise.all([
         listTelegramTopicTracks(accountEmail, topicPeerId, topicId),
@@ -696,6 +841,9 @@ export function useDriveListing({
     hhpandaShowSlug,
     isStpRoot,
     stpShowSlug,
+    isSource3Root,
+    source3ShowId,
+    source3ServerRef,
     isSportsRoot,
     isSportsPlaceholder,
     hhpandaGateEnabled,
@@ -726,7 +874,10 @@ export function useDriveListing({
     (settled.kind === "hhpanda-shows" ||
       settled.kind === "hhpanda-episodes" ||
       settled.kind === "stp-shows" ||
-      settled.kind === "stp-episodes") &&
+      settled.kind === "stp-episodes" ||
+      settled.kind === "source3-shows" ||
+      settled.kind === "source3-servers" ||
+      settled.kind === "source3-episodes") &&
     settled.rows.length === 0 &&
     !settled.synced;
   const isListingPending =
@@ -828,6 +979,36 @@ export function useDriveListing({
     void cacheStpCoversForShows(accountEmail, rows);
   }, [accountEmail, hhpandaGateEnabled, currentFolderId, settled]);
 
+  // Source 3 root/show/server background cover fill, keyed by folder + slug
+  // list so a persisted coverPath re-emit does not rewalk the same rows.
+  const source3CoverQueueKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!hhpandaGateEnabled) {
+      source3CoverQueueKeyRef.current = null;
+      return;
+    }
+    let rows: Source3ShowRow[];
+    let folderKey: string;
+    if (settled?.kind === "source3-shows" && settled.rows.length > 0) {
+      rows = settled.rows;
+      folderKey = `shows:${currentFolderId}`;
+    } else if (
+      (settled?.kind === "source3-servers" ||
+        settled?.kind === "source3-episodes") &&
+      settled.show !== undefined
+    ) {
+      rows = [settled.show];
+      folderKey = `show:${currentFolderId}:${settled.show.slug}`;
+    } else {
+      source3CoverQueueKeyRef.current = null;
+      return;
+    }
+    const key = `${accountEmail}|${folderKey}|${rows.map((row) => row.slug).join(",")}`;
+    if (source3CoverQueueKeyRef.current === key) return;
+    source3CoverQueueKeyRef.current = key;
+    void cacheSource3CoversForShows(accountEmail, rows);
+  }, [accountEmail, hhpandaGateEnabled, currentFolderId, settled]);
+
   // Items memo: maps rows to DriveItems; the O(n log n) sort runs below on
   // the same memo so a dbFiles change re-maps + re-sorts once.
   const items = useMemo(() => {
@@ -900,6 +1081,36 @@ export function useDriveListing({
         settled.show?.title.trim() || currentFolderName || stpShowSlug;
       return groupStpEpisodeRows(settled.rows).map((display) =>
         stpEpisodeToDriveItem(display, currentFolderId, showTitle),
+      );
+    }
+    if (isSource3Root) {
+      if (settled?.kind !== "source3-shows") return [];
+      const showItems = settled.rows.map((row) => source3ShowToDriveItem(row));
+      return sortDriveItems(
+        showItems,
+        sortOption,
+        SORT_COLLATOR,
+        cachedTitle,
+        pinnedIds,
+      );
+    }
+    if (source3ShowId !== null) {
+      if (settled?.kind !== "source3-servers") return [];
+      const serverItems = settled.rows.map((row) =>
+        source3ServerToDriveItem(row),
+      );
+      return sortDriveItems(
+        serverItems,
+        sortOption,
+        SORT_COLLATOR,
+        cachedTitle,
+        pinnedIds,
+      );
+    }
+    if (source3ServerRef !== null) {
+      if (settled?.kind !== "source3-episodes") return [];
+      return source3EpisodeDisplays(settled.rows).map((display) =>
+        source3EpisodeToDriveItem(display, currentFolderId, currentFolderName),
       );
     }
     if (isSportsRoot) {
@@ -1077,6 +1288,9 @@ export function useDriveListing({
     hhpandaShowSlug,
     isStpRoot,
     stpShowSlug,
+    isSource3Root,
+    source3ShowId,
+    source3ServerRef,
     isSportsRoot,
     sportsSort,
   ]);

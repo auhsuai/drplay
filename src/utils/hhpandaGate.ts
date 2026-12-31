@@ -7,6 +7,7 @@ import {
 } from "./storageKeys";
 import { STP_ROOT_SOURCE } from "./sieutamphimRoot";
 import { SPORTS_ROOT_SOURCE } from "./sportsRoot";
+import { SOURCE3_ROOT_SOURCE } from "./source3Root";
 
 // Mirrors `HHPANDA_GATE_SHORTCUT_EVENT` in src-tauri/src/hhpanda_gate.rs.
 export const HHPANDA_GATE_SHORTCUT_EVENT = "source-gate-shortcut";
@@ -114,7 +115,8 @@ export function isRootAllowedByHhpandaGate(root: { source?: string }): boolean {
   if (
     root.source === HHPANDA_ROOT_SOURCE ||
     root.source === STP_ROOT_SOURCE ||
-    root.source === SPORTS_ROOT_SOURCE
+    root.source === SPORTS_ROOT_SOURCE ||
+    root.source === SOURCE3_ROOT_SOURCE
   ) {
     return isHhpandaGateEnabled();
   }

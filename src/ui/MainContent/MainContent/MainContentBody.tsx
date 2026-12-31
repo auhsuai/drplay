@@ -23,9 +23,11 @@ import {
 import { TelegramScanStatus } from "../components/TelegramScanStatus";
 import { HhpandaListingStatus } from "../components/HhpandaListingStatus";
 import { SieutamphimListingStatus } from "../components/SieutamphimListingStatus";
+import { Source3ListingStatus } from "../components/Source3ListingStatus";
 import { SportsListingStatus } from "../components/SportsListingStatus";
 import type { HhpandaListingRefreshState } from "../../../hooks/useHhpandaListingRefresh";
 import type { StpListingRefreshState } from "../../../hooks/useSieutamphimListingRefresh";
+import type { Source3ListingRefreshState } from "../../../hooks/useSource3ListingRefresh";
 import type { SportsListingRefreshState } from "../../../hooks/useSportsListingRefresh";
 import { useHhpandaGateEnabled } from "../../../hooks/useHhpandaGateEnabled";
 import {
@@ -42,6 +44,9 @@ import type { HhpandaShowSummary } from "../../../utils/hhpandaApi";
 import { SieutamphimSearchSection } from "../components/SieutamphimSearchSection";
 import type { StpSearchState } from "../../../hooks/useSieutamphimSearch";
 import type { StpShowSummary } from "../../../utils/sieutamphimApi";
+import { Source3SearchSection } from "../components/Source3SearchSection";
+import type { Source3SearchState } from "../../../hooks/useSource3Search";
+import type { Source3ShowSummary } from "../../../utils/source3Api";
 import { PaginationControls } from "../components/PaginationControls";
 import { SkeletonRowList } from "../../components/Skeleton";
 import { SkeletonTransition } from "../../components/SkeletonTransition";
@@ -91,8 +96,11 @@ interface MainContentBodyProps {
   onHhpandaShowSelect: (show: HhpandaShowSummary) => void;
   stpSearch: StpSearchState;
   onStpShowSelect: (show: StpShowSummary) => void;
+  source3Search: Source3SearchState;
+  onSource3ShowSelect: (show: Source3ShowSummary) => void;
   hhpandaRefresh?: HhpandaListingRefreshState | undefined;
   stpRefresh?: StpListingRefreshState | undefined;
+  source3Refresh?: Source3ListingRefreshState | undefined;
   sportsRefresh?: SportsListingRefreshState | undefined;
   onPlay: (track: Track, contextQueue?: Track[]) => void;
   onOpenFolder: (id: string, name: string) => void;
@@ -140,8 +148,11 @@ export function MainContentBody({
   onHhpandaShowSelect,
   stpSearch,
   onStpShowSelect,
+  source3Search,
+  onSource3ShowSelect,
   hhpandaRefresh,
   stpRefresh,
+  source3Refresh,
   sportsRefresh,
   onPlay,
   onOpenFolder,
@@ -392,6 +403,10 @@ export function MainContentBody({
     stpSearch.status === "loading" ||
     stpSearch.status === "error" ||
     (stpSearch.status === "success" && stpSearch.items.length > 0);
+  const hasSource3Search =
+    source3Search.status === "loading" ||
+    source3Search.status === "error" ||
+    (source3Search.status === "success" && source3Search.items.length > 0);
   // Transition identity for the content area. Folder view keys on the folder;
   // the active search view keys on the visible result generation (trimmed
   // query + mode + sort + ordered ids) so results appearing/replacing replay
@@ -442,7 +457,8 @@ export function MainContentBody({
       explorer.filteredItems.length +
       (hasOmniboxRow ? 1 : 0) +
       (hasHhpandaSearch ? 1 : 0) +
-      (hasStpSearch ? 1 : 0),
+      (hasStpSearch ? 1 : 0) +
+      (hasSource3Search ? 1 : 0),
     hasSearchQuery,
     listingError,
     isTelegramRoot: telegramScan.isTelegramRoot,
@@ -481,6 +497,10 @@ export function MainContentBody({
           <SieutamphimListingStatus
             currentFolderId={currentFolderId}
             refresh={stpRefresh}
+          />
+          <Source3ListingStatus
+            currentFolderId={currentFolderId}
+            refresh={source3Refresh}
           />
           <SportsListingStatus
             currentFolderId={currentFolderId}
@@ -586,6 +606,12 @@ export function MainContentBody({
                 <SieutamphimSearchSection
                   state={stpSearch}
                   onSelect={onStpShowSelect}
+                />
+              ) : null}
+              {hasSource3Search ? (
+                <Source3SearchSection
+                  state={source3Search}
+                  onSelect={onSource3ShowSelect}
                 />
               ) : null}
               <VirtualizedSongList

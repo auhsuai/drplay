@@ -133,6 +133,7 @@ describe("shared hidden gate for HHPanda + SieuTamPhim", () => {
       "hhpanda",
       "sieutamphim",
       "sports",
+      "source3",
     ]);
     expect(once[2]).toMatchObject({
       name: STP_ROOT_NAME,
@@ -143,6 +144,7 @@ describe("shared hidden gate for HHPanda + SieuTamPhim", () => {
       "hhpanda",
       "sieutamphim",
       "sports",
+      "source3",
     ]);
   });
 

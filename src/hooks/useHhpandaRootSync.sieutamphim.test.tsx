@@ -78,6 +78,7 @@ describe("useHhpandaRootSync shared gate for sieutamphim", () => {
         "hhpanda",
         "sieutamphim",
         "sports",
+        "source3",
       ]);
     });
     act(() => {

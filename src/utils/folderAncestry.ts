@@ -24,6 +24,11 @@ import {
   STP_ROOT_ID,
 } from "./sieutamphimRoot";
 import {
+  parseSource3ServerFolderId,
+  parseSource3ShowFolderId,
+  SOURCE3_ROOT_ID,
+} from "./source3Root";
+import {
   isSportsSyntheticId,
   parseSportsMatchFolderId,
   SPORTS_ROOT_ID,
@@ -214,6 +219,40 @@ export async function resolveFolderAncestry(
     const root = rootFolders.find(
       (candidate) =>
         candidate.id === STP_ROOT_ID || candidate.source === "sieutamphim",
+    );
+    if (root === undefined) return { history: boundary(), complete: false };
+    return {
+      history: isMultiRoot
+        ? [
+            { id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME },
+            { id: root.id, name: root.name },
+          ]
+        : [{ id: root.id, name: root.name }],
+      complete: true,
+    };
+  }
+  const source3ShowId = parseSource3ShowFolderId(folderId);
+  if (source3ShowId !== null) {
+    const root = rootFolders.find(
+      (candidate) =>
+        candidate.id === SOURCE3_ROOT_ID || candidate.source === "source3",
+    );
+    if (root === undefined) return { history: boundary(), complete: false };
+    return {
+      history: isMultiRoot
+        ? [
+            { id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME },
+            { id: root.id, name: root.name },
+          ]
+        : [{ id: root.id, name: root.name }],
+      complete: true,
+    };
+  }
+  const source3Server = parseSource3ServerFolderId(folderId);
+  if (source3Server !== null) {
+    const root = rootFolders.find(
+      (candidate) =>
+        candidate.id === SOURCE3_ROOT_ID || candidate.source === "source3",
     );
     if (root === undefined) return { history: boundary(), complete: false };
     return {
@@ -496,6 +535,30 @@ export function createFolderPathResolver(
         return joinFolderPathSegments([
           ...rootBoundaryHead(rootName),
           stpShowSlug,
+          ...segments.slice().reverse(),
+        ]);
+      }
+      const source3ShowId = parseSource3ShowFolderId(currentId);
+      if (source3ShowId !== null) {
+        const source3Root =
+          rootById.get(SOURCE3_ROOT_ID) ??
+          options.rootFolders.find((root) => root.source === "source3");
+        if (source3Root === undefined) return undefined;
+        const rootName = nonEmptyName(source3Root.name) ?? singleRootLabel;
+        return joinFolderPathSegments([
+          ...rootBoundaryHead(rootName),
+          ...segments.slice().reverse(),
+        ]);
+      }
+      const source3Server = parseSource3ServerFolderId(currentId);
+      if (source3Server !== null) {
+        const source3Root =
+          rootById.get(SOURCE3_ROOT_ID) ??
+          options.rootFolders.find((root) => root.source === "source3");
+        if (source3Root === undefined) return undefined;
+        const rootName = nonEmptyName(source3Root.name) ?? singleRootLabel;
+        return joinFolderPathSegments([
+          ...rootBoundaryHead(rootName),
           ...segments.slice().reverse(),
         ]);
       }

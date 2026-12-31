@@ -1,0 +1,159 @@
+{
+ "success": true,
+ "data": {
+  "movie": {
+   "name": "Thám Tử Đã Chết (Phần 2)",
+   "origin_name": "The Detective Is Already Dead (Season 2)",
+   "poster_url": "https://raw.invalid/posters/vm-show.webp",
+   "thumb_url": "https://raw.invalid/thumbs/vm-show.webp",
+   "slug": "vm-show",
+   "content": "<p>Thám Tử Đã Chết (Phần 2) — The Detective Is Already Dead (Season 2).</p>",
+   "lang": "Vietsub + Lồng Tiếng",
+   "quality": "FHD",
+   "episode_current": "Hoàn Tất (13/13)",
+   "episode_total": 13,
+   "category": [
+    {
+     "name": "Hành Động",
+     "slug": "hanh-dong",
+     "id": 1
+    },
+    {
+     "name": "Hoạt Hình",
+     "slug": "hoat-hinh",
+     "id": 2
+    }
+   ],
+   "country": [
+    {
+     "name": "Nhật Bản",
+     "slug": "nhat-ban",
+     "id": 1
+    }
+   ],
+   "year": 2026,
+   "actor": [
+    "A"
+   ],
+   "director": [
+    "B"
+   ],
+   "time": "26 phút/tập",
+   "tmdb": {
+    "id": 61709,
+    "type": "tv",
+    "season": 1,
+    "vote_average": 7.5,
+    "vote_count": 817
+   },
+   "imdb": {
+    "id": "tt1409055",
+    "vote_average": 8.3,
+    "vote_count": 27881
+   },
+   "tts_subtitle": "https://raw.invalid/subtitles?slug=vm-show"
+  },
+  "episodes": [
+   {
+    "source": "kk",
+    "episodes": [
+     {
+      "server_name": "Vietsub",
+      "server_data": [
+       {
+        "name": "Tập 01",
+        "slug": "tap-01",
+        "filename": "Show - 01",
+        "link_embed": "https://raw.invalid/player/k/1",
+        "link_m3u8": "https://raw.invalid/hls/k/1/index.m3u8"
+       },
+       {
+        "name": "Tập 02",
+        "slug": "tap-02",
+        "filename": "Show - 02",
+        "link_embed": "https://raw.invalid/player/k/2",
+        "link_m3u8": "https://raw.invalid/hls/k/2/index.m3u8"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "source": "nc",
+    "episodes": [
+     {
+      "server_name": "Vietsub #1",
+      "server_data": [
+       {
+        "name": "1",
+        "slug": "tap-1",
+        "filename": "1",
+        "embed": "https://raw.invalid/nc-embed/1",
+        "link_embed": "https://raw.invalid/nc-embed/1",
+        "m3u8": "https://raw.invalid/nc-proxy/1",
+        "link_m3u8": "https://raw.invalid/nc-proxy/1"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "source": "VM",
+    "episodes": [
+     {
+      "server_name": "Vietsub\r\n                        #1",
+      "server_data": [
+       {
+        "name": "1",
+        "slug": "tap-1",
+        "filename": "1",
+        "link_embed": "https://raw.invalid/vm-embed/1",
+        "embed": "https://raw.invalid/vm-embed/1",
+        "subtitle": "https://raw.invalid/vm-vtt/1.vtt",
+        "tts_subtitle": "https://raw.invalid/vm-vtt/1.json"
+       },
+       {
+        "name": "2",
+        "slug": "tap-2",
+        "filename": "2",
+        "link_embed": "https://raw.invalid/vm-embed/2",
+        "embed": "https://raw.invalid/vm-embed/2",
+        "subtitle": "https://raw.invalid/vm-vtt/2.vtt",
+        "tts_subtitle": "https://raw.invalid/vm-vtt/2.json"
+       },
+       {
+        "name": "3",
+        "slug": "tap-3",
+        "filename": "3",
+        "link_embed": "https://raw.invalid/vm-embed/3",
+        "embed": "https://raw.invalid/vm-embed/3",
+        "subtitle": "https://raw.invalid/vm-vtt/3.vtt",
+        "tts_subtitle": "https://raw.invalid/vm-vtt/3.json"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "source": "OF",
+    "episodes": [
+     {
+      "server_name": "Vietsub",
+      "server_data": [
+       {
+        "episode_id": "of1",
+        "name": "1",
+        "slug": "1",
+        "filename": "Tập 1",
+        "link_embed": "https://raw.invalid/of/1",
+        "embed": "https://raw.invalid/of/1",
+        "m3u8": "",
+        "link_m3u8": ""
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}
