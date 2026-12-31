@@ -89,11 +89,11 @@ describe("useDrive init HHPanda root injection", () => {
       "source3",
     ]);
     expect(state.rootFolders[1]).toMatchObject({
-      name: "Video source 1",
+      name: "HHPanda",
       source: "hhpanda",
     });
     expect(state.rootFolders[2]).toMatchObject({
-      name: "Video source 2",
+      name: "SieuTamPhim",
       source: "sieutamphim",
     });
     expect(state.appRootFolder).toBe("root-A");

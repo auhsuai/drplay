@@ -4,7 +4,12 @@ import Dexie from "dexie";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
-import { db, type Source3EpisodeRow, type Source3ServerRow, type Source3ShowRow } from "../db/db";
+import {
+  db,
+  type Source3EpisodeRow,
+  type Source3ServerRow,
+  type Source3ShowRow,
+} from "../db/db";
 import { useDriveListing } from "./useDriveListing";
 import { useDriveStore } from "../store/driveStore";
 import { useAuthStore } from "../store/authStore";
@@ -38,7 +43,9 @@ function showRow(overrides: Partial<Source3ShowRow> = {}): Source3ShowRow {
   };
 }
 
-function serverRow(overrides: Partial<Source3ServerRow> = {}): Source3ServerRow {
+function serverRow(
+  overrides: Partial<Source3ServerRow> = {},
+): Source3ServerRow {
   return {
     accountId: ACCOUNT,
     showSlug: SHOW_ID,
@@ -51,7 +58,9 @@ function serverRow(overrides: Partial<Source3ServerRow> = {}): Source3ServerRow 
   };
 }
 
-function episodeRow(overrides: Partial<Source3EpisodeRow> = {}): Source3EpisodeRow {
+function episodeRow(
+  overrides: Partial<Source3EpisodeRow> = {},
+): Source3EpisodeRow {
   return {
     accountId: ACCOUNT,
     showSlug: SHOW_ID,
@@ -110,7 +119,9 @@ describe("useDriveListing Video source 3", () => {
   it("injects the source3 root only while the gate is on", async () => {
     const view = renderListing(VIRTUAL_ROOT_ID);
     await waitFor(() => {
-      expect(view.result.current.items.map((item) => item.id)).toEqual(["root-A"]);
+      expect(view.result.current.items.map((item) => item.id)).toEqual([
+        "root-A",
+      ]);
     });
     act(() => {
       setHhpandaGateEnabled(true);
@@ -123,7 +134,7 @@ describe("useDriveListing Video source 3", () => {
     expect(
       view.result.current.items.find((item) => item.id === SOURCE3_ROOT_ID),
     ).toMatchObject({
-      title: "Video source 3",
+      title: "Rophim",
       isFolder: true,
       sourceKind: "source3",
       parentId: VIRTUAL_ROOT_ID,
@@ -132,7 +143,9 @@ describe("useDriveListing Video source 3", () => {
       setHhpandaGateEnabled(false);
     });
     await waitFor(() => {
-      expect(view.result.current.items.map((item) => item.id)).toEqual(["root-A"]);
+      expect(view.result.current.items.map((item) => item.id)).toEqual([
+        "root-A",
+      ]);
     });
     view.unmount();
   });
@@ -141,15 +154,34 @@ describe("useDriveListing Video source 3", () => {
     setHhpandaGateEnabled(true);
     act(() => {
       useDriveStore.setState({
-        rootFolders: [{ id: "root-A", name: "Root A" }, buildSource3RootFolder()],
+        rootFolders: [
+          { id: "root-A", name: "Root A" },
+          buildSource3RootFolder(),
+        ],
       });
     });
     await db.source3Shows.bulkPut([
       showRow(),
-      { accountId: ACCOUNT, slug: "vs3_ffffffffffffffffffffffff", title: "Z Show", updatedAt: 1 },
-      { accountId: "other@example.com", slug: "vs3_eeeeeeeeeeeeeeeeeeeeeeee", title: "Other", updatedAt: 1 },
+      {
+        accountId: ACCOUNT,
+        slug: "vs3_ffffffffffffffffffffffff",
+        title: "Z Show",
+        updatedAt: 1,
+      },
+      {
+        accountId: "other@example.com",
+        slug: "vs3_eeeeeeeeeeeeeeeeeeeeeeee",
+        title: "Other",
+        updatedAt: 1,
+      },
     ]);
-    await db.source3Sync.put({ accountId: ACCOUNT, scope: "shows", lastSyncedAt: 1, cursor: null, updatedAt: 1 });
+    await db.source3Sync.put({
+      accountId: ACCOUNT,
+      scope: "shows",
+      lastSyncedAt: 1,
+      cursor: null,
+      updatedAt: 1,
+    });
 
     const rootView = renderListing(SOURCE3_ROOT_ID);
     await waitFor(() => {
@@ -169,7 +201,12 @@ describe("useDriveListing Video source 3", () => {
 
     await db.source3Servers.bulkPut([
       serverRow(),
-      serverRow({ serverKey: "kk:long-tieng", label: "KK - Lồng Tiếng", episodeCount: 98, updatedAt: 2 }),
+      serverRow({
+        serverKey: "kk:long-tieng",
+        label: "KK - Lồng Tiếng",
+        episodeCount: 98,
+        updatedAt: 2,
+      }),
     ]);
     await db.source3Sync.put({
       accountId: ACCOUNT,
@@ -231,7 +268,9 @@ describe("useDriveListing Video source 3", () => {
         },
       },
     });
-    expect(serverView.result.current.items[0]?.trackInfo?.sourceUnavailable).toBeUndefined();
+    expect(
+      serverView.result.current.items[0]?.trackInfo?.sourceUnavailable,
+    ).toBeUndefined();
     serverView.unmount();
   });
 

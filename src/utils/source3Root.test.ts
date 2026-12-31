@@ -53,7 +53,7 @@ describe("source3 virtual root helpers", () => {
       },
     });
     expect(SOURCE3_ROOT_ID).toBe("source3");
-    expect(SOURCE3_ROOT_NAME).toBe("Video source 3");
+    expect(SOURCE3_ROOT_NAME).toBe("Rophim");
     expect(isSource3Root(root)).toBe(true);
     expect(isSource3Root(GOOGLE_ROOT)).toBe(false);
   });
@@ -70,7 +70,9 @@ describe("source3 virtual root helpers", () => {
       showId: SHOW_ID,
       serverKey: "kk:long-tieng",
     });
-    expect(parseSource3ServerFolderId(`source3-server:bad:kk:vietsub`)).toBeNull();
+    expect(
+      parseSource3ServerFolderId(`source3-server:bad:kk:vietsub`),
+    ).toBeNull();
 
     const episodeSynthetic = source3EpisodeId(SHOW_ID, EPISODE_ID);
     expect(episodeSynthetic).toBe(`source3:${SHOW_ID}:${EPISODE_ID}`);
@@ -87,9 +89,9 @@ describe("source3 virtual root helpers", () => {
     expect(
       isSource3SyntheticId(source3ServerFolderId(SHOW_ID, "kk:vietsub")),
     ).toBe(true);
-    expect(
-      isSource3SyntheticId(source3EpisodeId(SHOW_ID, EPISODE_ID)),
-    ).toBe(true);
+    expect(isSource3SyntheticId(source3EpisodeId(SHOW_ID, EPISODE_ID))).toBe(
+      true,
+    );
     expect(isSource3SyntheticId("drive_123")).toBe(false);
     expect(isSource3SyntheticId("")).toBe(false);
 
@@ -135,10 +137,7 @@ describe("source3 virtual root helpers", () => {
       "source3",
     ]);
     const saved = withHhpandaRoot(
-      [
-        GOOGLE_ROOT,
-        { id: "source3", name: "stale", source: "source3" },
-      ],
+      [GOOGLE_ROOT, { id: "source3", name: "stale", source: "source3" }],
       false,
     );
     expect(saved).toEqual([GOOGLE_ROOT]);

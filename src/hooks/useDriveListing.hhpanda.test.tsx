@@ -122,7 +122,7 @@ describe("useDriveListing hhpanda virtual root", () => {
       (item) => item.id === HHPANDA_ROOT_ID,
     );
     expect(hhpanda).toMatchObject({
-      title: "Video source 1",
+      title: "HHPanda",
       isFolder: true,
       sourceKind: "hhpanda",
       parentId: VIRTUAL_ROOT_ID,
@@ -424,8 +424,7 @@ describe("useDriveListing hhpanda virtual root", () => {
     // Already-cached shows never re-invoke the command.
     expect(
       mockedInvoke.mock.calls.filter(
-        (call) =>
-          (call[1] as { id?: string } | undefined)?.id === "dau-pha",
+        (call) => (call[1] as { id?: string } | undefined)?.id === "dau-pha",
       ),
     ).toHaveLength(0);
     view.unmount();

@@ -277,12 +277,12 @@
     "source_google": "Google",
     "source_telegram": "Telegram",
     "source_shared": "Shared with me",
-    "source_hhpanda": "Video source 1",
-    "source_sieutamphim": "Video source 2",
+    "source_hhpanda": "HHPanda",
+    "source_sieutamphim": "SieuTamPhim",
     "source_sports": "Sports",
     "service_unavailable": "This service is unavailable",
     "needs_login": "Needs login",
-    "source_source3": "Video source 3"
+    "source_source3": "Rophim"
   },
   "liked_songs": {
     "title": "Liked",
@@ -720,7 +720,7 @@
     "upload_fab_behavior_free": "Drag",
     "upload_fab_behavior_hidden": "Hidden",
     "media_download_cooldown_section": "Media download delay",
-    "media_download_cooldown_desc": "How long to wait between Video source 1 and Video source 2 episodes. Random waits 20–40 seconds.",
+    "media_download_cooldown_desc": "How long to wait between HHPanda and SieuTamPhim episodes. Random waits 20–40 seconds.",
     "media_download_cooldown_label": "Cooldown between episodes",
     "media_download_cooldown_random": "Random",
     "media_download_cooldown_custom": "Custom",
@@ -1361,10 +1361,10 @@
     }
   },
   "hhpanda": {
-    "loading": "Loading Video source 1…",
-    "load_failed": "Couldn't load Video source 1. Please try again.",
-    "refresh": "Refresh Video source 1",
-    "refreshing": "Refreshing Video source 1…",
+    "loading": "Loading HHPanda…",
+    "load_failed": "Couldn't load HHPanda. Please try again.",
+    "refresh": "Refresh HHPanda",
+    "refreshing": "Refreshing HHPanda…",
     "badge": {
       "new_episode": "New",
       "new_count": "{{count}} new",
@@ -1372,10 +1372,10 @@
       "new_count_other": "{{count}} new"
     },
     "search": {
-      "heading": "Video source 1",
-      "loading": "Searching Video source 1…",
-      "empty": "No results on Video source 1.",
-      "error": "Couldn't search Video source 1. Please try again."
+      "heading": "HHPanda",
+      "loading": "Searching HHPanda…",
+      "empty": "No results on HHPanda.",
+      "error": "Couldn't search HHPanda. Please try again."
     },
     "menu": {
       "source": "Playback source",
@@ -1387,21 +1387,21 @@
       "quality_4k": "4K"
     },
     "playback": {
-      "unavailable": "This Video source 1 episode can't be played.",
-      "gate_disabled": "Video source 1 is turned off.",
-      "quality_unavailable": "No playable Video source 1 stream for this episode.",
-      "network_error": "Video source 1 network error. Please try again.",
-      "proxy_failed": "Couldn't start the local stream proxy for Video source 1.",
-      "playback_failed": "Couldn't play this Video source 1 episode. Please try again."
+      "unavailable": "This HHPanda episode can't be played.",
+      "gate_disabled": "HHPanda is turned off.",
+      "quality_unavailable": "No playable HHPanda stream for this episode.",
+      "network_error": "HHPanda network error. Please try again.",
+      "proxy_failed": "Couldn't start the local stream proxy for HHPanda.",
+      "playback_failed": "Couldn't play this HHPanda episode. Please try again."
     }
   },
   "stp": {
-    "loading": "Loading Video source 2…",
-    "load_failed": "Couldn't load Video source 2. Please try again.",
+    "loading": "Loading SieuTamPhim…",
+    "load_failed": "Couldn't load SieuTamPhim. Please try again.",
     "show_unopenable": "This show can't be opened because its saved source data is incomplete or unavailable.",
-    "show_open_failed": "Couldn't open this show. Refresh Video source 2 and try again.",
-    "refresh": "Refresh Video source 2",
-    "refreshing": "Refreshing Video source 2…",
+    "show_open_failed": "Couldn't open this show. Refresh SieuTamPhim and try again.",
+    "refresh": "Refresh SieuTamPhim",
+    "refreshing": "Refreshing SieuTamPhim…",
     "badge": {
       "new_episode": "New",
       "new_count": "{{count}} new",
@@ -1409,10 +1409,10 @@
       "new_count_other": "{{count}} new"
     },
     "search": {
-      "heading": "Video source 2",
-      "loading": "Searching Video source 2…",
-      "empty": "No results on Video source 2.",
-      "error": "Couldn't search Video source 2. Please try again."
+      "heading": "SieuTamPhim",
+      "loading": "Searching SieuTamPhim…",
+      "empty": "No results on SieuTamPhim.",
+      "error": "Couldn't search SieuTamPhim. Please try again."
     },
     "menu": {
       "source": "Playback source",
@@ -1422,15 +1422,15 @@
       "quality_360": "360p"
     },
     "playback": {
-      "unavailable": "This Video source 2 episode can't be played.",
-      "gate_disabled": "Video source 2 is turned off.",
-      "quality_unavailable": "No playable Video source 2 stream at that quality for this episode.",
-      "server_unavailable": "Video source 2 servers are unavailable for this episode.",
-      "base_url_unavailable": "Couldn't reach the Video source 2 site.",
-      "resolve_failed": "Couldn't resolve this Video source 2 episode.",
-      "network_error": "Video source 2 network error. Please try again.",
-      "proxy_failed": "Couldn't start the local stream proxy for Video source 2.",
-      "playback_failed": "Couldn't play this Video source 2 episode. Please try again."
+      "unavailable": "This SieuTamPhim episode can't be played.",
+      "gate_disabled": "SieuTamPhim is turned off.",
+      "quality_unavailable": "No playable SieuTamPhim stream at that quality for this episode.",
+      "server_unavailable": "SieuTamPhim servers are unavailable for this episode.",
+      "base_url_unavailable": "Couldn't reach the SieuTamPhim site.",
+      "resolve_failed": "Couldn't resolve this SieuTamPhim episode.",
+      "network_error": "SieuTamPhim network error. Please try again.",
+      "proxy_failed": "Couldn't start the local stream proxy for SieuTamPhim.",
+      "playback_failed": "Couldn't play this SieuTamPhim episode. Please try again."
     }
   },
   "sports": {
@@ -1483,18 +1483,18 @@
     "confirm": "Confirm",
     "cancel": "Cancel",
     "invalid_key": "Invalid key. Please try again.",
-    "disable_confirm_title": "Turn off Video source 1?",
-    "disable_confirm_body": "Video source 1 will be hidden until the access key is entered again.",
+    "disable_confirm_title": "Turn off HHPanda?",
+    "disable_confirm_body": "HHPanda will be hidden until the access key is entered again.",
     "disable_confirm_ok": "Turn off",
     "disable_confirm_cancel": "Cancel"
   },
   "source3": {
-    "loading": "Loading Video source 3…",
-    "load_failed": "Couldn't load Video source 3. Please try again.",
+    "loading": "Loading Rophim…",
+    "load_failed": "Couldn't load Rophim. Please try again.",
     "show_unopenable": "This show can't be opened because its saved source data is incomplete or unavailable.",
-    "show_open_failed": "Couldn't open this show. Refresh Video source 3 and try again.",
-    "refresh": "Refresh Video source 3",
-    "refreshing": "Refreshing Video source 3…",
+    "show_open_failed": "Couldn't open this show. Refresh Rophim and try again.",
+    "refresh": "Refresh Rophim",
+    "refreshing": "Refreshing Rophim…",
     "badge": {
       "new_episode": "New",
       "new_count": "{{count}} new",
@@ -1502,17 +1502,17 @@
       "new_count_other": "{{count}} new"
     },
     "search": {
-      "heading": "Video source 3",
-      "loading": "Searching Video source 3…",
-      "empty": "No results on Video source 3.",
-      "error": "Couldn't search Video source 3. Please try again."
+      "heading": "Rophim",
+      "loading": "Searching Rophim…",
+      "empty": "No results on Rophim.",
+      "error": "Couldn't search Rophim. Please try again."
     },
     "playback": {
-      "unavailable": "This Video source 3 episode can't be played.",
-      "gate_disabled": "Video source 3 is turned off.",
-      "network_error": "Video source 3 network error. Please try again.",
-      "proxy_failed": "Couldn't start the local stream proxy for Video source 3.",
-      "playback_failed": "Couldn't play this Video source 3 episode. Please try again."
+      "unavailable": "This Rophim episode can't be played.",
+      "gate_disabled": "Rophim is turned off.",
+      "network_error": "Rophim network error. Please try again.",
+      "proxy_failed": "Couldn't start the local stream proxy for Rophim.",
+      "playback_failed": "Couldn't play this Rophim episode. Please try again."
     }
   }
 }

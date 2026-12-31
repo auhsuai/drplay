@@ -112,7 +112,7 @@ describe("useDriveListing sieutamphim virtual root", () => {
       (item) => item.id === STP_ROOT_ID,
     );
     expect(stp).toMatchObject({
-      title: "Video source 2",
+      title: "SieuTamPhim",
       isFolder: true,
       sourceKind: "sieutamphim",
       parentId: VIRTUAL_ROOT_ID,
@@ -237,9 +237,9 @@ describe("useDriveListing sieutamphim virtual root", () => {
       hasHx: false,
       hasKp: true,
     });
-    expect(
-      classifyMediaKind(items[0]?.trackInfo?.originalName ?? ""),
-    ).toBe("video");
+    expect(classifyMediaKind(items[0]?.trackInfo?.originalName ?? "")).toBe(
+      "video",
+    );
     expect(mockedInvoke).not.toHaveBeenCalled();
     view.unmount();
   });
@@ -372,10 +372,7 @@ describe("useDriveListing sieutamphim virtual root", () => {
     act(() => {
       setHhpandaGateEnabled(true);
       useDriveStore.setState({
-        rootFolders: [
-          { id: "root-A", name: "Root A" },
-          buildStpRootFolder(),
-        ],
+        rootFolders: [{ id: "root-A", name: "Root A" }, buildStpRootFolder()],
       });
     });
     const cachedPath = "C:\\data\\stp-covers\\da-co.webp";
@@ -408,12 +405,10 @@ describe("useDriveListing sieutamphim virtual root", () => {
     await waitFor(() => {
       const items = view.result.current.items;
       expect(
-        items.find((item) => item.id === stpShowFolderId("da-co"))
-          ?.coverUrl,
+        items.find((item) => item.id === stpShowFolderId("da-co"))?.coverUrl,
       ).toBe(stpCoverUrl(cachedPath));
       expect(
-        items.find((item) => item.id === stpShowFolderId("can-tai"))
-          ?.coverUrl,
+        items.find((item) => item.id === stpShowFolderId("can-tai"))?.coverUrl,
       ).toBe(stpCoverUrl(freshPath));
     });
     expect(
@@ -426,8 +421,7 @@ describe("useDriveListing sieutamphim virtual root", () => {
     });
     expect(
       mockedInvoke.mock.calls.filter(
-        (call) =>
-          (call[1] as { id?: string } | undefined)?.id === "da-co",
+        (call) => (call[1] as { id?: string } | undefined)?.id === "da-co",
       ),
     ).toHaveLength(0);
     expect((await getStpShow(ACCOUNT, "can-tai"))?.coverPath).toBe(freshPath);

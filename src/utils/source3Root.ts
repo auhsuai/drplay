@@ -10,7 +10,7 @@ import {
 // Drive config.
 export const SOURCE3_ROOT_SOURCE = "source3";
 export const SOURCE3_ROOT_ID = SOURCE3_ROOT_SOURCE;
-export const SOURCE3_ROOT_NAME = "Video source 3";
+export const SOURCE3_ROOT_NAME = "Rophim";
 export const SOURCE3_SHOW_FOLDER_PREFIX = "source3-show:";
 export const SOURCE3_SERVER_FOLDER_PREFIX = "source3-server:";
 export const SOURCE3_EPISODE_ID_PREFIX = "source3:";
@@ -102,10 +102,7 @@ export function parseSource3ServerFolderId(
   if (sep <= 0) return null;
   const showId = rest.slice(0, sep);
   const serverKey = rest.slice(sep + 1);
-  if (
-    !isCanonicalSource3ShowId(showId) ||
-    !isServerKey(serverKey)
-  ) {
+  if (!isCanonicalSource3ShowId(showId) || !isServerKey(serverKey)) {
     return null;
   }
   return { showId, serverKey };
@@ -161,8 +158,7 @@ export function isSource3Item(item: {
   id?: string | undefined;
   sourceKind?: string | undefined;
   trackInfo?:
-    | { id?: string | undefined; source?: string | undefined }
-    | undefined;
+    { id?: string | undefined; source?: string | undefined } | undefined;
 }): boolean {
   if (
     item.sourceKind === SOURCE3_ROOT_SOURCE ||

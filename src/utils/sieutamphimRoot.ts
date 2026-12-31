@@ -4,7 +4,7 @@ import type { RootCapabilities, RootFolder } from "./rootFolders";
 // the shared HHPanda gate is enabled, never persisted to localStorage/Drive.
 export const STP_ROOT_SOURCE = "sieutamphim";
 export const STP_ROOT_ID = STP_ROOT_SOURCE;
-export const STP_ROOT_NAME = "Video source 2";
+export const STP_ROOT_NAME = "SieuTamPhim";
 export const STP_SHOW_FOLDER_PREFIX = "stp-show:";
 export const STP_EPISODE_ID_PREFIX = "stp:";
 
@@ -30,7 +30,9 @@ function isValidSlug(slug: string): boolean {
 }
 
 function isValidEp(ep: string): boolean {
-  return ep.length > 0 && ep.length <= MAX_EP_LEN && SLUG_OR_EP_PATTERN.test(ep);
+  return (
+    ep.length > 0 && ep.length <= MAX_EP_LEN && SLUG_OR_EP_PATTERN.test(ep)
+  );
 }
 
 export function buildStpRootFolder(name: string = STP_ROOT_NAME): RootFolder {

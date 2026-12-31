@@ -23,7 +23,10 @@ import {
   stripHhpandaRoots,
   withHhpandaRoot,
 } from "./hhpandaRoot";
-import { isRootAllowedByHhpandaGate, setHhpandaGateEnabled } from "./hhpandaGate";
+import {
+  isRootAllowedByHhpandaGate,
+  setHhpandaGateEnabled,
+} from "./hhpandaGate";
 import type { RootFolder } from "./rootFolders";
 
 const GOOGLE_ROOT: RootFolder = { id: "root-A", name: "Root A" };
@@ -48,7 +51,7 @@ describe("sieutamphim virtual root helpers", () => {
       },
     });
     expect(STP_ROOT_ID).toBe("sieutamphim");
-    expect(STP_ROOT_NAME).toBe("Video source 2");
+    expect(STP_ROOT_NAME).toBe("SieuTamPhim");
     expect(isStpRoot(root)).toBe(true);
     expect(isStpRoot(GOOGLE_ROOT)).toBe(false);
   });
@@ -88,18 +91,16 @@ describe("sieutamphim virtual root helpers", () => {
   });
 
   it("detects stp tracks and items", () => {
-    expect(
-      isStpTrack({ id: "stp:slug:1", source: "sieutamphim" }),
-    ).toBe(true);
+    expect(isStpTrack({ id: "stp:slug:1", source: "sieutamphim" })).toBe(true);
     expect(isStpTrack({ id: "x", stp: {} })).toBe(true);
     expect(isStpTrack({ id: "stp:slug:1" })).toBe(true);
     expect(isStpTrack({ id: "drive-1", source: "google" })).toBe(false);
     expect(isStpItem({ id: "stp-show:slug", sourceKind: "sieutamphim" })).toBe(
       true,
     );
-    expect(isStpItem({ id: "x", trackInfo: { id: "x", source: "sieutamphim" } })).toBe(
-      true,
-    );
+    expect(
+      isStpItem({ id: "x", trackInfo: { id: "x", source: "sieutamphim" } }),
+    ).toBe(true);
     expect(isStpItem({ id: "stp:slug:1" })).toBe(true);
     expect(isStpItem({ id: "drive-1", sourceKind: "google" })).toBe(false);
   });

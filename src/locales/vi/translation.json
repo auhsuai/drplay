@@ -277,12 +277,12 @@
     "source_google": "Google",
     "source_telegram": "Telegram",
     "source_shared": "Được chia sẻ với tôi",
-    "source_hhpanda": "Nguồn video 1",
-    "source_sieutamphim": "Nguồn video 2",
+    "source_hhpanda": "HHPanda",
+    "source_sieutamphim": "SieuTamPhim",
     "source_sports": "Thể thao",
     "service_unavailable": "Dịch vụ này không khả dụng",
     "needs_login": "Cần đăng nhập",
-    "source_source3": "Nguồn video 3"
+    "source_source3": "Rophim"
   },
   "liked_songs": {
     "title": "Đã thích",
@@ -719,8 +719,8 @@
     "upload_fab_behavior_right": "Phải",
     "upload_fab_behavior_free": "Kéo",
     "upload_fab_behavior_hidden": "Ẩn",
-    "media_download_cooldown_section": "Độ trễ tải phim (Nguồn video 1 & Nguồn video 2)",
-    "media_download_cooldown_desc": "Thời gian chờ giữa các tập khi tải từ Nguồn video 1 và Nguồn video 2. Chế độ ngẫu nhiên sẽ chờ 20–40 giây.",
+    "media_download_cooldown_section": "Độ trễ tải phim (HHPanda & SieuTamPhim)",
+    "media_download_cooldown_desc": "Thời gian chờ giữa các tập khi tải từ HHPanda và SieuTamPhim. Chế độ ngẫu nhiên sẽ chờ 20–40 giây.",
     "media_download_cooldown_label": "Thời gian chờ giữa các tập",
     "media_download_cooldown_random": "Ngẫu nhiên",
     "media_download_cooldown_custom": "Tự nhập số",
@@ -1361,10 +1361,10 @@
     }
   },
   "hhpanda": {
-    "loading": "Đang tải Nguồn video 1…",
-    "load_failed": "Không thể tải Nguồn video 1. Vui lòng thử lại.",
-    "refresh": "Làm mới Nguồn video 1",
-    "refreshing": "Đang làm mới Nguồn video 1…",
+    "loading": "Đang tải HHPanda…",
+    "load_failed": "Không thể tải HHPanda. Vui lòng thử lại.",
+    "refresh": "Làm mới HHPanda",
+    "refreshing": "Đang làm mới HHPanda…",
     "badge": {
       "new_episode": "Mới",
       "new_count": "{{count}} mới",
@@ -1372,10 +1372,10 @@
       "new_count_other": "{{count}} mới"
     },
     "search": {
-      "heading": "Nguồn video 1",
-      "loading": "Đang tìm trên Nguồn video 1…",
-      "empty": "Không tìm thấy trên Nguồn video 1.",
-      "error": "Không thể tìm kiếm Nguồn video 1. Vui lòng thử lại."
+      "heading": "HHPanda",
+      "loading": "Đang tìm trên HHPanda…",
+      "empty": "Không tìm thấy trên HHPanda.",
+      "error": "Không thể tìm kiếm HHPanda. Vui lòng thử lại."
     },
     "menu": {
       "source": "Nguồn phát",
@@ -1387,21 +1387,21 @@
       "quality_4k": "4K"
     },
     "playback": {
-      "unavailable": "Không thể phát tập Nguồn video 1 này.",
-      "gate_disabled": "Nguồn video 1 đang tắt.",
-      "quality_unavailable": "Không có luồng Nguồn video 1 khả dụng cho tập này.",
-      "network_error": "Lỗi mạng Nguồn video 1. Vui lòng thử lại.",
-      "proxy_failed": "Không thể khởi động proxy phát trực tuyến cho Nguồn video 1.",
-      "playback_failed": "Không thể phát tập Nguồn video 1 này. Vui lòng thử lại."
+      "unavailable": "Không thể phát tập HHPanda này.",
+      "gate_disabled": "HHPanda đang tắt.",
+      "quality_unavailable": "Không có luồng HHPanda khả dụng cho tập này.",
+      "network_error": "Lỗi mạng HHPanda. Vui lòng thử lại.",
+      "proxy_failed": "Không thể khởi động proxy phát trực tuyến cho HHPanda.",
+      "playback_failed": "Không thể phát tập HHPanda này. Vui lòng thử lại."
     }
   },
   "stp": {
-    "loading": "Đang tải Nguồn video 2…",
-    "load_failed": "Không thể tải Nguồn video 2. Vui lòng thử lại.",
+    "loading": "Đang tải SieuTamPhim…",
+    "load_failed": "Không thể tải SieuTamPhim. Vui lòng thử lại.",
     "show_unopenable": "Không thể mở chương trình này vì dữ liệu nguồn đã lưu chưa đầy đủ hoặc không còn khả dụng.",
-    "show_open_failed": "Không thể mở chương trình này. Hãy làm mới Nguồn video 2 rồi thử lại.",
-    "refresh": "Làm mới Nguồn video 2",
-    "refreshing": "Đang làm mới Nguồn video 2…",
+    "show_open_failed": "Không thể mở chương trình này. Hãy làm mới SieuTamPhim rồi thử lại.",
+    "refresh": "Làm mới SieuTamPhim",
+    "refreshing": "Đang làm mới SieuTamPhim…",
     "badge": {
       "new_episode": "Mới",
       "new_count": "{{count}} mới",
@@ -1409,10 +1409,10 @@
       "new_count_other": "{{count}} mới"
     },
     "search": {
-      "heading": "Nguồn video 2",
-      "loading": "Đang tìm trên Nguồn video 2…",
-      "empty": "Không tìm thấy trên Nguồn video 2.",
-      "error": "Không thể tìm kiếm Nguồn video 2. Vui lòng thử lại."
+      "heading": "SieuTamPhim",
+      "loading": "Đang tìm trên SieuTamPhim…",
+      "empty": "Không tìm thấy trên SieuTamPhim.",
+      "error": "Không thể tìm kiếm SieuTamPhim. Vui lòng thử lại."
     },
     "menu": {
       "source": "Nguồn phát",
@@ -1422,15 +1422,15 @@
       "quality_360": "360p"
     },
     "playback": {
-      "unavailable": "Không thể phát tập Nguồn video 2 này.",
-      "gate_disabled": "Nguồn video 2 đang tắt.",
-      "quality_unavailable": "Không có luồng Nguồn video 2 khả dụng ở chất lượng này cho tập này.",
-      "server_unavailable": "Máy chủ Nguồn video 2 không khả dụng cho tập này.",
-      "base_url_unavailable": "Không thể truy cập trang Nguồn video 2.",
-      "resolve_failed": "Không thể phân giải tập Nguồn video 2 này.",
-      "network_error": "Lỗi mạng Nguồn video 2. Vui lòng thử lại.",
-      "proxy_failed": "Không thể khởi động proxy phát trực tuyến cho Nguồn video 2.",
-      "playback_failed": "Không thể phát tập Nguồn video 2 này. Vui lòng thử lại."
+      "unavailable": "Không thể phát tập SieuTamPhim này.",
+      "gate_disabled": "SieuTamPhim đang tắt.",
+      "quality_unavailable": "Không có luồng SieuTamPhim khả dụng ở chất lượng này cho tập này.",
+      "server_unavailable": "Máy chủ SieuTamPhim không khả dụng cho tập này.",
+      "base_url_unavailable": "Không thể truy cập trang SieuTamPhim.",
+      "resolve_failed": "Không thể phân giải tập SieuTamPhim này.",
+      "network_error": "Lỗi mạng SieuTamPhim. Vui lòng thử lại.",
+      "proxy_failed": "Không thể khởi động proxy phát trực tuyến cho SieuTamPhim.",
+      "playback_failed": "Không thể phát tập SieuTamPhim này. Vui lòng thử lại."
     }
   },
   "sports": {
@@ -1483,18 +1483,18 @@
     "confirm": "Xác nhận",
     "cancel": "Hủy",
     "invalid_key": "Mã không đúng. Vui lòng thử lại.",
-    "disable_confirm_title": "Tắt Nguồn video 1?",
-    "disable_confirm_body": "Nguồn video 1 sẽ bị ẩn cho đến khi nhập lại mã truy cập.",
+    "disable_confirm_title": "Tắt HHPanda?",
+    "disable_confirm_body": "HHPanda sẽ bị ẩn cho đến khi nhập lại mã truy cập.",
     "disable_confirm_ok": "Tắt",
     "disable_confirm_cancel": "Hủy"
   },
   "source3": {
-    "loading": "Đang tải Nguồn video 3…",
-    "load_failed": "Không thể tải Nguồn video 3. Vui lòng thử lại.",
+    "loading": "Đang tải Rophim…",
+    "load_failed": "Không thể tải Rophim. Vui lòng thử lại.",
     "show_unopenable": "Không thể mở chương trình này vì dữ liệu nguồn đã lưu chưa đầy đủ hoặc không còn khả dụng.",
-    "show_open_failed": "Không thể mở chương trình này. Hãy làm mới Nguồn video 3 rồi thử lại.",
-    "refresh": "Làm mới Nguồn video 3",
-    "refreshing": "Đang làm mới Nguồn video 3…",
+    "show_open_failed": "Không thể mở chương trình này. Hãy làm mới Rophim rồi thử lại.",
+    "refresh": "Làm mới Rophim",
+    "refreshing": "Đang làm mới Rophim…",
     "badge": {
       "new_episode": "Mới",
       "new_count": "{{count}} mới",
@@ -1502,17 +1502,17 @@
       "new_count_other": "{{count}} mới"
     },
     "search": {
-      "heading": "Nguồn video 3",
-      "loading": "Đang tìm trên Nguồn video 3…",
-      "empty": "Không tìm thấy trên Nguồn video 3.",
-      "error": "Không thể tìm kiếm Nguồn video 3. Vui lòng thử lại."
+      "heading": "Rophim",
+      "loading": "Đang tìm trên Rophim…",
+      "empty": "Không tìm thấy trên Rophim.",
+      "error": "Không thể tìm kiếm Rophim. Vui lòng thử lại."
     },
     "playback": {
-      "unavailable": "Không thể phát tập Nguồn video 3 này.",
-      "gate_disabled": "Nguồn video 3 đang tắt.",
-      "network_error": "Lỗi mạng Nguồn video 3. Vui lòng thử lại.",
-      "proxy_failed": "Không thể khởi động proxy phát trực tuyến cho Nguồn video 3.",
-      "playback_failed": "Không thể phát tập Nguồn video 3 này. Vui lòng thử lại."
+      "unavailable": "Không thể phát tập Rophim này.",
+      "gate_disabled": "Rophim đang tắt.",
+      "network_error": "Lỗi mạng Rophim. Vui lòng thử lại.",
+      "proxy_failed": "Không thể khởi động proxy phát trực tuyến cho Rophim.",
+      "playback_failed": "Không thể phát tập Rophim này. Vui lòng thử lại."
     }
   }
 }
