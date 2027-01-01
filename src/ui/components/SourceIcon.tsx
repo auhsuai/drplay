@@ -1,35 +1,46 @@
 import { Link, Send, Users } from "lucide-react";
-import type { RootSource } from "../../utils/rootFolders";
+import {
+  rootSourceCategory,
+  type RootSource,
+  type RootSourceCategory,
+} from "../../utils/rootFolders";
 import { FootballIcon } from "./FootballIcon";
 
-interface SourceIconProps {
-  source: RootSource;
+type SourceIconProps = {
   /** Sizing classes for the icon box (e.g. "w-6 h-6"). */
   className?: string;
   /** Optional accessible name; when omitted the icon is decorative. */
   label?: string;
-}
+} & (
+  | { source: RootSource; category?: never }
+  | { category: RootSourceCategory; source?: never }
+);
 
 /**
  * Brand/type icon for a library source. One shared component so the root
  * filter bar, root-folder rows and the source type cards all render the same
  * Google / Telegram / Shared-with-me artwork.
  */
-export function SourceIcon({
-  source,
-  className = "w-5 h-5",
-  label,
-}: SourceIconProps) {
+export function SourceIcon(props: SourceIconProps) {
+  const { className = "w-5 h-5", label } = props;
+  const source = "source" in props ? props.source : undefined;
+  const category = "category" in props ? props.category : undefined;
+  const dataSource = category ?? source;
+  const icon =
+    category ??
+    (source === undefined || source === "shared"
+      ? "shared"
+      : rootSourceCategory(source));
   const a11y = label !== undefined ? { role: "img", "aria-label": label } : {};
   return (
     <span
-      data-source={source}
+      data-source={dataSource}
       title={label}
       className={`inline-flex items-center justify-center shrink-0 ${className}`}
       aria-hidden={label === undefined ? "true" : undefined}
       {...a11y}
     >
-      {source === "google" ? (
+      {icon === "google" ? (
         <svg
           viewBox="0 0 24 24"
           fill="none"
@@ -54,13 +65,11 @@ export function SourceIcon({
             fill="#EA4335"
           />
         </svg>
-      ) : source === "telegram" ? (
+      ) : icon === "telegram" ? (
         <Send className="w-full h-full" aria-hidden="true" />
-      ) : source === "hhpanda" ||
-        source === "sieutamphim" ||
-        source === "source3" ? (
+      ) : icon === "link" ? (
         <Link className="w-full h-full" aria-hidden="true" />
-      ) : source === "sports" ? (
+      ) : icon === "sports" ? (
         <FootballIcon className="w-full h-full" />
       ) : (
         <Users className="w-full h-full" aria-hidden="true" />

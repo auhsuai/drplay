@@ -27,14 +27,23 @@ import { useBulkActions } from "./useBulkActions";
 import { useHhpandaSearch } from "../../../../hooks/useHhpandaSearch";
 import { useSieutamphimSearch } from "../../../../hooks/useSieutamphimSearch";
 import { getActiveAccountId } from "../../../../utils/activeAccount";
-import { HHPANDA_ROOT_ID, hhpandaShowFolderId } from "../../../../utils/hhpandaRoot";
+import {
+  HHPANDA_ROOT_ID,
+  hhpandaShowFolderId,
+} from "../../../../utils/hhpandaRoot";
 import { upsertHhpandaShowSummary } from "../../../../utils/hhpandaIndex";
 import type { HhpandaShowSummary } from "../../../../utils/hhpandaApi";
-import { STP_ROOT_ID, stpShowFolderId } from "../../../../utils/sieutamphimRoot";
+import {
+  STP_ROOT_ID,
+  stpShowFolderId,
+} from "../../../../utils/sieutamphimRoot";
 import { upsertStpShowSummary } from "../../../../utils/sieutamphimIndex";
 import type { StpShowSummary } from "../../../../utils/sieutamphimApi";
 import { useSource3Search } from "../../../../hooks/useSource3Search";
-import { SOURCE3_ROOT_ID, source3ShowFolderId } from "../../../../utils/source3Root";
+import {
+  SOURCE3_ROOT_ID,
+  source3ShowFolderId,
+} from "../../../../utils/source3Root";
 import { upsertSource3ShowSummary } from "../../../../utils/source3Index";
 import type { Source3ShowSummary } from "../../../../utils/source3Api";
 
@@ -156,8 +165,12 @@ export function useMainContentState({
     explorer.filteredItems,
   );
 
-  const { availableRootSources, effectiveSourceFilter, setSourceFilter } =
-    useSourceFilter(isVirtualRoot);
+  const {
+    availableCategories,
+    categoryCounts,
+    effectiveSourceFilter,
+    setSourceFilter,
+  } = useSourceFilter(isVirtualRoot);
 
   useEffect(() => {
     isInitialMount.current = false;
@@ -194,11 +207,7 @@ export function useMainContentState({
         // Already logged by hhpandaIndex; navigation still proceeds.
       });
       explorerSetSearchQuery("");
-      onOpenFolder(
-        hhpandaShowFolderId(show.slug),
-        show.title,
-        HHPANDA_ROOT_ID,
-      );
+      onOpenFolder(hhpandaShowFolderId(show.slug), show.title, HHPANDA_ROOT_ID);
     },
     [explorerSetSearchQuery, onOpenFolder],
   );
@@ -220,11 +229,7 @@ export function useMainContentState({
         // Already logged by source3Index; navigation still proceeds.
       });
       explorerSetSearchQuery("");
-      onOpenFolder(
-        source3ShowFolderId(show.slug),
-        show.title,
-        SOURCE3_ROOT_ID,
-      );
+      onOpenFolder(source3ShowFolderId(show.slug), show.title, SOURCE3_ROOT_ID);
     },
     [explorerSetSearchQuery, onOpenFolder],
   );
@@ -422,7 +427,8 @@ export function useMainContentState({
     canBulkMoveSelection,
     canBulkDeleteSelection,
     canBulkDownloadSelection,
-    availableRootSources,
+    availableCategories,
+    categoryCounts,
     effectiveSourceFilter,
     setSourceFilter,
     bulkDownload,

@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { RefObject } from "react";
 import type { Track } from "../../../types";
 import type { VirtualItem } from "@tanstack/react-virtual";
@@ -9,7 +15,10 @@ import type { SearchMode, SearchSort } from "../../../hooks/useDriveSearch";
 import type { TelegramRootScanState } from "../../../hooks/useTelegramRootScan";
 import { useMyDriveScope } from "../../../hooks/useMyDriveScope";
 import { useDriveStore } from "../../../store/driveStore";
-import type { RootSource } from "../../../utils/rootFolders";
+import {
+  rootSourceCategory,
+  type RootSourceCategory,
+} from "../../../utils/rootFolders";
 import {
   buildWatchEntries,
   resolveMainBodyView,
@@ -73,7 +82,7 @@ interface MainContentBodyProps {
   skeletonRows: number;
   isVirtualRoot: boolean;
   isTelegramForumListing: boolean;
-  effectiveSourceFilter: RootSource[];
+  effectiveSourceFilter: RootSourceCategory[];
   googleConnected: boolean;
   telegramConnected: boolean;
   token: string | null;
@@ -195,7 +204,9 @@ export function MainContentBody({
       !isVirtualRoot || effectiveSourceFilter.length === 0
         ? explorer.currentItems
         : explorer.currentItems.filter((item) =>
-            effectiveSourceFilter.includes(item.sourceKind ?? "google"),
+            effectiveSourceFilter.includes(
+              rootSourceCategory(item.sourceKind ?? "google"),
+            ),
           );
     if (!isVirtualRoot) return filtered;
     return filtered.map((item) => {
@@ -488,189 +499,193 @@ export function MainContentBody({
         />
       ) : (
         <>
-      {!hasSearchQuery && (
-        <>
-          <HhpandaListingStatus
-            currentFolderId={currentFolderId}
-            refresh={hhpandaRefresh}
-          />
-          <SieutamphimListingStatus
-            currentFolderId={currentFolderId}
-            refresh={stpRefresh}
-          />
-          <Source3ListingStatus
-            currentFolderId={currentFolderId}
-            refresh={source3Refresh}
-          />
-          <SportsListingStatus
-            currentFolderId={currentFolderId}
-            refresh={sportsRefresh}
-          />
-        </>
-      )}
-      {bodyView.kind === "settings" ? (
-        <div className="text-gray-500">{t("settings.coming_soon")}</div>
-      ) : (
-        // Deterministic skeleton: SkeletonRowList keeps its natural row
-        // height (72px) + 12px gap and useSkeletonRows() already returns
-        // enough rows to cover the region. No percentage-derived wrapper
-        // and no flex-1 stretching — that relied on the WebView resolving
-        // min-height:calc(100% - 140px) inside the auto-height
-        // [data-drop-region] container. isListingPending (Dexie mirror not
-        // answered yet) shares the same skeleton contract as isLoading and
-        // crossfades to the list without remounting the scroll container.
-        <SkeletonTransition
-          loading={isLoading || isListingPending}
-          contentKey={contentKey}
-          data-testid="main-content-transition"
-          skeleton={
-            <div role="status" aria-label={t("loading")}>
-              <SkeletonRowList rows={skeletonRows} />
-            </div>
-          }
-        >
-          {bodyView.kind === "empty" ? (
-            // A search half still in flight owns this frame: the result set
-            // is unknown, so neither "no results" nor "no audio" is truthful
-            // (S-03) — one spinner instead (same markup as the one the
-            // populated branch renders, and the branches exclude each other).
-            bodyView.reason === "search-loading" ? (
-              searchLoadingIndicator(t, "py-10")
-            ) : (
-              <div className="text-gray-500 py-10 text-center">
-                {bodyView.reason === "search-empty" ? (
-                  t("drive.no_search_results")
-                ) : bodyView.reason === "listing-error" ? (
-                  <div className="flex flex-col items-center gap-3">
-                    <p className="flex items-center gap-2 text-red-500">
-                      <CircleAlert className="w-4 h-4 shrink-0" aria-hidden />
-                      {t("drive.listing_error")}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={onRefresh}
-                      className="px-5 py-2.5 bg-brand-primary hover:bg-brand-hover text-white rounded-xl text-sm font-medium transition-colors"
-                    >
-                      {t("common.retry")}
-                    </button>
-                  </div>
-                ) : bodyView.reason === "telegram-empty" ? (
-                  t("telegram_root.empty")
-                ) : bodyView.reason === "telegram-scanning" ? null : isSportsRootView ? (
-                  t("sports.empty")
-                ) : (
-                  t("drive.no_audio")
-                )}
-              </div>
-            )
-          ) : (
+          {!hasSearchQuery && (
             <>
-              {/* Local hits never wait for Drive: the merged list renders right
-                away and the remaining half only keeps this single spinner
-                alive. */}
-              {effectiveSearchLoading
-                ? searchLoadingIndicator(t, "pb-3")
-                : null}
-              {isSearchTruncated ? (
-                // S-05: the cap is deliberate (perf), so the counter above is NOT
-                // a total. Say so explicitly instead of letting "10 pages" read
-                // as "everything". `filteredItems.length` is the number of hits
-                // that actually arrived (the capped set).
-                <div
-                  data-testid="search-truncated-notice"
-                  role="status"
-                  className="text-gray-500 pb-3 text-center text-sm"
-                >
-                  {t("drive.results_truncated", {
-                    shown: explorer.filteredItems.length,
-                    total: searchTotalMatchesField,
-                    count: searchTotalMatchesField,
-                  })}
-                </div>
-              ) : null}
-              {hasOmniboxRow ? (
-                <OmniboxResultRow
-                  target={omnibox.target}
-                  errorCode={omnibox.errorCode}
-                  onActivate={onOmniboxActivate}
-                  onAddToRoot={onOmniboxAddToRoot}
-                />
-              ) : null}
-              {hasHhpandaSearch ? (
-                <HhpandaSearchSection
-                  state={hhpandaSearch}
-                  onSelect={onHhpandaShowSelect}
-                />
-              ) : null}
-              {hasStpSearch ? (
-                <SieutamphimSearchSection
-                  state={stpSearch}
-                  onSelect={onStpShowSelect}
-                />
-              ) : null}
-              {hasSource3Search ? (
-                <Source3SearchSection
-                  state={source3Search}
-                  onSelect={onSource3ShowSelect}
-                />
-              ) : null}
-              <VirtualizedSongList
-                ref={virtualizedListRef}
-                scrollElementRef={mainRef}
-                items={listItems}
-                treeMetaById={treeMetaById}
-                filePathsById={filePathsById}
-                onPlay={handlePlay}
-                onOpenFolder={onOpenFolder}
-                token={token}
+              <HhpandaListingStatus
                 currentFolderId={currentFolderId}
-                currentFolderName={currentFolderName}
-                folderHistory={folderHistory}
-                highlightedFileId={highlightedFileId}
-                currentTrackId={currentTrack?.id}
-                isPlaying={isPlaying}
-                onRefresh={onRefresh}
-                onRemoveItem={onRemoveItem}
-                restorePosition={restoreForList}
-                onPositionChange={handlePositionChange}
-                watchProgressById={watchProgressById}
-                isSelectionMode={explorer.isSelectionMode}
-                selectedIds={explorer.selectedIds}
-                onToggleSelection={explorer.handleToggleSelection}
-                onEnableSelectionMode={explorer.handleEnableSelectionMode}
-                onSelectionClick={explorer.handleSelectionClick}
-                onBulkMoveClick={onBulkMoveClick}
-                onBulkDeleteClick={onBulkDeleteClick}
-                onBulkDownloadClick={onBulkDownloadClick}
-                onBulkAddToQueueClick={onBulkAddToQueueClick}
-                onBulkAddToPlaylist={onBulkAddToPlaylist}
-                onBulkCopyClick={onBulkCopyClick}
-                onBulkCopyToTelegramClick={onBulkCopyToTelegramClick}
-                hideRowMenus={hideListChrome}
-                hideRowColumns={hideListChrome}
-                sharedContext={sharedContext}
-                columnsConfig={columnsConfig}
+                refresh={hhpandaRefresh}
               />
-
-              <div
-                data-testid="main-pagination-chrome"
-                className="sticky bottom-0 py-1 transition-opacity duration-200"
-              >
-                <PaginationControls
-                  currentPage={explorer.currentPage}
-                  totalPages={debugTotalPages ?? explorer.totalPages}
-                  setCurrentPage={explorer.setCurrentPage}
-                  onScrollTop={() =>
-                    virtualizedListRef.current?.scrollToIndex(0, {
-                      align: "start",
-                    })
-                  }
-                />
-              </div>
+              <SieutamphimListingStatus
+                currentFolderId={currentFolderId}
+                refresh={stpRefresh}
+              />
+              <Source3ListingStatus
+                currentFolderId={currentFolderId}
+                refresh={source3Refresh}
+              />
+              <SportsListingStatus
+                currentFolderId={currentFolderId}
+                refresh={sportsRefresh}
+              />
             </>
           )}
-        </SkeletonTransition>
-      )}
+          {bodyView.kind === "settings" ? (
+            <div className="text-gray-500">{t("settings.coming_soon")}</div>
+          ) : (
+            // Deterministic skeleton: SkeletonRowList keeps its natural row
+            // height (72px) + 12px gap and useSkeletonRows() already returns
+            // enough rows to cover the region. No percentage-derived wrapper
+            // and no flex-1 stretching — that relied on the WebView resolving
+            // min-height:calc(100% - 140px) inside the auto-height
+            // [data-drop-region] container. isListingPending (Dexie mirror not
+            // answered yet) shares the same skeleton contract as isLoading and
+            // crossfades to the list without remounting the scroll container.
+            <SkeletonTransition
+              loading={isLoading || isListingPending}
+              contentKey={contentKey}
+              data-testid="main-content-transition"
+              skeleton={
+                <div role="status" aria-label={t("loading")}>
+                  <SkeletonRowList rows={skeletonRows} />
+                </div>
+              }
+            >
+              {bodyView.kind === "empty" ? (
+                // A search half still in flight owns this frame: the result set
+                // is unknown, so neither "no results" nor "no audio" is truthful
+                // (S-03) — one spinner instead (same markup as the one the
+                // populated branch renders, and the branches exclude each other).
+                bodyView.reason === "search-loading" ? (
+                  searchLoadingIndicator(t, "py-10")
+                ) : (
+                  <div className="text-gray-500 py-10 text-center">
+                    {bodyView.reason === "search-empty" ? (
+                      t("drive.no_search_results")
+                    ) : bodyView.reason === "listing-error" ? (
+                      <div className="flex flex-col items-center gap-3">
+                        <p className="flex items-center gap-2 text-red-500">
+                          <CircleAlert
+                            className="w-4 h-4 shrink-0"
+                            aria-hidden
+                          />
+                          {t("drive.listing_error")}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={onRefresh}
+                          className="px-5 py-2.5 bg-brand-primary hover:bg-brand-hover text-white rounded-xl text-sm font-medium transition-colors"
+                        >
+                          {t("common.retry")}
+                        </button>
+                      </div>
+                    ) : bodyView.reason === "telegram-empty" ? (
+                      t("telegram_root.empty")
+                    ) : bodyView.reason ===
+                      "telegram-scanning" ? null : isSportsRootView ? (
+                      t("sports.empty")
+                    ) : (
+                      t("drive.no_audio")
+                    )}
+                  </div>
+                )
+              ) : (
+                <>
+                  {/* Local hits never wait for Drive: the merged list renders right
+                away and the remaining half only keeps this single spinner
+                alive. */}
+                  {effectiveSearchLoading
+                    ? searchLoadingIndicator(t, "pb-3")
+                    : null}
+                  {isSearchTruncated ? (
+                    // S-05: the cap is deliberate (perf), so the counter above is NOT
+                    // a total. Say so explicitly instead of letting "10 pages" read
+                    // as "everything". `filteredItems.length` is the number of hits
+                    // that actually arrived (the capped set).
+                    <div
+                      data-testid="search-truncated-notice"
+                      role="status"
+                      className="text-gray-500 pb-3 text-center text-sm"
+                    >
+                      {t("drive.results_truncated", {
+                        shown: explorer.filteredItems.length,
+                        total: searchTotalMatchesField,
+                        count: searchTotalMatchesField,
+                      })}
+                    </div>
+                  ) : null}
+                  {hasOmniboxRow ? (
+                    <OmniboxResultRow
+                      target={omnibox.target}
+                      errorCode={omnibox.errorCode}
+                      onActivate={onOmniboxActivate}
+                      onAddToRoot={onOmniboxAddToRoot}
+                    />
+                  ) : null}
+                  {hasHhpandaSearch ? (
+                    <HhpandaSearchSection
+                      state={hhpandaSearch}
+                      onSelect={onHhpandaShowSelect}
+                    />
+                  ) : null}
+                  {hasStpSearch ? (
+                    <SieutamphimSearchSection
+                      state={stpSearch}
+                      onSelect={onStpShowSelect}
+                    />
+                  ) : null}
+                  {hasSource3Search ? (
+                    <Source3SearchSection
+                      state={source3Search}
+                      onSelect={onSource3ShowSelect}
+                    />
+                  ) : null}
+                  <VirtualizedSongList
+                    ref={virtualizedListRef}
+                    scrollElementRef={mainRef}
+                    items={listItems}
+                    treeMetaById={treeMetaById}
+                    filePathsById={filePathsById}
+                    onPlay={handlePlay}
+                    onOpenFolder={onOpenFolder}
+                    token={token}
+                    currentFolderId={currentFolderId}
+                    currentFolderName={currentFolderName}
+                    folderHistory={folderHistory}
+                    highlightedFileId={highlightedFileId}
+                    currentTrackId={currentTrack?.id}
+                    isPlaying={isPlaying}
+                    onRefresh={onRefresh}
+                    onRemoveItem={onRemoveItem}
+                    restorePosition={restoreForList}
+                    onPositionChange={handlePositionChange}
+                    watchProgressById={watchProgressById}
+                    isSelectionMode={explorer.isSelectionMode}
+                    selectedIds={explorer.selectedIds}
+                    onToggleSelection={explorer.handleToggleSelection}
+                    onEnableSelectionMode={explorer.handleEnableSelectionMode}
+                    onSelectionClick={explorer.handleSelectionClick}
+                    onBulkMoveClick={onBulkMoveClick}
+                    onBulkDeleteClick={onBulkDeleteClick}
+                    onBulkDownloadClick={onBulkDownloadClick}
+                    onBulkAddToQueueClick={onBulkAddToQueueClick}
+                    onBulkAddToPlaylist={onBulkAddToPlaylist}
+                    onBulkCopyClick={onBulkCopyClick}
+                    onBulkCopyToTelegramClick={onBulkCopyToTelegramClick}
+                    hideRowMenus={hideListChrome}
+                    hideRowColumns={hideListChrome}
+                    sharedContext={sharedContext}
+                    columnsConfig={columnsConfig}
+                  />
+
+                  <div
+                    data-testid="main-pagination-chrome"
+                    className="sticky bottom-0 py-1 transition-opacity duration-200"
+                  >
+                    <PaginationControls
+                      currentPage={explorer.currentPage}
+                      totalPages={debugTotalPages ?? explorer.totalPages}
+                      setCurrentPage={explorer.setCurrentPage}
+                      onScrollTop={() =>
+                        virtualizedListRef.current?.scrollToIndex(0, {
+                          align: "start",
+                        })
+                      }
+                    />
+                  </div>
+                </>
+              )}
+            </SkeletonTransition>
+          )}
         </>
       )}
     </div>

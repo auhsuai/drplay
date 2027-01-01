@@ -69,7 +69,8 @@ export const MainContent = React.memo(function MainContent(
     canBulkMoveSelection,
     canBulkDeleteSelection,
     canBulkDownloadSelection,
-    availableRootSources,
+    availableCategories,
+    categoryCounts,
     effectiveSourceFilter,
     setSourceFilter,
     bulkDownload,
@@ -221,7 +222,8 @@ export const MainContent = React.memo(function MainContent(
           sportsRootActive={sportsRootActive}
           sportsMatchActive={sportsMatchActive}
           effectiveSourceFilter={effectiveSourceFilter}
-          availableRootSources={availableRootSources}
+          availableCategories={availableCategories}
+          categoryCounts={categoryCounts}
           setSourceFilter={setSourceFilter}
         />
 
