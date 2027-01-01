@@ -92,6 +92,11 @@ interface SongCardProps {
    * approved default (Date modified + Size visible, existing subtitle line).
    */
   columnsConfig?: ListColumnsConfig | undefined;
+  /**
+   * Recent Files rows show the history metadata line ("show/folder · source")
+   * instead of the default artist • duration line.
+   */
+  historyMetadata?: boolean | undefined;
 }
 
 export const SongCard = React.memo(
@@ -129,6 +134,7 @@ export const SongCard = React.memo(
     watchProgress,
     filePath,
     columnsConfig = DEFAULT_LIST_COLUMNS_CONFIG,
+    historyMetadata,
   }: SongCardProps) {
     const cardRef = React.useRef<HTMLDivElement>(null);
     const imgRef = React.useRef<HTMLImageElement>(null);
@@ -296,6 +302,7 @@ export const SongCard = React.memo(
                 columnsConfig={columnsConfig}
                 filePath={filePath}
                 needsLogin={needsLogin}
+                historyMetadata={historyMetadata}
               />
             </div>
             {!hideColumns && (
@@ -392,7 +399,10 @@ export const SongCard = React.memo(
       // line; a late-resolved path must reach the mounted card.
       prev.filePath === next.filePath &&
       // Column/metadata-line config changes must reach mounted rows.
-      prev.columnsConfig === next.columnsConfig
+      prev.columnsConfig === next.columnsConfig &&
+      prev.historyMetadata === next.historyMetadata &&
+      // Late-resolved Rophim show title must reach the mounted row.
+      prev.item.trackInfo?.showTitle === next.item.trackInfo?.showTitle
     );
   },
 );

@@ -210,7 +210,49 @@ describe("list field registry", () => {
     expect(valueOf("size")).toBeUndefined();
     expect(valueOf("plays")).toBeUndefined();
     expect(valueOf("watched")).toBeUndefined();
-    expect(valueOf("source")).toBe("drive.source_google");
+    expect(valueOf("source")).toBe("drive.source_google_drive");
+  });
+
+  it("maps each source to its own label instead of collapsing web sources to Google", () => {
+    const sourceItem = (
+      source?:
+        | "google"
+        | "telegram"
+        | "shared"
+        | "hhpanda"
+        | "sieutamphim"
+        | "source3"
+        | "sports",
+    ) =>
+      item({
+        ...(source === undefined ? {} : { sourceKind: source }),
+        trackInfo: {
+          id: "x",
+          title: "Song",
+          artist: "",
+          streamUrl: "",
+          originalName: "x.mp4",
+          ...(source === undefined ? {} : { source }),
+        },
+      });
+    expect(valueOf("source", { item: sourceItem() })).toBe(
+      "drive.source_google_drive",
+    );
+    expect(valueOf("source", { item: sourceItem("google") })).toBe(
+      "drive.source_google_drive",
+    );
+    expect(valueOf("source", { item: sourceItem("shared") })).toBe(
+      "drive.source_shared",
+    );
+    expect(valueOf("source", { item: sourceItem("hhpanda") })).toBe(
+      "drive.source_hhpanda",
+    );
+    expect(valueOf("source", { item: sourceItem("sieutamphim") })).toBe(
+      "drive.source_sieutamphim",
+    );
+    expect(valueOf("source", { item: sourceItem("source3") })).toBe(
+      "drive.source_source3",
+    );
   });
 
   it("formats bitrate/size/date/source/history variants", () => {

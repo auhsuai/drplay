@@ -4,6 +4,7 @@ import {
   LOSSLESS_CODECS,
   LOSSLESS_EXTENSIONS,
 } from "../../../search/filters/fields";
+import { sourceLabelKey } from "../../../utils/sourceLabels";
 import { formatDuration } from "../utils/formatDuration";
 import {
   formatModifiedDateValue,
@@ -190,10 +191,7 @@ function qualityValue({
 }
 
 function sourceValue({ item, t }: ListFieldValueContext): string | undefined {
-  const source = item.sourceKind ?? item.trackInfo?.source ?? "google";
-  if (source === "telegram") return t("drive.source_telegram");
-  if (source === "shared") return t("drive.source_shared");
-  return t("drive.source_google");
+  return t(sourceLabelKey(item.sourceKind ?? item.trackInfo?.source));
 }
 
 function typeValue({ item }: ListFieldValueContext): string | undefined {

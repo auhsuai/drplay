@@ -143,6 +143,12 @@ export type Track = {
   restoreDuration?: number;
   parentId?: string;
   parentName?: string;
+  /**
+   * Real show title for sources whose direct parent folder is a server
+   * (Rophim), where parentName cannot stand in for the show name. Absent on
+   * older persisted rows (Recent falls back to the source3Shows cache).
+   */
+  showTitle?: string | undefined;
   queueItemId?: string;
   // Stamped ONLY by collectFolderTracks: the root folder the user picked for
   // "add folder to queue". Every recursively collected member shares this id

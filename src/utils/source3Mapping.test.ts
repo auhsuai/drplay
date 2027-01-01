@@ -188,4 +188,24 @@ describe("source3Mapping", () => {
     expect(item.trackInfo?.sourceUnavailable).toBe(true);
     expect(item.trackInfo?.source3?.episodeId).toBe(EPISODE_ID_2);
   });
+
+  it("carries the real show title for Rophim history metadata when listing", () => {
+    const displays = source3EpisodeDisplays([episodeRow()]);
+    const display = displays[0];
+    if (display === undefined) throw new Error("missing display");
+    const withTitle = source3EpisodeToDriveItem(
+      display,
+      source3ServerFolderId(SHOW_ID, "kk:vietsub"),
+      "KK - Vietsub",
+      "  Dragon Ball  ",
+    );
+    expect(withTitle.trackInfo?.showTitle).toBe("Dragon Ball");
+    const withoutTitle = source3EpisodeToDriveItem(
+      display,
+      source3ServerFolderId(SHOW_ID, "kk:vietsub"),
+      "KK - Vietsub",
+      "   ",
+    );
+    expect(withoutTitle.trackInfo?.showTitle).toBeUndefined();
+  });
 });

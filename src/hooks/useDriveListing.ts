@@ -65,10 +65,7 @@ import {
   stpEpisodeToDriveItem,
   stpShowToDriveItem,
 } from "../utils/sieutamphimMapping";
-import {
-  parseStpShowFolderId,
-  STP_ROOT_ID,
-} from "../utils/sieutamphimRoot";
+import { parseStpShowFolderId, STP_ROOT_ID } from "../utils/sieutamphimRoot";
 import {
   parseSportsMatchFolderId,
   parseSportsSourceId,
@@ -329,8 +326,7 @@ export function useDriveListing({
   const isStpRoot =
     hhpandaGateEnabled &&
     (currentFolderId === STP_ROOT_ID ||
-      (currentRoot !== undefined &&
-        rootSource(currentRoot) === "sieutamphim"));
+      (currentRoot !== undefined && rootSource(currentRoot) === "sieutamphim"));
   const source3ShowId = hhpandaGateEnabled
     ? parseSource3ShowFolderId(currentFolderId)
     : null;
@@ -527,14 +523,14 @@ export function useDriveListing({
                         : isSportsRoot
                           ? "sports-fixtures"
                           : isTelegramTopic
-                      ? "telegram-topic"
-                      : isTelegramRoot
-                        ? telegramPeerId === undefined
-                          ? "telegram-flat"
-                          : isTelegramForumRoot
-                            ? "telegram-forum"
-                            : "telegram-flat"
-                        : "drive";
+                            ? "telegram-topic"
+                            : isTelegramRoot
+                              ? telegramPeerId === undefined
+                                ? "telegram-flat"
+                                : isTelegramForumRoot
+                                  ? "telegram-forum"
+                                  : "telegram-flat"
+                              : "drive";
   const result = useLiveQuery<ListingResult | undefined>(async () => {
     if (!currentFolderId || currentFolderId === VIRTUAL_ROOT_ID) {
       return {
@@ -1109,8 +1105,14 @@ export function useDriveListing({
     }
     if (source3ServerRef !== null) {
       if (settled?.kind !== "source3-episodes") return [];
+      const showTitle = settled.show?.title.trim() || undefined;
       return source3EpisodeDisplays(settled.rows).map((display) =>
-        source3EpisodeToDriveItem(display, currentFolderId, currentFolderName),
+        source3EpisodeToDriveItem(
+          display,
+          currentFolderId,
+          currentFolderName,
+          showTitle,
+        ),
       );
     }
     if (isSportsRoot) {
