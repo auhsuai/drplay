@@ -14,6 +14,7 @@ import {
   parseHhpandaShowFolderId,
 } from "../utils/hhpandaRoot";
 import { useHhpandaGateEnabled } from "./useHhpandaGateEnabled";
+import { useSearchSources } from "./useSearchSources";
 
 export const HHPANDA_SEARCH_DEBOUNCE_MS = 275;
 
@@ -67,8 +68,13 @@ export function useHhpandaSearch(
 ): HhpandaSearchState {
   const gateEnabled = useHhpandaGateEnabled();
   const accountId = useActiveAccountId();
+  const [searchSources] = useSearchSources();
+  // The source filter gates only the Root Folders global scope; searching
+  // inside a HHPanda folder always runs.
   const enabled =
-    gateEnabled && (isHhpandaFolder(currentFolderId) || scope?.global === true);
+    gateEnabled &&
+    (isHhpandaFolder(currentFolderId) ||
+      (scope?.global === true && searchSources.web));
   const key = query.trim();
   const hasQuery = key !== "";
   const active = enabled && hasQuery;

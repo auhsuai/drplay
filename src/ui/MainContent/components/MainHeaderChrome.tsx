@@ -60,6 +60,8 @@ interface MainHeaderChromeProps {
   sportsRootActive?: boolean | undefined;
   sportsMatchActive?: boolean | undefined;
   sourceFilterBar?: ReactNode;
+  searchSettingsOpen?: boolean | undefined;
+  onSearchSettingsOpenChange?: ((open: boolean) => void) | undefined;
 }
 
 export function MainHeaderChrome({
@@ -101,6 +103,8 @@ export function MainHeaderChrome({
   sportsRootActive = false,
   sportsMatchActive = false,
   sourceFilterBar,
+  searchSettingsOpen,
+  onSearchSettingsOpenChange,
 }: MainHeaderChromeProps) {
   return (
     <div
@@ -130,6 +134,8 @@ export function MainHeaderChrome({
         searchInputRef={searchInputRef}
         onSearchEnter={onSearchEnter}
         sourceFilterBar={sourceFilterBar}
+        searchSettingsOpen={searchSettingsOpen}
+        onSearchSettingsOpenChange={onSearchSettingsOpenChange}
       />
 
       <SelectionToolbar

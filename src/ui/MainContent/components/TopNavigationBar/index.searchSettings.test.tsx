@@ -104,7 +104,7 @@ afterEach(() => {
 });
 
 describe("Search settings panel sections (P4)", () => {
-  it("DISPLAY heading is directly followed by the real display-filter controls inside the scrollable panel", () => {
+  it("Display heading is directly followed by the real display-filter controls inside the scrollable panel", () => {
     render(<TopNavigationBar {...makeProps()} />);
     const panel = openPanel();
 
@@ -129,7 +129,7 @@ describe("Search settings panel sections (P4)", () => {
     expect(panel.className).toContain("max-h-[80vh]");
   });
 
-  it("renders Search mode, Display controls and Filter Reference with no Advanced Filters section", () => {
+  it("renders Search mode, Search sources, Display controls and Filter Reference with no Advanced Filters section", () => {
     render(<TopNavigationBar {...makeProps()} />);
     const panel = openPanel();
 
@@ -139,9 +139,13 @@ describe("Search settings panel sections (P4)", () => {
       }),
     ).toBeTruthy();
     expect(within(panel).getByText(en.search.settings_mode)).toBeTruthy();
+    expect(within(panel).getByText(en.search.settings_sources)).toBeTruthy();
     expect(within(panel).getByText(en.search.settings_display)).toBeTruthy();
     expect(within(panel).getByText(en.search.settings_lookup)).toBeTruthy();
-    expect(within(panel).getAllByRole("heading", { level: 3 })).toHaveLength(3);
+    expect(
+      within(panel).getByTestId("search-settings-sources-section"),
+    ).toBeTruthy();
+    expect(within(panel).getAllByRole("heading", { level: 3 })).toHaveLength(4);
 
     const displayControls = within(panel).getByTestId(
       "search-settings-display-controls",

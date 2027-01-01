@@ -136,6 +136,12 @@ export const MainContent = React.memo(function MainContent(
     hhpandaGateEnabled &&
     !hasSearchQuery &&
     parseSportsMatchFolderId(currentFolderId) !== null;
+  // Shared search-settings disclosure: the header gear and the empty-source
+  // hint both open this one panel.
+  const [searchSettingsOpen, setSearchSettingsOpen] = React.useState(false);
+  const openSearchSettings = React.useCallback(() => {
+    setSearchSettingsOpen(true);
+  }, []);
 
   return (
     // Non-scrolling column around the list. The floating surfaces are
@@ -225,6 +231,8 @@ export const MainContent = React.memo(function MainContent(
           availableCategories={availableCategories}
           categoryCounts={categoryCounts}
           setSourceFilter={setSourceFilter}
+          searchSettingsOpen={searchSettingsOpen}
+          onSearchSettingsOpenChange={setSearchSettingsOpen}
         />
 
         <MainContentBody
@@ -277,6 +285,7 @@ export const MainContent = React.memo(function MainContent(
           onBulkAddToPlaylist={handleBulkAddToPlaylist}
           onBulkCopyClick={handleBulkCopyClick}
           onBulkCopyToTelegramClick={handleBulkCopyToTelegramClick}
+          onOpenSearchSettings={openSearchSettings}
         />
 
         <BulkDeleteConfirmModal

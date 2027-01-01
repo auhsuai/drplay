@@ -7,6 +7,7 @@ import { useAuthStore } from "../store/authStore";
 import type { Source3ShowSummary } from "../utils/source3Api";
 import { source3SearchShows } from "../utils/source3Api";
 import { setHhpandaGateEnabled } from "../utils/hhpandaGate";
+import { writeSearchSources } from "../utils/searchSources";
 import {
   SOURCE3_ROOT_ID,
   source3ServerFolderId,
@@ -136,6 +137,29 @@ describe("useSource3Search", () => {
       "a",
       "origin",
     ]);
+  });
+
+  it("skips the global root scope when the Web source is off, but still searches its own tree", async () => {
+    setHhpandaGateEnabled(true);
+    writeSearchSources({ web: false, drive: true, telegram: false });
+    mockedSearch.mockResolvedValue([show(SHOW_SLUG, "Dragon Rophim")]);
+    const view = renderSearch("dragon", "virtual-root", { global: true });
+    expect(view.result.current).toMatchObject({ status: "idle", items: [] });
+    await advance(SOURCE3_SEARCH_DEBOUNCE_MS * 2);
+    expect(mockedSearch).not.toHaveBeenCalled();
+
+    view.rerender({
+      query: "dragon",
+      folder: source3ShowFolderId(SHOW_SLUG),
+      scope: { global: false },
+    });
+    expect(view.result.current.status).toBe("loading");
+    await advance(SOURCE3_SEARCH_DEBOUNCE_MS);
+    expect(mockedSearch).toHaveBeenCalledWith("dragon");
+    expect(view.result.current).toMatchObject({
+      status: "success",
+      items: [show(SHOW_SLUG, "Dragon Rophim")],
+    });
   });
 
   it("runs in global scope at the virtual root, stays idle in Drive and other web trees, and stays active in its own tree", async () => {

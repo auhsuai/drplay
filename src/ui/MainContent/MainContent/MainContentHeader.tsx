@@ -53,6 +53,8 @@ interface MainContentHeaderProps {
   availableCategories: RootSourceCategory[];
   categoryCounts: Record<RootSourceCategory, number>;
   setSourceFilter: Dispatch<SetStateAction<RootSourceCategory[]>>;
+  searchSettingsOpen: boolean;
+  onSearchSettingsOpenChange: (open: boolean) => void;
 }
 
 export function MainContentHeader({
@@ -94,6 +96,8 @@ export function MainContentHeader({
   availableCategories,
   categoryCounts,
   setSourceFilter,
+  searchSettingsOpen,
+  onSearchSettingsOpenChange,
 }: MainContentHeaderProps) {
   // Search sort wiring (Phase B2): while a search is active the header's
   // sortOption/onSortChange route through the SEARCH sort model, never the
@@ -158,6 +162,8 @@ export function MainContentHeader({
       sportsRefresh={isSearchActive ? undefined : sportsRefresh}
       sportsRootActive={isSearchActive ? false : sportsRootActive}
       sportsMatchActive={isSearchActive ? false : sportsMatchActive}
+      searchSettingsOpen={searchSettingsOpen}
+      onSearchSettingsOpenChange={onSearchSettingsOpenChange}
       sourceFilterBar={
         isVirtualRoot ? (
           <RootSourceFilterBar

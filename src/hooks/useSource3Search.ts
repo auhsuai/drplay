@@ -15,6 +15,7 @@ import {
   parseSource3ShowFolderId,
 } from "../utils/source3Root";
 import { useHhpandaGateEnabled } from "./useHhpandaGateEnabled";
+import { useSearchSources } from "./useSearchSources";
 
 export const SOURCE3_SEARCH_DEBOUNCE_MS = 275;
 
@@ -60,8 +61,13 @@ export function useSource3Search(
 ): Source3SearchState {
   const gateEnabled = useHhpandaGateEnabled();
   const accountId = useActiveAccountId();
+  const [searchSources] = useSearchSources();
+  // The source filter gates only the Root Folders global scope; searching
+  // inside a Rophim folder always runs.
   const enabled =
-    gateEnabled && (isSource3Folder(currentFolderId) || scope?.global === true);
+    gateEnabled &&
+    (isSource3Folder(currentFolderId) ||
+      (scope?.global === true && searchSources.web));
   const key = query.trim();
   const hasQuery = key !== "";
   const active = enabled && hasQuery;

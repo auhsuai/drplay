@@ -180,6 +180,19 @@ describe("useDriveRemoteSearch", () => {
     }
   });
 
+  it("R1a. driveEnabled=false gate (Root Folders source off) -> idle and ZERO requests", async () => {
+    mockedDriveFetch.mockResolvedValue(jsonResponse(searchBody([])));
+
+    const view = renderRemote("song", { driveEnabled: false });
+    expect(view.result.current.status).toBe("idle");
+    expect(view.result.current.hits).toEqual([]);
+
+    await waitMs(SETTLE_MS);
+    expect(mockedDriveFetch).not.toHaveBeenCalled();
+    expect(view.result.current.status).toBe("idle");
+    view.unmount();
+  });
+
   it("R1b. account gate: no account or the pre-hydration sentinel -> idle and ZERO requests", async () => {
     // Why this matters: useDriveExplorer falls back to getCurrentUserEmail(),
     // which returns DEFAULT_USER_EMAIL until the auth store hydrates. A request

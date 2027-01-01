@@ -1,5 +1,15 @@
 // @vitest-environment jsdom
-import { ROOT_ID, makeFile, seed, seedOutOfIdOrder, mount, mountWith, displayedIds, selectedArray, click } from "./useDriveExplorerSelectionTestUtils";
+import {
+  ROOT_ID,
+  makeFile,
+  seed,
+  seedOutOfIdOrder,
+  mount,
+  mountWith,
+  displayedIds,
+  selectedArray,
+  click,
+} from "./useDriveExplorerSelectionTestUtils";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { act, waitFor } from "@testing-library/react";
 import { db } from "../db/db";
@@ -7,8 +17,7 @@ import { useDriveStore } from "../store/driveStore";
 import { useAuthStore } from "../store/authStore";
 import { resetSearchWorkerState } from "../search/search.worker";
 import { VIRTUAL_ROOT_ID } from "../utils/driveConstants";
-
-
+import { writeSearchSources } from "../utils/searchSources";
 
 describe("useDriveExplorer mouse selection (Windows Explorer semantics)", () => {
   beforeEach(async () => {
@@ -166,6 +175,7 @@ describe("useDriveExplorer mouse selection (Windows Explorer semantics)", () => 
   });
 
   it("13h. Ctrl+A select-all stays a no-op on the virtual root even with search hits", async () => {
+    writeSearchSources({ web: true, drive: true, telegram: false });
     await seedOutOfIdOrder();
     const view = mount(VIRTUAL_ROOT_ID);
     await waitFor(() => {

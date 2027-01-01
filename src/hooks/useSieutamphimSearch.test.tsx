@@ -7,6 +7,7 @@ import { useAuthStore } from "../store/authStore";
 import type { StpShowSummary } from "../utils/sieutamphimApi";
 import { sieutamphimSearchShows } from "../utils/sieutamphimApi";
 import { setHhpandaGateEnabled } from "../utils/hhpandaGate";
+import { writeSearchSources } from "../utils/searchSources";
 import * as stpIndex from "../utils/sieutamphimIndex";
 import { STP_ROOT_ID, stpShowFolderId } from "../utils/sieutamphimRoot";
 import { HHPANDA_ROOT_ID } from "../utils/hhpandaRoot";
@@ -297,6 +298,29 @@ describe("useSieutamphimSearch", () => {
     await advance(STP_SEARCH_DEBOUNCE_MS);
     expect(mockedSearch).toHaveBeenCalledTimes(2);
     expect(view.result.current.status).toBe("success");
+  });
+
+  it("skips the global root scope when the Web source is off, but still searches its own tree", async () => {
+    setHhpandaGateEnabled(true);
+    writeSearchSources({ web: false, drive: true, telegram: false });
+    mockedSearch.mockResolvedValue([show("a", "Conan A")]);
+    const view = renderSearch("conan", "virtual-root", { global: true });
+    expect(view.result.current).toMatchObject({ status: "idle", items: [] });
+    await advance(STP_SEARCH_DEBOUNCE_MS * 2);
+    expect(mockedSearch).not.toHaveBeenCalled();
+
+    view.rerender({
+      query: "conan",
+      folder: stpShowFolderId("conan-show"),
+      scope: { global: false },
+    });
+    expect(view.result.current.status).toBe("loading");
+    await advance(STP_SEARCH_DEBOUNCE_MS);
+    expect(mockedSearch).toHaveBeenCalledWith("conan");
+    expect(view.result.current).toMatchObject({
+      status: "success",
+      items: [show("a", "Conan A")],
+    });
   });
 
   it("post-filters online results to title matches only", async () => {

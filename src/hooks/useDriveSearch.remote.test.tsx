@@ -12,6 +12,8 @@ import type {
 import type { SearchHit } from "../search/searchEngine";
 import { useDriveStore } from "../store/driveStore";
 import { resetSearchWorkerState } from "../search/search.worker";
+import { VIRTUAL_ROOT_ID } from "../utils/driveConstants";
+import { writeSearchSources } from "../utils/searchSources";
 
 // S5: the merge wiring of useDriveSearch. The remote half is fully mocked (no
 // network, no timer) so the ONLY thing under test is "local engine result +
@@ -317,6 +319,22 @@ describe("useDriveSearch + remote merge", () => {
     expect(
       view.result.current.globalSearchItems.map((i) => i.id).sort(),
     ).toEqual(["a1", "r1"]);
+    view.unmount();
+  });
+
+  it("M11. gates remote Drive at Root Folders by the drive source (shared counts as Drive)", async () => {
+    writeSearchSources({ web: true, drive: false, telegram: true });
+    const view = renderHook(() =>
+      useDriveSearch(VIRTUAL_ROOT_ID, TOKEN, ACCOUNT),
+    );
+    await settle(view, "song");
+    expect(lastRemoteCall()?.[1].driveEnabled).toBe(false);
+
+    act(() => {
+      writeSearchSources({ web: true, drive: true, telegram: false });
+    });
+    expect(lastRemoteCall()?.[1].driveEnabled).toBe(true);
+    expect(lastRemoteCall()?.[1].rootIds).toEqual([FOLDER_A]);
     view.unmount();
   });
 

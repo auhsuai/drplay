@@ -16,9 +16,12 @@ import type { TelegramRootScanState } from "../../../hooks/useTelegramRootScan";
 import { useMyDriveScope } from "../../../hooks/useMyDriveScope";
 import { useDriveStore } from "../../../store/driveStore";
 import {
+  rootSource,
   rootSourceCategory,
   type RootSourceCategory,
 } from "../../../utils/rootFolders";
+import { useSearchSources } from "../../../hooks/useSearchSources";
+import { isRootAllowedBySearchSources } from "../../../utils/searchSources";
 import {
   buildWatchEntries,
   resolveMainBodyView,
@@ -123,6 +126,7 @@ interface MainContentBodyProps {
   onBulkAddToPlaylist: (playlistId: string) => Promise<void>;
   onBulkCopyClick: () => void;
   onBulkCopyToTelegramClick?: (() => void) | undefined;
+  onOpenSearchSettings: () => void;
 }
 
 export function MainContentBody({
@@ -175,10 +179,18 @@ export function MainContentBody({
   onBulkAddToPlaylist,
   onBulkCopyClick,
   onBulkCopyToTelegramClick,
+  onOpenSearchSettings,
 }: MainContentBodyProps) {
   const { t } = useTranslation();
   const [columnsConfig] = useListColumnsConfig();
   const hhpandaGateEnabled = useHhpandaGateEnabled();
+  const [searchSources] = useSearchSources();
+  const rootFolders = useDriveStore((state) => state.rootFolders);
+  const allSearchSourcesOff =
+    !searchSources.web && !searchSources.drive && !searchSources.telegram;
+  const noSearchSources =
+    isVirtualRoot && hasSearchQuery && allSearchSourcesOff;
+  const webSourceEnabled = !isVirtualRoot || searchSources.web;
   const isSportsRootView =
     hhpandaGateEnabled && currentFolderId === SPORTS_ROOT_ID;
   const sportsMatchDetailId =
@@ -405,27 +417,45 @@ export function MainContentBody({
   // keeps mocked explorers that predate the field rendering as settled.
   const searchLoadingField = explorer.searchLoading as boolean | undefined;
   const isSearchLoading = searchLoadingField === true;
-  const effectiveSearchLoading = isSearchLoading || omnibox.isPending;
+  // Slice 2.3b: a filtered-off local source must not light the one indicator.
+  // Drive/Telegram are always possible when enabled; web-only roots count via
+  // the configured root list (default Root Folders search is web-only).
+  const localSearchSourceEnabled =
+    !isVirtualRoot ||
+    searchSources.drive ||
+    searchSources.telegram ||
+    rootFolders.some((root) =>
+      isRootAllowedBySearchSources(rootSource(root), searchSources),
+    );
+  const effectiveSearchLoading =
+    (isSearchLoading && localSearchSourceEnabled) || omnibox.isPending;
   const hasOmniboxRow = omnibox.target !== null || omnibox.errorCode !== null;
   const hasHhpandaSearch =
-    hhpandaSearch.status === "success" && hhpandaSearch.items.length > 0;
+    webSourceEnabled &&
+    hhpandaSearch.status === "success" &&
+    hhpandaSearch.items.length > 0;
   const hasStpSearch =
-    stpSearch.status === "success" && stpSearch.items.length > 0;
+    webSourceEnabled &&
+    stpSearch.status === "success" &&
+    stpSearch.items.length > 0;
   const hasSource3Search =
-    source3Search.status === "success" && source3Search.items.length > 0;
+    webSourceEnabled &&
+    source3Search.status === "success" &&
+    source3Search.items.length > 0;
   // One search indicator for the whole view: primary local/Drive/Telegram
-  // search plus all three web searches. Slice 2.3b source filters OR into this
-  // same loading flag.
+  // search plus all three web searches, OR-ed only for sources still enabled.
   const webSearchLoading =
-    hhpandaSearch.status === "loading" ||
-    stpSearch.status === "loading" ||
-    source3Search.status === "loading";
+    webSourceEnabled &&
+    (hhpandaSearch.status === "loading" ||
+      stpSearch.status === "loading" ||
+      source3Search.status === "loading");
   const anySearchLoading = effectiveSearchLoading || webSearchLoading;
   const isGlobalSearch = isVirtualRoot && hasSearchQuery;
   const anyWebSearchError =
-    hhpandaSearch.status === "error" ||
-    stpSearch.status === "error" ||
-    source3Search.status === "error";
+    webSourceEnabled &&
+    (hhpandaSearch.status === "error" ||
+      stpSearch.status === "error" ||
+      source3Search.status === "error");
   const anySearchHits =
     explorer.filteredItems.length > 0 ||
     hasOmniboxRow ||
@@ -463,11 +493,13 @@ export function MainContentBody({
     : "relevance:desc";
   const contentKey = !hasSearchQuery
     ? `folder:${currentFolderId}`
-    : explorer.filteredItems.length > 0
-      ? `search-results:${trimmedSearchQuery}:${searchModeKey}:${searchSortKey}:${searchResultsSignature}`
-      : anySearchLoading
-        ? `search-pending:${searchModeKey}`
-        : `search-empty:${trimmedSearchQuery}:${searchModeKey}:${searchSortKey}`;
+    : noSearchSources
+      ? `search-sources-empty:${trimmedSearchQuery}`
+      : explorer.filteredItems.length > 0
+        ? `search-results:${trimmedSearchQuery}:${searchModeKey}:${searchSortKey}:${searchResultsSignature}`
+        : anySearchLoading
+          ? `search-pending:${searchModeKey}`
+          : `search-empty:${trimmedSearchQuery}:${searchModeKey}:${searchSortKey}`;
   // S-05: the result cap is deliberate, so the UI must ADMIT that the list is
   // partial instead of presenting the derived page count as everything. Both
   // members are runtime-guarded (`as boolean | undefined`) so mocked explorers
@@ -489,13 +521,14 @@ export function MainContentBody({
 
   const bodyView = resolveMainBodyView({
     activeTab,
-    isSearchLoading: anySearchLoading,
-    filteredItemCount:
-      explorer.filteredItems.length +
-      (hasOmniboxRow ? 1 : 0) +
-      (hasHhpandaSearch ? 1 : 0) +
-      (hasStpSearch ? 1 : 0) +
-      (hasSource3Search ? 1 : 0),
+    isSearchLoading: noSearchSources ? false : anySearchLoading,
+    filteredItemCount: noSearchSources
+      ? 0
+      : explorer.filteredItems.length +
+        (hasOmniboxRow ? 1 : 0) +
+        (hasHhpandaSearch ? 1 : 0) +
+        (hasStpSearch ? 1 : 0) +
+        (hasSource3Search ? 1 : 0),
     hasSearchQuery,
     listingError,
     isTelegramRoot: telegramScan.isTelegramRoot,
@@ -568,7 +601,7 @@ export function MainContentBody({
                 answered yet) shares the same skeleton contract as isLoading and
                 crossfades to the list without remounting the scroll container. */}
               <SkeletonTransition
-                loading={isLoading || isListingPending}
+                loading={(isLoading || isListingPending) && !noSearchSources}
                 contentKey={contentKey}
                 data-testid="main-content-transition"
                 skeleton={
@@ -588,7 +621,25 @@ export function MainContentBody({
                   ) : (
                     <div className="text-gray-500 py-10 text-center">
                       {bodyView.reason === "search-empty" ? (
-                        showGlobalWebError ? (
+                        noSearchSources ? (
+                          <div
+                            data-testid="search-sources-empty"
+                            className="flex flex-col items-center gap-3"
+                          >
+                            <p>{t("search.sources_empty")}</p>
+                            <p className="text-sm text-gray-400 dark:text-gray-500">
+                              {t("search.sources_empty_hint")}
+                            </p>
+                            <button
+                              type="button"
+                              data-testid="search-sources-open-settings"
+                              onClick={onOpenSearchSettings}
+                              className="px-5 py-2.5 bg-brand-primary hover:bg-brand-hover text-white rounded-xl text-sm font-medium transition-colors"
+                            >
+                              {t("search.open_settings")}
+                            </button>
+                          </div>
+                        ) : showGlobalWebError ? (
                           <SearchErrorBox
                             testId="web-search-error"
                             message={t("drive.search_error")}

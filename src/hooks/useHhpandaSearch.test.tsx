@@ -7,6 +7,7 @@ import { useAuthStore } from "../store/authStore";
 import type { HhpandaShowSummary } from "../utils/hhpandaApi";
 import { hhpandaSearchShows } from "../utils/hhpandaApi";
 import { setHhpandaGateEnabled } from "../utils/hhpandaGate";
+import { writeSearchSources } from "../utils/searchSources";
 import * as hhpandaIndex from "../utils/hhpandaIndex";
 import { HHPANDA_ROOT_ID, hhpandaShowFolderId } from "../utils/hhpandaRoot";
 import { STP_ROOT_ID } from "../utils/sieutamphimRoot";
@@ -326,6 +327,51 @@ describe("useHhpandaSearch", () => {
     await advance(HHPANDA_SEARCH_DEBOUNCE_MS);
     expect(mockedSearch).toHaveBeenCalledTimes(2);
     expect(view.result.current.status).toBe("success");
+  });
+
+  it("skips the global root scope when the Web source is off, but still searches its own tree", async () => {
+    setHhpandaGateEnabled(true);
+    writeSearchSources({ web: false, drive: true, telegram: false });
+    mockedSearch.mockResolvedValue([show("a", "Tien A")]);
+    const view = renderSearch("tien", "virtual-root", { global: true });
+    expect(view.result.current).toMatchObject({ status: "idle", items: [] });
+    await advance(HHPANDA_SEARCH_DEBOUNCE_MS * 2);
+    expect(mockedSearch).not.toHaveBeenCalled();
+
+    view.rerender({
+      query: "tien",
+      folder: hhpandaShowFolderId("tien-nghich"),
+      scope: { global: false },
+    });
+    expect(view.result.current.status).toBe("loading");
+    await advance(HHPANDA_SEARCH_DEBOUNCE_MS);
+    expect(mockedSearch).toHaveBeenCalledWith("tien");
+    expect(view.result.current).toMatchObject({
+      status: "success",
+      items: [show("a", "Tien A")],
+    });
+  });
+
+  it("follows Web source changes at the global root scope", async () => {
+    setHhpandaGateEnabled(true);
+    mockedSearch.mockResolvedValue([show("a", "Tien A")]);
+    const view = renderSearch("tien", "virtual-root", { global: true });
+    await advance(HHPANDA_SEARCH_DEBOUNCE_MS);
+    expect(view.result.current.status).toBe("success");
+
+    act(() => {
+      writeSearchSources({ web: false, drive: false, telegram: false });
+    });
+    expect(view.result.current).toMatchObject({ status: "idle", items: [] });
+    await advance(HHPANDA_SEARCH_DEBOUNCE_MS * 2);
+    expect(mockedSearch).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      writeSearchSources({ web: true, drive: false, telegram: false });
+    });
+    expect(view.result.current.status).toBe("loading");
+    await advance(HHPANDA_SEARCH_DEBOUNCE_MS);
+    expect(mockedSearch).toHaveBeenCalledTimes(2);
   });
 
   it("post-filters online results to title/enName matches only", async () => {

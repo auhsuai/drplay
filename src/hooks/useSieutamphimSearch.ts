@@ -11,6 +11,7 @@ import { searchStpShowsLocal } from "../utils/sieutamphimLocalSearch";
 import { matchesShowSearchFields } from "../utils/webShowSearchMatch";
 import { STP_ROOT_ID, parseStpShowFolderId } from "../utils/sieutamphimRoot";
 import { useHhpandaGateEnabled } from "./useHhpandaGateEnabled";
+import { useSearchSources } from "./useSearchSources";
 
 export const STP_SEARCH_DEBOUNCE_MS = 275;
 
@@ -62,8 +63,13 @@ export function useSieutamphimSearch(
 ): StpSearchState {
   const gateEnabled = useHhpandaGateEnabled();
   const accountId = useActiveAccountId();
+  const [searchSources] = useSearchSources();
+  // The source filter gates only the Root Folders global scope; searching
+  // inside a SieuTamPhim folder always runs.
   const enabled =
-    gateEnabled && (isStpFolder(currentFolderId) || scope?.global === true);
+    gateEnabled &&
+    (isStpFolder(currentFolderId) ||
+      (scope?.global === true && searchSources.web));
   const key = query.trim();
   const hasQuery = key !== "";
   const active = enabled && hasQuery;
