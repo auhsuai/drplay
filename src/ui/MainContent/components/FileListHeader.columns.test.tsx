@@ -55,10 +55,14 @@ describe("FileListHeader columns settings panel", () => {
       "drive.col_date_modified",
       "drive.col_size",
     ]);
-    expect(headers[0]?.className).toContain("min-w-[240px]");
-    expect(headers[1]?.className).toContain("hidden sm:block");
+    expect(headers[0]?.className).toContain("flex-1");
+    expect(headers[0]?.className).toContain("min-w-0");
+    expect(headers[0]?.className).not.toContain("min-w-[240px]");
     expect(headers[1]?.className).toContain("w-[128px]");
+    expect(headers[1]?.className).toContain("shrink-0");
+    expect(headers[1]?.className).not.toContain("hidden");
     expect(headers[2]?.className).toContain("w-[96px]");
+    expect(headers[2]?.className).toContain("shrink-0");
     expect(headers[2]?.className).toContain("text-right");
     expect(container.querySelector("[data-column-placeholder]")).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -143,8 +147,12 @@ describe("FileListHeader columns settings panel", () => {
     const slot2 = screen.getByRole("columnheader", {
       name: "filters.fields.album.label",
     });
-    expect(slot1.className).toContain("hidden lg:block");
-    expect(slot2.className).toContain("hidden xl:block");
+    expect(slot1.className).toContain("w-[160px]");
+    expect(slot1.className).toContain("shrink-0");
+    expect(slot1.className).not.toContain("hidden");
+    expect(slot2.className).toContain("w-[160px]");
+    expect(slot2.className).toContain("shrink-0");
+    expect(slot2.className).not.toContain("hidden");
     // Only two optional slots exist; Date + Size stay fixed.
     expect(
       panel.querySelectorAll('[aria-label^="drive.col_slot_"]'),
@@ -177,7 +185,7 @@ describe("FileListHeader columns settings panel", () => {
     expect(placeholder).not.toBeNull();
     expect(artistBefore).toContain(placeholder.className);
     expect(placeholder.className).toContain("w-[160px]");
-    expect(placeholder.className).toContain("hidden lg:block");
+    expect(placeholder.className).not.toContain("hidden");
     expect(
       screen.getByRole("columnheader", { name: "drive.col_size" }).className,
     ).toBe(sizeBefore);

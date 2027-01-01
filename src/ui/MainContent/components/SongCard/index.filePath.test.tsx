@@ -82,7 +82,9 @@ describe("SongCard file path on the metadata line", () => {
     expect(path.className).toContain("truncate");
     expect(path.className).toContain("min-w-0");
     expect(path.className).toContain("text-[11px]");
-    expect(metadata.className).toContain("shrink-0");
+    expect(metadata.className).toContain("truncate");
+    expect(metadata.className).toContain("min-w-0");
+    expect(metadata.className).not.toContain("shrink-0");
     expect(metadata.parentElement).toBe(subtitle);
     expect(path.parentElement).toBe(subtitle);
     expect(subtitle.children[0]).toBe(metadata);

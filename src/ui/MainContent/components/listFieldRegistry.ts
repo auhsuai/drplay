@@ -358,8 +358,8 @@ export function getListFieldValue(
 export type ListFieldSlot = "fixed" | 0 | 1;
 
 /**
- * Width + responsive classes for one column slot, shared by the header and
- * rows. Optional slots hide first as the window narrows, then Date at `sm`;
+ * Width classes for one column slot, shared by the header and rows. Every
+ * configured column stays visible at all widths (no responsive hiding);
  * toggling a column off keeps the exact same track (placeholder) so the
  * remaining columns never shift.
  */
@@ -368,9 +368,8 @@ export function listFieldTrackClass(
   slot: ListFieldSlot,
 ): string {
   if (slot === 0 || slot === 1) {
-    return `${LIST_OPTIONAL_RESPONSIVE[slot]} ${def.widthClass}`;
+    return `${LIST_OPTIONAL_RESPONSIVE[slot]} ${def.widthClass}`.trim();
   }
-  if (def.id === "modified") return `hidden sm:block ${def.widthClass}`;
   return def.widthClass;
 }
 

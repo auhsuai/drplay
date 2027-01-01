@@ -3,7 +3,7 @@ import { mockedFetch, makeItem, baseProps } from "./songCardTestUtils";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, waitFor, act } from "@testing-library/react";
 import { SongCard } from "./SongCard";
-import { LIST_DATE_TRACK, LIST_SIZE_TRACK } from "./listColumnLayout";
+import { LIST_DATE_WIDTH, LIST_SIZE_TRACK } from "./listColumnLayout";
 import type { DriveItem } from "../../../types";
 
 // The subtitle is the card's ONLY artist surface before playback: the artist
@@ -138,7 +138,6 @@ describe("SongCard subtitle (artist + duration)", () => {
   });
 });
 
-
 // Date column: every row (folders included) renders its real modifiedTime in
 // a dedicated column; missing/malformed timestamps render "—", never a
 // fabricated date (same policy as TrashItemRow.formatDeletedDate).
@@ -174,7 +173,7 @@ describe("SongCard date column", () => {
     // row stay in lockstep — assert the token's own class string, not a raw
     // arbitrary-value selector.
     const dateCells = Array.from(container.querySelectorAll("span")).filter(
-      (el) => el.className.includes(LIST_DATE_TRACK.split(" ")[1] ?? ""),
+      (el) => el.className.includes(LIST_DATE_WIDTH),
     );
     expect(dateCells).toHaveLength(1);
     expect(dateCells[0]?.textContent).toBe(expected);
@@ -259,7 +258,7 @@ describe("SongCard date column", () => {
       />,
     );
     const dateCells = Array.from(container.querySelectorAll("span")).filter(
-      (el) => el.className.includes(LIST_DATE_TRACK.split(" ")[1] ?? ""),
+      (el) => el.className.includes(LIST_DATE_WIDTH),
     );
     expect(dateCells).toHaveLength(1);
     expect(dateCells[0]?.textContent).toBe(expected);
@@ -285,7 +284,7 @@ describe("SongCard date column", () => {
       />,
     );
     const dateCells = Array.from(container.querySelectorAll("span")).filter(
-      (el) => el.className.includes(LIST_DATE_TRACK.split(" ")[1] ?? ""),
+      (el) => el.className.includes(LIST_DATE_WIDTH),
     );
     expect(dateCells).toHaveLength(1);
     expect(dateCells[0]?.textContent).toBe("—");
@@ -318,7 +317,6 @@ describe("SongCard date column", () => {
     ).toBeNull();
   });
 });
-
 
 // Size column: driven by the listing's item.size (number), independent of the
 // async metadata load — the subtitle no longer shows a size at all (the user

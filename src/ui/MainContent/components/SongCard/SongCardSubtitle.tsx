@@ -80,14 +80,11 @@ export function SongCardSubtitle({
           : t("telegram.manifest.status_ok", { parts: manifest.partCount });
   return item.isFolder ? (
     <div className={SUBTITLE_ROW_CLASS}>
-      <span className="truncate">
+      <span className="truncate min-w-0">
         {needsLogin ? t("drive.needs_login") : t("drive.folders")}
       </span>
       {hhpandaNewCount > 0 ? (
-        <span
-          data-testid="hhpanda-show-new-badge"
-          className={NEW_BADGE_CLASS}
-        >
+        <span data-testid="hhpanda-show-new-badge" className={NEW_BADGE_CLASS}>
           {t("hhpanda.badge.new_count", { count: hhpandaNewCount })}
         </span>
       ) : null}
@@ -150,7 +147,7 @@ export function SongCardSubtitle({
       ) : subtitle !== "" ? (
         <span
           data-testid="song-card-metadata"
-          className="truncate text-[11px] font-medium tracking-wide shrink-0"
+          className="truncate text-[11px] font-medium tracking-wide min-w-0"
         >
           {subtitle}
         </span>

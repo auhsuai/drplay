@@ -302,14 +302,22 @@ describe("list field registry", () => {
     }
   });
 
-  it("builds slot classes with responsive hiding for optional columns", () => {
+  it("builds fixed slot classes without responsive hiding", () => {
     const artist = getListFieldDef("artist");
     const modified = getListFieldDef("modified");
     const size = getListFieldDef("size");
-    expect(listFieldTrackClass(artist, 0)).toContain("hidden lg:block");
-    expect(listFieldTrackClass(artist, 1)).toContain("hidden xl:block");
-    expect(listFieldTrackClass(modified, "fixed")).toContain("hidden sm:block");
-    expect(listFieldTrackClass(size, "fixed")).not.toContain("hidden");
-    expect(listFieldTrackClass(size, "fixed")).toContain("text-right");
+    for (const slot of [0, 1] as const) {
+      const track = listFieldTrackClass(artist, slot);
+      expect(track).toContain("w-[160px]");
+      expect(track).toContain("shrink-0");
+      expect(track).not.toContain("hidden");
+    }
+    const modifiedTrack = listFieldTrackClass(modified, "fixed");
+    expect(modifiedTrack).toContain("w-[128px]");
+    expect(modifiedTrack).toContain("shrink-0");
+    expect(modifiedTrack).not.toContain("hidden");
+    const sizeTrack = listFieldTrackClass(size, "fixed");
+    expect(sizeTrack).not.toContain("hidden");
+    expect(sizeTrack).toContain("text-right");
   });
 });
