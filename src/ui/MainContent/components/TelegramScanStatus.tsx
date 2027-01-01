@@ -1,49 +1,30 @@
-import { useEffect, useState } from "react";
 import { CircleAlert, LoaderCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { TelegramRootScanState } from "../../../hooks/useTelegramRootScan";
 
-// Material Design 3 short plain message duration for the "up to date" state.
-export const TELEGRAM_UP_TO_DATE_HIDE_MS = 4000;
-
 /**
  * Compact one-line scan status for a Telegram root/topic, reusing the existing
- * muted/error/retry styling of the listing error state. The "up to date"
- * message auto-hides after 4s; in-progress and error states stay visible.
+ * muted/error/retry styling of the listing error state. In-progress phases are
+ * shown only while the list is still empty; errors stay visible with retry and
+ * the "up to date" state is never shown.
  */
-export function TelegramScanStatus({ scan }: { scan: TelegramRootScanState }) {
+export function TelegramScanStatus({
+  scan,
+  hasRows,
+}: {
+  scan: TelegramRootScanState;
+  hasRows: boolean;
+}) {
   const { t } = useTranslation();
   const phase = scan.phase;
-  const doneSignature =
-    scan.isTelegramRoot && scan.peerId !== null && phase === "done"
-      ? `${scan.peerId}:${String(scan.topicId ?? "")}:${String(scan.indexedCount)}:${scan.mode ?? ""}`
-      : null;
-  const [trackedDoneSignature, setTrackedDoneSignature] = useState<
-    string | null
-  >(doneSignature);
-  const [hiddenDoneSignature, setHiddenDoneSignature] = useState<string | null>(
-    null,
-  );
-
-  if (trackedDoneSignature !== doneSignature) {
-    setTrackedDoneSignature(doneSignature);
-    if (doneSignature === null) setHiddenDoneSignature(null);
-  }
-
-  useEffect(() => {
-    if (doneSignature === null) return;
-    const timer = setTimeout(() => {
-      setHiddenDoneSignature(doneSignature);
-    }, TELEGRAM_UP_TO_DATE_HIDE_MS);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [doneSignature]);
 
   if (!scan.isTelegramRoot || scan.peerId === null || phase === null) {
     return null;
   }
-  if (doneSignature !== null && hiddenDoneSignature === doneSignature) {
+  if (phase === "done") {
+    return null;
+  }
+  if (phase !== "error" && hasRows) {
     return null;
   }
   return (
@@ -64,7 +45,6 @@ export function TelegramScanStatus({ scan }: { scan: TelegramRootScanState }) {
         </span>
       )}
       {phase === "paused" && <span>{t("telegram_root.paused")}</span>}
-      {phase === "done" && <span>{t("telegram_root.up_to_date")}</span>}
       {phase === "error" && (
         <span className="flex items-center gap-2 text-red-500">
           <CircleAlert className="w-4 h-4 shrink-0" aria-hidden />

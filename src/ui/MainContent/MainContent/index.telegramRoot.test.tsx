@@ -303,7 +303,7 @@ afterEach(() => {
 });
 
 describe("MainContent Telegram root scan status", () => {
-  it("starts the scan, shows indexed progress/waiting/paused/done, and keeps cached rows visible", () => {
+  it("starts the scan, keeps scan status silent while cached rows exist, and keeps cached rows visible", () => {
     useDriveExplorerMock.mockReturnValue(
       makeExplorerState(makeTelegramItems()),
     );
@@ -317,8 +317,62 @@ describe("MainContent Telegram root scan status", () => {
     );
 
     const call = lastScan();
+    const status = () => screen.queryByTestId("telegram-scan-status");
+    expect(status()).toBeNull();
+
+    act(() => {
+      call.options.onProgress?.({
+        peerId: PEER_ID,
+        phase: "scanning",
+        indexedCount: 3,
+        mode: "initial",
+      });
+    });
+    expect(status()).toBeNull();
+
+    act(() => {
+      call.options.onProgress?.({
+        peerId: PEER_ID,
+        phase: "waiting",
+        indexedCount: 3,
+        waitSeconds: 9,
+        mode: "initial",
+      });
+    });
+    expect(status()).toBeNull();
+
+    act(() => {
+      call.options.onProgress?.({
+        peerId: PEER_ID,
+        phase: "paused",
+        indexedCount: 3,
+        mode: "initial",
+      });
+    });
+    expect(status()).toBeNull();
+
+    act(() => {
+      call.options.onProgress?.({
+        peerId: PEER_ID,
+        phase: "done",
+        indexedCount: 3,
+        mode: "initial",
+      });
+    });
+    expect(status()).toBeNull();
+    expect(screen.queryByText(en.telegram_root.up_to_date)).toBeNull();
+    expect(screen.getByTestId("song-card")).toBeTruthy();
+  });
+
+  it("shows indexed progress while the list is still empty, then hides it on done", () => {
+    useDriveExplorerMock.mockReturnValue(makeExplorerState([]));
+    render(<MainContent {...baseProps} />);
+    const call = lastScan();
+
     const status = () => screen.getByTestId("telegram-scan-status");
-    expect(status().textContent).toContain("0");
+    expect(status().textContent).toContain(
+      en.telegram_root.scanning.replace("{{indexed}}", "0"),
+    );
 
     act(() => {
       call.options.onProgress?.({
@@ -363,8 +417,8 @@ describe("MainContent Telegram root scan status", () => {
         mode: "initial",
       });
     });
-    expect(status().textContent).toContain(en.telegram_root.up_to_date);
-    expect(screen.getByTestId("song-card")).toBeTruthy();
+    expect(screen.queryByTestId("telegram-scan-status")).toBeNull();
+    expect(screen.queryByText(en.telegram_root.up_to_date)).toBeNull();
   });
 
   it("shows the scan error with a retry button that restarts the scan", async () => {
@@ -391,9 +445,7 @@ describe("MainContent Telegram root scan status", () => {
     const retry = screen.getByRole("button", { name: en.common.retry });
     fireEvent.click(retry);
     expect(scannerMock.calls).toHaveLength(2);
-    expect(screen.getByTestId("telegram-scan-status").textContent).toContain(
-      en.telegram_root.scanning.replace("{{indexed}}", "0"),
-    );
+    expect(screen.queryByTestId("telegram-scan-status")).toBeNull();
   });
 
   it("shows the Telegram empty copy when a completed scan indexed nothing", () => {
@@ -412,6 +464,7 @@ describe("MainContent Telegram root scan status", () => {
 
     expect(screen.getByText(en.telegram_root.empty)).toBeTruthy();
     expect(screen.queryByText(en.drive.no_audio)).toBeNull();
+    expect(screen.queryByTestId("telegram-scan-status")).toBeNull();
   });
 
   it("handles a Telegram root without a peer id gracefully (no scan, empty copy)", () => {

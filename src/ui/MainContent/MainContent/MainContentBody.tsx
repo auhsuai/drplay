@@ -549,7 +549,9 @@ export function MainContentBody({
         minHeight: `calc(100% - ${String(HEADER_CHROME_HEIGHT_PX)}px)`,
       }}
     >
-      {!hasSearchQuery && <TelegramScanStatus scan={telegramScan} />}
+      {!hasSearchQuery && (
+        <TelegramScanStatus scan={telegramScan} hasRows={hasListRows} />
+      )}
       {sportsMatchDetailId !== null ? (
         <SportsMatchDetail
           key={sportsMatchDetailId}
