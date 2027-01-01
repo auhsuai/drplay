@@ -27,10 +27,20 @@ import {
 } from "../utils/telegramTrackMapping";
 import { isHhpandaGateEnabled } from "../utils/hhpandaGate";
 import { isSportsSyntheticId } from "../utils/sportsRoot";
-import { showInfoToast } from "../utils/simpleToast";
+import { showErrorToast, showInfoToast } from "../utils/simpleToast";
+import {
+  readDisplayFilterQuery,
+  writeDisplayFilterQuery,
+} from "../utils/displayFilter";
+import {
+  isCanonicalSource3EpisodeId,
+  isCanonicalSource3ShowId,
+  isLegacyFallbackId,
+} from "../utils/sourceIds";
 import {
   HHPANDA_ROOT_ID,
   HHPANDA_ROOT_NAME,
+  hhpandaEpisodeId,
   hhpandaShowFolderId,
   isHhpandaSyntheticId,
   parseHhpandaEpisodeId,
@@ -42,6 +52,7 @@ import {
   parseStpShowFolderId,
   STP_ROOT_ID,
   STP_ROOT_NAME,
+  stpEpisodeId,
   stpShowFolderId,
 } from "../utils/sieutamphimRoot";
 import {
@@ -51,6 +62,7 @@ import {
   parseSource3ShowFolderId,
   SOURCE3_ROOT_ID,
   SOURCE3_ROOT_NAME,
+  source3EpisodeId,
   source3ServerFolderId,
   source3ShowFolderId,
 } from "../utils/source3Root";
@@ -148,42 +160,202 @@ async function readSource3ShowTitle(
   return title === "" ? null : title;
 }
 
-interface Source3EpisodeLocateRow {
+interface Source3ChoiceLocateRow {
+  id?: string | null | undefined;
+  playable?: boolean | undefined;
   serverKey?: string | null | undefined;
-  choices?: Array<{ id?: string | null | undefined }> | undefined;
 }
 
-interface Source3EpisodeLocateTable {
+interface Source3EpisodeLocateRow {
+  serverKey?: string | null | undefined;
+  epKey?: string | null | undefined;
+  choices?: Source3ChoiceLocateRow[] | undefined;
+}
+
+interface EpisodeListTable<T> {
   where: (index: string) => {
     equals: (value: unknown) => {
-      toArray: () => Promise<Source3EpisodeLocateRow[]>;
+      toArray: () => Promise<T[]>;
     };
   };
 }
 
-async function readSource3EpisodeServerKey(
+async function readShowEpisodeRows<T>(
+  table: EpisodeListTable<T> | undefined,
   accountId: string,
   showId: string,
-  episodeId: string,
-): Promise<string | null> {
-  const table = (
-    db as unknown as {
-      source3Episodes?: Source3EpisodeLocateTable;
-    }
-  ).source3Episodes;
+): Promise<T[] | null> {
   if (table === undefined) return null;
-  const rows = await table
+  return table
     .where("[accountId+showSlug]")
     .equals([accountId, showId])
     .toArray();
+}
+
+async function readSource3EpisodeRows(
+  accountId: string,
+  showId: string,
+): Promise<Source3EpisodeLocateRow[] | null> {
+  const table = (
+    db as unknown as {
+      source3Episodes?: EpisodeListTable<Source3EpisodeLocateRow>;
+    }
+  ).source3Episodes;
+  return readShowEpisodeRows(table, accountId, showId);
+}
+
+async function readHhpandaEpisodeRows(
+  accountId: string,
+  showId: string,
+): Promise<Array<{ ep?: string | null | undefined }> | null> {
+  const table = (
+    db as unknown as {
+      hhpandaEpisodes?: EpisodeListTable<{
+        ep?: string | null | undefined;
+      }>;
+    }
+  ).hhpandaEpisodes;
+  return readShowEpisodeRows(table, accountId, showId);
+}
+
+async function readStpEpisodeRows(
+  accountId: string,
+  showId: string,
+): Promise<Array<{ ep?: string | null | undefined }> | null> {
+  const table = (
+    db as unknown as {
+      stpEpisodes?: EpisodeListTable<{ ep?: string | null | undefined }>;
+    }
+  ).stpEpisodes;
+  return readShowEpisodeRows(table, accountId, showId);
+}
+
+function episodeNumberKey(ep: string): string | null {
+  const match = /\d+/.exec(ep);
+  if (match === null) return null;
+  const value = Number(match[0]);
+  return Number.isFinite(value) ? String(value) : null;
+}
+
+function matchEpisodeRow(
+  requestedEp: string,
+  rows: ReadonlyArray<{ ep?: string | null | undefined }>,
+): string | null {
   for (const row of rows) {
-    const serverKey = typeof row.serverKey === "string" ? row.serverKey : "";
-    if (serverKey === "") continue;
-    if (row.choices?.some((choice) => choice.id === episodeId) === true) {
-      return serverKey;
+    if (typeof row.ep === "string" && row.ep === requestedEp) return row.ep;
+  }
+  const requestedNumber = episodeNumberKey(requestedEp);
+  if (requestedNumber === null) return null;
+  for (const row of rows) {
+    if (
+      typeof row.ep === "string" &&
+      episodeNumberKey(row.ep) === requestedNumber
+    ) {
+      return row.ep;
     }
   }
   return null;
+}
+
+interface Source3LocateRef {
+  showId: string;
+  choiceId: string | null;
+  epKey: string | null;
+  legacyChoiceId: string | null;
+}
+
+function parseSource3LocateRef(fileId: string): Source3LocateRef | null {
+  const canonical = parseSource3EpisodeId(fileId);
+  if (canonical !== null) {
+    return {
+      showId: canonical.showId,
+      choiceId: canonical.episodeId,
+      epKey: null,
+      legacyChoiceId: null,
+    };
+  }
+  if (!fileId.startsWith("source3:")) return null;
+  const rest = fileId.slice("source3:".length);
+  const sep = rest.indexOf(":");
+  if (sep <= 0) return null;
+  const showId = rest.slice(0, sep);
+  const tail = rest.slice(sep + 1);
+  if (!isCanonicalSource3ShowId(showId) || tail === "") return null;
+  if (isLegacyFallbackId(tail)) {
+    return { showId, choiceId: null, epKey: null, legacyChoiceId: tail };
+  }
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(tail)) return null;
+  return { showId, choiceId: null, epKey: tail, legacyChoiceId: null };
+}
+
+function matchSource3Choice(
+  rows: readonly Source3EpisodeLocateRow[],
+  ref: Source3LocateRef,
+  preferredServerKey: string | null,
+): { choiceId: string; serverKey: string } | null {
+  if (ref.choiceId !== null) {
+    for (const row of rows) {
+      const serverKey = typeof row.serverKey === "string" ? row.serverKey : "";
+      if (serverKey === "") continue;
+      if (row.choices?.some((choice) => choice.id === ref.choiceId) === true) {
+        return { choiceId: ref.choiceId, serverKey };
+      }
+    }
+    return null;
+  }
+  if (ref.legacyChoiceId !== null) {
+    for (const row of rows) {
+      const serverKey = typeof row.serverKey === "string" ? row.serverKey : "";
+      if (serverKey === "") continue;
+      if (
+        row.choices?.some((choice) => choice.id === ref.legacyChoiceId) === true
+      ) {
+        return { choiceId: ref.legacyChoiceId, serverKey };
+      }
+    }
+    return null;
+  }
+  if (ref.epKey === null) return null;
+  const requestedNumber = episodeNumberKey(ref.epKey);
+  const orderedRows =
+    preferredServerKey === null
+      ? rows
+      : [
+          ...rows.filter((row) => row.serverKey === preferredServerKey),
+          ...rows.filter((row) => row.serverKey !== preferredServerKey),
+        ];
+  for (const row of orderedRows) {
+    const epKey = typeof row.epKey === "string" ? row.epKey : "";
+    if (epKey === "") continue;
+    const matches =
+      epKey === ref.epKey ||
+      (requestedNumber !== null && episodeNumberKey(epKey) === requestedNumber);
+    if (!matches) continue;
+    const serverKey = typeof row.serverKey === "string" ? row.serverKey : "";
+    if (serverKey === "") continue;
+    const choice = row.choices?.find(
+      (entry) =>
+        entry.playable !== false &&
+        typeof entry.id === "string" &&
+        isCanonicalSource3EpisodeId(entry.id) &&
+        (entry.serverKey === undefined ||
+          entry.serverKey === null ||
+          entry.serverKey === serverKey),
+    );
+    if (choice?.id !== undefined && choice.id !== null) {
+      return { choiceId: choice.id, serverKey };
+    }
+  }
+  return null;
+}
+
+function relaxDisplayFilterForLocate(): void {
+  if (readDisplayFilterQuery() === "") return;
+  writeDisplayFilterQuery("");
+}
+
+function readTrimmedString(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
 }
 
 const HISTORY_LIMIT = 20;
@@ -217,7 +389,17 @@ export function useLocateFile(
     ts: number;
     folderId: string;
   } | null>(null);
-  const locateInFlightRef = useRef(false);
+  const locateSeqRef = useRef(0);
+  const lastHighlightTsRef = useRef(0);
+  const unmountedRef = useRef(false);
+  const activeLocateControllerRef = useRef<AbortController | null>(null);
+  const nextHighlightTs = useCallback((): number => {
+    const now = Date.now();
+    const next =
+      now > lastHighlightTsRef.current ? now : lastHighlightTsRef.current + 1;
+    lastHighlightTsRef.current = next;
+    return next;
+  }, []);
   // Read through a ref so capture uses the tab the user launched locate from,
   // even if the locate itself switches to My Drive before it succeeds.
   const activeTabRef = useRef<TabKey>(activeTab);
@@ -231,20 +413,21 @@ export function useLocateFile(
   }, []);
 
   useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      activeLocateControllerRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
     let mounted = true;
-    const stillMounted = () => mounted;
-    // F5: one controller per effect run — cleanup aborts it so an in-flight
-    // locate chain (up to ~42 sequential Drive fetches) cannot outlive the
-    // listener that started it.
-    const abortController = new AbortController();
-    const { signal } = abortController;
-    // Intentional cancel (unmount / deps change): mirror driveHttp's
-    // caller-abort guard — exit fast and quiet instead of logging a failure.
-    const isCallerAborted = (err: unknown): boolean =>
-      signal.aborted ||
-      (err instanceof DOMException && err.name === "AbortError");
+    let activeRequest: {
+      id: number;
+      controller: AbortController;
+      committed: boolean;
+    } | null = null;
     const handleLocateFile = async (ev: Event) => {
-      if (locateInFlightRef.current) return;
       // Duck-typed event payload: locate-file is dispatched internally with
       // { fileId }, but a corrupt/malformed event must not crash the listener.
       const detail = (
@@ -256,7 +439,10 @@ export function useLocateFile(
         } | null>
       ).detail;
       const rawFileId = detail?.fileId;
-      if (typeof rawFileId !== "string" || !rawFileId) return;
+      if (typeof rawFileId !== "string" || !rawFileId) {
+        showErrorToast(t("locate.invalid_id"));
+        return;
+      }
       let fileId: string = rawFileId;
 
       if (fileId.startsWith(DRIVE_ID_PREFIX)) {
@@ -278,163 +464,367 @@ export function useLocateFile(
         folderHistory: storeState.folderHistory,
         sortOption: storeState.sortOption,
       });
-      const commitLocateOrigin = () => {
+
+      const requestId = ++locateSeqRef.current;
+      if (activeRequest !== null) activeRequest.controller.abort();
+      activeLocateControllerRef.current?.abort();
+      const controller = new AbortController();
+      activeLocateControllerRef.current = controller;
+      const request = { id: requestId, controller, committed: false };
+      activeRequest = request;
+      const { signal } = controller;
+      // Intentional cancel (unmount / deps change / superseded by a newer
+      // locate): mirror driveHttp's caller-abort guard — exit fast and quiet
+      // instead of logging a failure.
+      const isCallerAborted = (err: unknown): boolean =>
+        signal.aborted ||
+        (err instanceof DOMException && err.name === "AbortError");
+      const isCurrent = (): boolean =>
+        requestId === locateSeqRef.current && !signal.aborted && mounted;
+      const isCurrentAfterCommit = (): boolean =>
+        requestId === locateSeqRef.current &&
+        !signal.aborted &&
+        !unmountedRef.current;
+      const beginCommit = () => {
+        request.committed = true;
         setLocateReturnContext(locateOrigin);
       };
+      const activateHighlight = (targetId: string, folderId: string) => {
+        // The user explicitly asked to locate this row: drop the persistent
+        // display filter so the target can enter filteredItems and the list's
+        // row-wait chain can land on it.
+        relaxDisplayFilterForLocate();
+        setHighlightedFileId({
+          id: targetId,
+          ts: nextHighlightTs(),
+          folderId,
+        });
+      };
 
-      // HHPanda ids are synthetic: never send them to Drive from locate.
-      // They resolve inside the virtual HHPanda tree instead.
-      if (isHhpandaSyntheticId(fileId)) {
-        if (!isHhpandaGateEnabled()) return;
-        if (isSource3SyntheticId(fileId)) {
-          const episode = parseSource3EpisodeId(fileId);
-          const server = parseSource3ServerFolderId(fileId);
-          const show = parseSource3ShowFolderId(fileId);
-          const showId = episode?.showId ?? server?.showId ?? show;
-          if (showId === null) return;
-          const { rootFolders } = useDriveStore.getState();
-          const rootName =
-            rootFolders.find(
-              (entry) =>
-                entry.id === SOURCE3_ROOT_ID || entry.source === "source3",
-            )?.name ?? SOURCE3_ROOT_NAME;
-          const rootHistory: { id: string; name: string }[] =
-            rootFolders.length > 1
-              ? [{ id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME }]
-              : [];
-
-          if (show !== null) {
-            // Show folder locate stays at the Rophim root.
-            commitLocateOrigin();
-            if (currentFolderId !== SOURCE3_ROOT_ID) {
-              setFolderHistory(rootHistory);
-              setCurrentFolderId(SOURCE3_ROOT_ID);
-              setCurrentFolderName(rootName);
-            }
-            setActiveTab(MY_DRIVE_TAB);
-            setHighlightedFileId({
-              id: fileId,
-              ts: Date.now(),
-              folderId: SOURCE3_ROOT_ID,
-            });
+      let loadingSet = false;
+      try {
+        // HHPanda ids are synthetic: never send them to Drive from locate.
+        // They resolve inside the virtual HHPanda tree instead.
+        if (isHhpandaSyntheticId(fileId)) {
+          if (!isHhpandaGateEnabled()) {
+            showErrorToast(t("locate.source_gate_disabled"));
             return;
           }
-
-          const showFolderId = source3ShowFolderId(showId);
-          let showTitle: string | null = null;
-          try {
-            showTitle = await readSource3ShowTitle(
-              getActiveAccountId(),
-              showId,
-            );
-          } catch (e: unknown) {
-            void captureError({
-              level: "warn",
-              source: "useLocateFile",
-              message: `Video source 3 show title lookup failed: ${
-                e instanceof Error ? e.name : typeof e
-              }`,
-            });
-          }
-          if (!stillMounted()) return;
-          const resolvedShowTitle = showTitle ?? showId;
-
-          if (server !== null) {
-            // Server folder locate stays on the show folder.
-            commitLocateOrigin();
-            if (currentFolderId !== showFolderId) {
-              setFolderHistory([
-                ...rootHistory,
-                { id: SOURCE3_ROOT_ID, name: rootName },
-              ]);
-              setCurrentFolderId(showFolderId);
-              setCurrentFolderName(resolvedShowTitle);
+          if (isSource3SyntheticId(fileId)) {
+            const episode = parseSource3EpisodeId(fileId);
+            const server = parseSource3ServerFolderId(fileId);
+            const show = parseSource3ShowFolderId(fileId);
+            const looseRef =
+              episode === null && server === null && show === null
+                ? parseSource3LocateRef(fileId)
+                : null;
+            const showId =
+              episode?.showId ??
+              server?.showId ??
+              show ??
+              looseRef?.showId ??
+              null;
+            if (showId === null) {
+              showErrorToast(t("locate.invalid_id"));
+              return;
             }
-            setActiveTab(MY_DRIVE_TAB);
-            setHighlightedFileId({
-              id: fileId,
-              ts: Date.now(),
-              folderId: showFolderId,
-            });
-            return;
-          }
+            const { rootFolders } = useDriveStore.getState();
+            const rootName =
+              rootFolders.find(
+                (entry) =>
+                  entry.id === SOURCE3_ROOT_ID || entry.source === "source3",
+              )?.name ?? SOURCE3_ROOT_NAME;
+            const rootHistory: { id: string; name: string }[] =
+              rootFolders.length > 1
+                ? [{ id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME }]
+                : [];
 
-          let serverFolderId: string | null = null;
-          if (typeof detail.parentId === "string") {
-            const parentServer = parseSource3ServerFolderId(detail.parentId);
-            if (parentServer !== null && parentServer.showId === showId) {
-              serverFolderId = detail.parentId;
+            if (show !== null) {
+              // Show folder locate stays at the Rophim root.
+              beginCommit();
+              if (currentFolderId !== SOURCE3_ROOT_ID) {
+                setFolderHistory(rootHistory);
+                setCurrentFolderId(SOURCE3_ROOT_ID);
+                setCurrentFolderName(rootName);
+              }
+              setActiveTab(MY_DRIVE_TAB);
+              activateHighlight(fileId, SOURCE3_ROOT_ID);
+              return;
             }
-          }
-          if (serverFolderId === null && episode !== null) {
+
+            const showFolderId = source3ShowFolderId(showId);
+            let showTitle: string | null = null;
             try {
-              const serverKey = await readSource3EpisodeServerKey(
+              showTitle = await readSource3ShowTitle(
                 getActiveAccountId(),
                 showId,
-                episode.episodeId,
               );
-              if (serverKey !== null) {
-                serverFolderId = source3ServerFolderId(showId, serverKey);
-              }
             } catch (e: unknown) {
+              if (!isCurrent() || isCallerAborted(e)) return;
               void captureError({
                 level: "warn",
                 source: "useLocateFile",
-                message: `Video source 3 episode server lookup failed: ${
+                message: `Video source 3 show title lookup failed: ${
                   e instanceof Error ? e.name : typeof e
                 }`,
               });
+              showInfoToast(t("locate.title_unavailable"));
             }
-          }
-          if (!stillMounted()) return;
+            if (!isCurrent()) return;
+            const resolvedShowTitle = showTitle ?? showId;
 
-          if (serverFolderId === null) {
-            commitLocateOrigin();
-            if (currentFolderId !== showFolderId) {
+            if (server !== null) {
+              // Server folder locate stays on the show folder.
+              beginCommit();
+              if (currentFolderId !== showFolderId) {
+                setFolderHistory([
+                  ...rootHistory,
+                  { id: SOURCE3_ROOT_ID, name: rootName },
+                ]);
+                setCurrentFolderId(showFolderId);
+                setCurrentFolderName(resolvedShowTitle);
+              }
+              setActiveTab(MY_DRIVE_TAB);
+              activateHighlight(fileId, showFolderId);
+              return;
+            }
+
+            const ref: Source3LocateRef | null =
+              episode !== null
+                ? {
+                    showId,
+                    choiceId: episode.episodeId,
+                    epKey: null,
+                    legacyChoiceId: null,
+                  }
+                : looseRef;
+            if (ref === null) {
+              showErrorToast(t("locate.invalid_id"));
+              return;
+            }
+
+            const parentServer =
+              typeof detail.parentId === "string"
+                ? parseSource3ServerFolderId(detail.parentId)
+                : null;
+            const validParentServer =
+              parentServer !== null && parentServer.showId === showId
+                ? parentServer
+                : null;
+            let targetFileId = fileId;
+            let matchedServerKey: string | null = null;
+            let rows: Source3EpisodeLocateRow[] | null = null;
+            try {
+              rows = await readSource3EpisodeRows(getActiveAccountId(), showId);
+            } catch (e: unknown) {
+              if (!isCurrent() || isCallerAborted(e)) return;
+              void captureError({
+                level: "warn",
+                source: "useLocateFile",
+                message: `Video source 3 episode list lookup failed: ${
+                  e instanceof Error ? e.name : typeof e
+                }`,
+              });
+              showErrorToast(t("locate.episode_check_failed"));
+            }
+            if (!isCurrent()) return;
+
+            if (rows !== null && rows.length > 0) {
+              const match = matchSource3Choice(
+                rows,
+                ref,
+                validParentServer?.serverKey ?? null,
+              );
+              if (match === null) {
+                showErrorToast(t("locate.episode_missing"));
+                return;
+              }
+              targetFileId = source3EpisodeId(showId, match.choiceId);
+              matchedServerKey = match.serverKey;
+            } else if (ref.choiceId === null) {
+              // An epKey/legacy reference cannot map to a current choice
+              // without cached show rows.
+              showErrorToast(t("locate.episode_missing"));
+              return;
+            }
+
+            let serverFolderId: string | null =
+              validParentServer !== null ? (detail.parentId as string) : null;
+            if (serverFolderId === null && matchedServerKey !== null) {
+              serverFolderId = source3ServerFolderId(showId, matchedServerKey);
+            }
+
+            if (serverFolderId === null) {
+              beginCommit();
+              if (currentFolderId !== showFolderId) {
+                setFolderHistory([
+                  ...rootHistory,
+                  { id: SOURCE3_ROOT_ID, name: rootName },
+                ]);
+                setCurrentFolderId(showFolderId);
+                setCurrentFolderName(resolvedShowTitle);
+              }
+              setActiveTab(MY_DRIVE_TAB);
+              activateHighlight(targetFileId, showFolderId);
+              showInfoToast(t("source3.locate_server_missing"));
+              return;
+            }
+
+            const serverTitle =
+              typeof detail.parentName === "string" &&
+              detail.parentName.trim() !== ""
+                ? detail.parentName.trim()
+                : resolvedShowTitle;
+            beginCommit();
+            if (currentFolderId !== serverFolderId) {
               setFolderHistory([
                 ...rootHistory,
                 { id: SOURCE3_ROOT_ID, name: rootName },
+                { id: showFolderId, name: resolvedShowTitle },
               ]);
-              setCurrentFolderId(showFolderId);
-              setCurrentFolderName(resolvedShowTitle);
+              setCurrentFolderId(serverFolderId);
+              setCurrentFolderName(serverTitle);
             }
             setActiveTab(MY_DRIVE_TAB);
-            setHighlightedFileId({
-              id: fileId,
-              ts: Date.now(),
-              folderId: showFolderId,
-            });
-            showInfoToast(t("source3.locate_server_missing"));
+            activateHighlight(targetFileId, serverFolderId);
             return;
           }
-
-          const serverTitle =
-            typeof detail.parentName === "string" &&
-            detail.parentName.trim() !== ""
-              ? detail.parentName.trim()
-              : resolvedShowTitle;
-          commitLocateOrigin();
-          if (currentFolderId !== serverFolderId) {
-            setFolderHistory([
-              ...rootHistory,
-              { id: SOURCE3_ROOT_ID, name: rootName },
-              { id: showFolderId, name: resolvedShowTitle },
-            ]);
-            setCurrentFolderId(serverFolderId);
-            setCurrentFolderName(serverTitle);
+          if (isStpSyntheticId(fileId)) {
+            const stpEpisode = parseStpEpisodeId(fileId);
+            if (stpEpisode !== null) {
+              let targetEp = stpEpisode.ep;
+              try {
+                const rows = await readStpEpisodeRows(
+                  getActiveAccountId(),
+                  stpEpisode.slug,
+                );
+                if (!isCurrent()) return;
+                if (rows !== null && rows.length > 0) {
+                  const matched = matchEpisodeRow(stpEpisode.ep, rows);
+                  if (matched === null) {
+                    showErrorToast(t("locate.episode_missing"));
+                    return;
+                  }
+                  targetEp = matched;
+                }
+              } catch (e: unknown) {
+                if (!isCurrent() || isCallerAborted(e)) return;
+                void captureError({
+                  level: "warn",
+                  source: "useLocateFile",
+                  message: `SieutamPhim episode list lookup failed: ${
+                    e instanceof Error ? e.name : typeof e
+                  }`,
+                });
+                showErrorToast(t("locate.episode_check_failed"));
+              }
+              if (!isCurrent()) return;
+              const targetFileId = stpEpisodeId(stpEpisode.slug, targetEp);
+              const showFolderId = stpShowFolderId(stpEpisode.slug);
+              let showTitle =
+                typeof detail.parentName === "string" &&
+                detail.parentName.trim() !== ""
+                  ? detail.parentName.trim()
+                  : null;
+              if (showTitle === null) {
+                try {
+                  showTitle = await readStpShowTitle(
+                    getActiveAccountId(),
+                    stpEpisode.slug,
+                  );
+                } catch (e: unknown) {
+                  if (!isCurrent() || isCallerAborted(e)) return;
+                  void captureError({
+                    level: "warn",
+                    source: "useLocateFile",
+                    message: `SieutamPhim show title lookup failed: ${
+                      e instanceof Error ? e.name : typeof e
+                    }`,
+                  });
+                  showInfoToast(t("locate.title_unavailable"));
+                }
+              }
+              if (!isCurrent()) return;
+              beginCommit();
+              if (currentFolderId !== showFolderId) {
+                const { rootFolders } = useDriveStore.getState();
+                const rootName =
+                  rootFolders.find(
+                    (entry) =>
+                      entry.id === STP_ROOT_ID ||
+                      entry.source === "sieutamphim",
+                  )?.name ?? STP_ROOT_NAME;
+                setFolderHistory(
+                  rootFolders.length > 1
+                    ? [
+                        { id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME },
+                        { id: STP_ROOT_ID, name: rootName },
+                      ]
+                    : [{ id: STP_ROOT_ID, name: rootName }],
+                );
+                setCurrentFolderId(showFolderId);
+                setCurrentFolderName(showTitle ?? stpEpisode.slug);
+              }
+              setActiveTab(MY_DRIVE_TAB);
+              activateHighlight(targetFileId, showFolderId);
+              return;
+            }
+            if (parseStpShowFolderId(fileId) !== null) {
+              beginCommit();
+              if (currentFolderId !== STP_ROOT_ID) {
+                const { rootFolders } = useDriveStore.getState();
+                const rootName =
+                  rootFolders.find(
+                    (entry) =>
+                      entry.id === STP_ROOT_ID ||
+                      entry.source === "sieutamphim",
+                  )?.name ?? STP_ROOT_NAME;
+                setFolderHistory(
+                  rootFolders.length > 1
+                    ? [{ id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME }]
+                    : [],
+                );
+                setCurrentFolderId(STP_ROOT_ID);
+                setCurrentFolderName(rootName);
+              }
+              setActiveTab(MY_DRIVE_TAB);
+              activateHighlight(fileId, STP_ROOT_ID);
+              return;
+            }
+            showErrorToast(t("locate.invalid_id"));
+            return;
           }
-          setActiveTab(MY_DRIVE_TAB);
-          setHighlightedFileId({
-            id: fileId,
-            ts: Date.now(),
-            folderId: serverFolderId,
-          });
-          return;
-        }
-        if (isStpSyntheticId(fileId)) {
-          const stpEpisode = parseStpEpisodeId(fileId);
-          if (stpEpisode !== null) {
-            const showFolderId = stpShowFolderId(stpEpisode.slug);
+          const episode = parseHhpandaEpisodeId(fileId);
+          if (episode !== null) {
+            let targetEp = episode.ep;
+            try {
+              const rows = await readHhpandaEpisodeRows(
+                getActiveAccountId(),
+                episode.slug,
+              );
+              if (!isCurrent()) return;
+              if (rows !== null && rows.length > 0) {
+                const matched = matchEpisodeRow(episode.ep, rows);
+                if (matched === null) {
+                  showErrorToast(t("locate.episode_missing"));
+                  return;
+                }
+                targetEp = matched;
+              }
+            } catch (e: unknown) {
+              if (!isCurrent() || isCallerAborted(e)) return;
+              void captureError({
+                level: "warn",
+                source: "useLocateFile",
+                message: `video-source-1 episode list lookup failed: ${
+                  e instanceof Error ? e.name : typeof e
+                }`,
+              });
+              showErrorToast(t("locate.episode_check_failed"));
+            }
+            if (!isCurrent()) return;
+            const targetFileId = hhpandaEpisodeId(episode.slug, targetEp);
+            const showFolderId = hhpandaShowFolderId(episode.slug);
             let showTitle =
               typeof detail.parentName === "string" &&
               detail.parentName.trim() !== ""
@@ -442,402 +832,361 @@ export function useLocateFile(
                 : null;
             if (showTitle === null) {
               try {
-                showTitle = await readStpShowTitle(
+                showTitle = await readHhpandaShowTitle(
                   getActiveAccountId(),
-                  stpEpisode.slug,
+                  episode.slug,
                 );
               } catch (e: unknown) {
+                if (!isCurrent() || isCallerAborted(e)) return;
                 void captureError({
                   level: "warn",
                   source: "useLocateFile",
-                  message: `SieutamPhim show title lookup failed: ${
+                  message: `video-source-1 show title lookup failed: ${
                     e instanceof Error ? e.name : typeof e
                   }`,
                 });
+                showInfoToast(t("locate.title_unavailable"));
               }
             }
-            if (!stillMounted()) return;
-            commitLocateOrigin();
+            if (!isCurrent()) return;
+            beginCommit();
             if (currentFolderId !== showFolderId) {
               const { rootFolders } = useDriveStore.getState();
               const rootName =
                 rootFolders.find(
                   (entry) =>
-                    entry.id === STP_ROOT_ID || entry.source === "sieutamphim",
-                )?.name ?? STP_ROOT_NAME;
+                    entry.id === HHPANDA_ROOT_ID || entry.source === "hhpanda",
+                )?.name ?? HHPANDA_ROOT_NAME;
               setFolderHistory(
                 rootFolders.length > 1
                   ? [
                       { id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME },
-                      { id: STP_ROOT_ID, name: rootName },
+                      { id: HHPANDA_ROOT_ID, name: rootName },
                     ]
-                  : [{ id: STP_ROOT_ID, name: rootName }],
+                  : [{ id: HHPANDA_ROOT_ID, name: rootName }],
               );
               setCurrentFolderId(showFolderId);
-              setCurrentFolderName(showTitle ?? stpEpisode.slug);
+              setCurrentFolderName(showTitle ?? episode.slug);
             }
             setActiveTab(MY_DRIVE_TAB);
-            setHighlightedFileId({
-              id: fileId,
-              ts: Date.now(),
-              folderId: showFolderId,
-            });
+            activateHighlight(targetFileId, showFolderId);
             return;
           }
-          if (parseStpShowFolderId(fileId) !== null) {
-            commitLocateOrigin();
-            if (currentFolderId !== STP_ROOT_ID) {
+          if (parseHhpandaShowFolderId(fileId) !== null) {
+            beginCommit();
+            if (currentFolderId !== HHPANDA_ROOT_ID) {
               const { rootFolders } = useDriveStore.getState();
               const rootName =
                 rootFolders.find(
                   (entry) =>
-                    entry.id === STP_ROOT_ID || entry.source === "sieutamphim",
-                )?.name ?? STP_ROOT_NAME;
+                    entry.id === HHPANDA_ROOT_ID || entry.source === "hhpanda",
+                )?.name ?? HHPANDA_ROOT_NAME;
               setFolderHistory(
                 rootFolders.length > 1
                   ? [{ id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME }]
                   : [],
               );
-              setCurrentFolderId(STP_ROOT_ID);
+              setCurrentFolderId(HHPANDA_ROOT_ID);
               setCurrentFolderName(rootName);
             }
             setActiveTab(MY_DRIVE_TAB);
-            setHighlightedFileId({
-              id: fileId,
-              ts: Date.now(),
-              folderId: STP_ROOT_ID,
-            });
+            activateHighlight(fileId, HHPANDA_ROOT_ID);
             return;
           }
+          showErrorToast(t("locate.invalid_id"));
           return;
         }
-        const episode = parseHhpandaEpisodeId(fileId);
-        if (episode !== null) {
-          const showFolderId = hhpandaShowFolderId(episode.slug);
-          let showTitle =
-            typeof detail.parentName === "string" &&
-            detail.parentName.trim() !== ""
-              ? detail.parentName.trim()
-              : null;
-          if (showTitle === null) {
-            try {
-              showTitle = await readHhpandaShowTitle(
-                getActiveAccountId(),
-                episode.slug,
-              );
-            } catch (e: unknown) {
-              void captureError({
-                level: "warn",
-                source: "useLocateFile",
-                message: `video-source-1 show title lookup failed: ${
-                  e instanceof Error ? e.name : typeof e
-                }`,
-              });
-            }
-          }
-          if (!stillMounted()) return;
-          commitLocateOrigin();
-          if (currentFolderId !== showFolderId) {
-            const { rootFolders } = useDriveStore.getState();
-            const rootName =
-              rootFolders.find(
-                (entry) =>
-                  entry.id === HHPANDA_ROOT_ID || entry.source === "hhpanda",
-              )?.name ?? HHPANDA_ROOT_NAME;
-            setFolderHistory(
-              rootFolders.length > 1
-                ? [
-                    { id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME },
-                    { id: HHPANDA_ROOT_ID, name: rootName },
-                  ]
-                : [{ id: HHPANDA_ROOT_ID, name: rootName }],
-            );
-            setCurrentFolderId(showFolderId);
-            setCurrentFolderName(showTitle ?? episode.slug);
-          }
-          setActiveTab(MY_DRIVE_TAB);
-          setHighlightedFileId({
-            id: fileId,
-            ts: Date.now(),
-            folderId: showFolderId,
-          });
-          return;
-        }
-        if (parseHhpandaShowFolderId(fileId) !== null) {
-          commitLocateOrigin();
-          if (currentFolderId !== HHPANDA_ROOT_ID) {
-            const { rootFolders } = useDriveStore.getState();
-            const rootName =
-              rootFolders.find(
-                (entry) =>
-                  entry.id === HHPANDA_ROOT_ID || entry.source === "hhpanda",
-              )?.name ?? HHPANDA_ROOT_NAME;
-            setFolderHistory(
-              rootFolders.length > 1
-                ? [{ id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME }]
-                : [],
-            );
-            setCurrentFolderId(HHPANDA_ROOT_ID);
-            setCurrentFolderName(rootName);
-          }
-          setActiveTab(MY_DRIVE_TAB);
-          setHighlightedFileId({
-            id: fileId,
-            ts: Date.now(),
-            folderId: HHPANDA_ROOT_ID,
-          });
-          return;
-        }
-        return;
-      }
 
-      const telegramTarget = parseTelegramTrackId(fileId);
-      if (telegramTarget !== null) {
-        const { rootFolders } = useDriveStore.getState();
-        const detailParentId =
-          typeof detail.parentId === "string" ? detail.parentId : "";
-        const detailTopicRef = parseTelegramTopicFolderId(detailParentId);
-        const root =
-          rootFolders.find(
-            (entry) =>
-              entry.source === "telegram" &&
-              entry.telegramPeerId === telegramTarget.peerId,
-          ) ??
-          (detailParentId !== ""
-            ? rootFolders.find((entry) => entry.id === detailParentId)
-            : undefined) ??
-          rootFolders.find(
-            (entry) => entry.id === `telegram-${telegramTarget.peerId}`,
-          );
-        if (!root) return;
-        const isMultiRoot = rootFolders.length > 1;
+        const telegramTarget = parseTelegramTrackId(fileId);
+        if (telegramTarget !== null) {
+          const { rootFolders } = useDriveStore.getState();
+          const detailParentId =
+            typeof detail.parentId === "string" ? detail.parentId : "";
+          const detailTopicRef = parseTelegramTopicFolderId(detailParentId);
+          const root =
+            rootFolders.find(
+              (entry) =>
+                entry.source === "telegram" &&
+                entry.telegramPeerId === telegramTarget.peerId,
+            ) ??
+            (detailParentId !== ""
+              ? rootFolders.find((entry) => entry.id === detailParentId)
+              : undefined) ??
+            rootFolders.find(
+              (entry) => entry.id === `telegram-${telegramTarget.peerId}`,
+            );
+          if (!root) {
+            showErrorToast(t("locate.telegram_root_missing"));
+            return;
+          }
+          const isMultiRoot = rootFolders.length > 1;
 
-        let resolvedTopicId: number | null = null;
-        if (root.telegramForum === true) {
-          if (
-            detailTopicRef !== null &&
-            detailTopicRef.peerId === telegramTarget.peerId
-          ) {
-            resolvedTopicId = detailTopicRef.topicId;
-          } else {
-            const eventTopicId = positiveTopicId(detail.topicId);
-            if (eventTopicId !== null) {
-              resolvedTopicId = eventTopicId;
+          let resolvedTopicId: number | null = null;
+          if (root.telegramForum === true) {
+            if (
+              detailTopicRef !== null &&
+              detailTopicRef.peerId === telegramTarget.peerId
+            ) {
+              resolvedTopicId = detailTopicRef.topicId;
             } else {
-              try {
-                resolvedTopicId = await readTelegramTrackTopicId(
-                  getActiveAccountId(),
-                  telegramTarget.peerId,
-                  telegramTarget.messageId,
-                );
-              } catch (e: unknown) {
-                void captureError({
-                  level: "warn",
-                  source: "useLocateFile",
-                  message: `Telegram track topic lookup failed: ${
-                    e instanceof Error ? e.name : typeof e
-                  }`,
-                });
+              const eventTopicId = positiveTopicId(detail.topicId);
+              if (eventTopicId !== null) {
+                resolvedTopicId = eventTopicId;
+              } else {
+                try {
+                  resolvedTopicId = await readTelegramTrackTopicId(
+                    getActiveAccountId(),
+                    telegramTarget.peerId,
+                    telegramTarget.messageId,
+                  );
+                } catch (e: unknown) {
+                  if (!isCurrent() || isCallerAborted(e)) return;
+                  void captureError({
+                    level: "warn",
+                    source: "useLocateFile",
+                    message: `Telegram track topic lookup failed: ${
+                      e instanceof Error ? e.name : typeof e
+                    }`,
+                  });
+                }
               }
             }
           }
-        }
+          if (!isCurrent()) return;
 
-        if (resolvedTopicId !== null) {
-          let topicTitle = telegramTopicTitle(resolvedTopicId, null);
-          try {
-            topicTitle = await readTelegramTopicTitle(
-              getActiveAccountId(),
+          if (root.telegramForum === true && resolvedTopicId === null) {
+            showErrorToast(t("locate.telegram_topic_missing"));
+            return;
+          }
+
+          if (resolvedTopicId !== null) {
+            let topicTitle = telegramTopicTitle(resolvedTopicId, null);
+            try {
+              topicTitle = await readTelegramTopicTitle(
+                getActiveAccountId(),
+                telegramTarget.peerId,
+                resolvedTopicId,
+              );
+            } catch (e: unknown) {
+              if (!isCurrent() || isCallerAborted(e)) return;
+              void captureError({
+                level: "warn",
+                source: "useLocateFile",
+                message: `Telegram topic title lookup failed: ${
+                  e instanceof Error ? e.name : typeof e
+                }`,
+              });
+              showInfoToast(t("locate.title_unavailable"));
+            }
+            if (!isCurrent()) return;
+            const targetFolderId = telegramTopicFolderId(
               telegramTarget.peerId,
               resolvedTopicId,
             );
-          } catch (e: unknown) {
-            void captureError({
-              level: "warn",
-              source: "useLocateFile",
-              message: `Telegram topic title lookup failed: ${
-                e instanceof Error ? e.name : typeof e
-              }`,
-            });
+            beginCommit();
+            if (currentFolderId !== targetFolderId) {
+              const history = isMultiRoot
+                ? [
+                    { id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME },
+                    { id: root.id, name: root.name },
+                  ]
+                : [{ id: root.id, name: root.name }];
+              setFolderHistory(history);
+              setCurrentFolderId(targetFolderId);
+              setCurrentFolderName(topicTitle);
+            }
+            setActiveTab(MY_DRIVE_TAB);
+            activateHighlight(fileId, targetFolderId);
+            return;
           }
-          const targetFolderId = telegramTopicFolderId(
-            telegramTarget.peerId,
-            resolvedTopicId,
-          );
-          commitLocateOrigin();
-          if (currentFolderId !== targetFolderId) {
-            const history = isMultiRoot
-              ? [
-                  { id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME },
-                  { id: root.id, name: root.name },
-                ]
-              : [{ id: root.id, name: root.name }];
-            setFolderHistory(history);
-            setCurrentFolderId(targetFolderId);
-            setCurrentFolderName(topicTitle);
+
+          beginCommit();
+          if (currentFolderId !== root.id) {
+            setFolderHistory(
+              isMultiRoot
+                ? [{ id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME }]
+                : [],
+            );
+            setCurrentFolderId(root.id);
+            setCurrentFolderName(root.name);
           }
           setActiveTab(MY_DRIVE_TAB);
-          setHighlightedFileId({
-            id: fileId,
-            ts: Date.now(),
-            folderId: targetFolderId,
-          });
+          activateHighlight(fileId, root.id);
           return;
         }
 
-        commitLocateOrigin();
-        if (currentFolderId !== root.id) {
-          setFolderHistory(
-            isMultiRoot
-              ? [{ id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME }]
-              : [],
+        if (!accessToken) {
+          showErrorToast(t("locate.drive_unavailable"));
+          return;
+        }
+
+        const rebuildHistory = async (
+          targetFolderId: string,
+        ): Promise<{ id: string; name: string }[]> => {
+          const { rootFolders } = useDriveStore.getState();
+          const isMultiRoot = rootFolders.length > 1;
+          const targetRoot = rootFolders.find(
+            (root) => root.id === targetFolderId,
           );
-          setCurrentFolderId(root.id);
-          setCurrentFolderName(root.name);
-        }
-        setActiveTab(MY_DRIVE_TAB);
-        setHighlightedFileId({
-          id: fileId,
-          ts: Date.now(),
-          folderId: root.id,
-        });
-        return;
-      }
-
-      if (!accessToken) return;
-
-      const rebuildHistory = async (
-        targetFolderId: string,
-      ): Promise<{ id: string; name: string }[]> => {
-        const { rootFolders } = useDriveStore.getState();
-        const isMultiRoot = rootFolders.length > 1;
-        const targetRoot = rootFolders.find(
-          (root) => root.id === targetFolderId,
-        );
-        if (targetRoot) {
-          return isMultiRoot
-            ? [{ id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME }]
-            : [];
-        }
-
-        const rootRaw = readStoredRootFolder();
-        const rootId = rootRaw || ROOT_FOLDER_ID;
-
-        let current = targetFolderId;
-        const newHistory: { id: string; name: string }[] = [];
-        let limit = HISTORY_LIMIT;
-
-        while (current !== rootId && current !== ROOT_FOLDER_ID && limit > 0) {
-          limit--;
-
-          let pId: string | undefined;
-          // Compound PK (schema v10): [userEmail, id].
-          const folderInfo = await db.files.get([
-            getActiveAccountId(),
-            current,
-          ]);
-
-          if (!folderInfo || !folderInfo.parentId) {
-            try {
-              const parents = await getFileParents(
-                accessToken,
-                current,
-                signal,
-              );
-              pId = parents?.[0];
-            } catch (e: unknown) {
-              if (isCallerAborted(e)) throw e;
-              void captureError({
-                level: "warn",
-                source: "useLocateFile",
-                message: `Failed to get parents via API: ${classifyDriveError(e)}`,
-              });
-            }
-            if (!pId) break;
-          } else {
-            pId = folderInfo.parentId;
+          if (targetRoot) {
+            return isMultiRoot
+              ? [{ id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME }]
+              : [];
           }
 
-          if (isMultiRoot) {
-            // Any configured root ends the walk with its REAL name; the
-            // virtual node sits above it. Checked before the legacy primary
-            // boundary so the primary is not mislabelled "My Drive".
-            const parentRoot = rootFolders.find((root) => root.id === pId);
-            if (parentRoot) {
-              newHistory.unshift({ id: parentRoot.id, name: parentRoot.name });
-              newHistory.unshift({
-                id: VIRTUAL_ROOT_ID,
-                name: VIRTUAL_ROOT_NAME,
-              });
+          const rootRaw = readStoredRootFolder();
+          const rootId = rootRaw || ROOT_FOLDER_ID;
+
+          let current = targetFolderId;
+          const newHistory: { id: string; name: string }[] = [];
+          let limit = HISTORY_LIMIT;
+
+          while (
+            current !== rootId &&
+            current !== ROOT_FOLDER_ID &&
+            limit > 0
+          ) {
+            limit--;
+
+            let pId: string | undefined;
+            // Compound PK (schema v10): [userEmail, id].
+            const folderInfo = await db.files.get([
+              getActiveAccountId(),
+              current,
+            ]);
+
+            if (!folderInfo || !folderInfo.parentId) {
+              try {
+                const parents = await getFileParents(
+                  accessToken,
+                  current,
+                  signal,
+                );
+                pId = parents?.[0];
+              } catch (e: unknown) {
+                if (isCallerAborted(e)) throw e;
+                void captureError({
+                  level: "warn",
+                  source: "useLocateFile",
+                  message: `Failed to get parents via API: ${classifyDriveError(e)}`,
+                });
+                showInfoToast(t("locate.history_failed"));
+              }
+              if (!pId) break;
+            } else {
+              pId = folderInfo.parentId;
+            }
+
+            if (isMultiRoot) {
+              // Any configured root ends the walk with its REAL name; the
+              // virtual node sits above it. Checked before the legacy primary
+              // boundary so the primary is not mislabelled "My Drive".
+              const parentRoot = rootFolders.find((root) => root.id === pId);
+              if (parentRoot) {
+                newHistory.unshift({
+                  id: parentRoot.id,
+                  name: parentRoot.name,
+                });
+                newHistory.unshift({
+                  id: VIRTUAL_ROOT_ID,
+                  name: VIRTUAL_ROOT_NAME,
+                });
+                break;
+              }
+            }
+
+            if (pId === rootId || pId === ROOT_FOLDER_ID) {
+              newHistory.unshift({ id: pId, name: MY_DRIVE_TAB });
               break;
             }
-          }
 
-          if (pId === rootId || pId === ROOT_FOLDER_ID) {
-            newHistory.unshift({ id: pId, name: MY_DRIVE_TAB });
-            break;
-          }
-
-          const parentInfo = await db.files.get([getActiveAccountId(), pId]);
-          if (!parentInfo) {
-            try {
-              const parentName = await getFileName(accessToken, pId, signal);
-              newHistory.unshift({
-                id: pId,
-                name: parentName ?? t("drive.unknown_folder"),
-              });
-            } catch (e: unknown) {
-              if (isCallerAborted(e)) throw e;
-              void captureError({
-                level: "warn",
-                source: "useLocateFile",
-                message: `Parent name fetch failed: ${classifyDriveError(e)}`,
-              });
-              newHistory.unshift({
-                id: pId,
-                name: t("drive.unknown_folder"),
-              });
+            const parentInfo = await db.files.get([getActiveAccountId(), pId]);
+            if (!parentInfo) {
+              try {
+                const parentName = await getFileName(accessToken, pId, signal);
+                newHistory.unshift({
+                  id: pId,
+                  name: parentName ?? t("drive.unknown_folder"),
+                });
+              } catch (e: unknown) {
+                if (isCallerAborted(e)) throw e;
+                void captureError({
+                  level: "warn",
+                  source: "useLocateFile",
+                  message: `Parent name fetch failed: ${classifyDriveError(e)}`,
+                });
+                showInfoToast(t("locate.parent_name_failed"));
+                newHistory.unshift({
+                  id: pId,
+                  name: t("drive.unknown_folder"),
+                });
+              }
+            } else {
+              newHistory.unshift({ id: parentInfo.id, name: parentInfo.name });
             }
+            current = pId;
+          }
+          return newHistory;
+        };
+
+        const parentIdFromDetail = readTrimmedString(detail.parentId);
+        const parentNameFromDetail = readTrimmedString(detail.parentName);
+        let parentId: string | null = parentIdFromDetail || null;
+        let fileInfo: { parentId?: string | null | undefined } | undefined;
+        if (parentId === null) {
+          try {
+            fileInfo = await db.files.get([getActiveAccountId(), fileId]);
+          } catch (e: unknown) {
+            if (!isCurrent() || isCallerAborted(e)) return;
+            void captureError({
+              level: "warn",
+              source: "useLocateFile",
+              message: `Locate Dexie file lookup failed: ${
+                e instanceof Error ? e.name : typeof e
+              }`,
+            });
+            showInfoToast(t("locate.metadata_failed"));
+          }
+          if (!isCurrent()) return;
+          const dbParent = fileInfo?.parentId;
+          if (typeof dbParent === "string" && dbParent !== "") {
+            parentId = dbParent;
+          }
+        }
+
+        if (parentId === null) {
+          let parents: string[] | null = null;
+          let apiFailed = false;
+          try {
+            parents = await getFileParents(accessToken, fileId, signal);
+          } catch (e: unknown) {
+            if (!isCurrent() || isCallerAborted(e)) return;
+            apiFailed = true;
+            void captureError({
+              level: "warn",
+              source: "useLocateFile",
+              message: `Locate parent API failed: ${classifyDriveError(e)}`,
+            });
+          }
+          if (!isCurrent()) return;
+          const firstParent = parents?.find(
+            (entry) => typeof entry === "string" && entry !== "",
+          );
+          if (firstParent !== undefined) {
+            parentId = firstParent;
           } else {
-            newHistory.unshift({ id: parentInfo.id, name: parentInfo.name });
-          }
-          current = pId;
-        }
-        return newHistory;
-      };
-
-      locateInFlightRef.current = true;
-      setIsLoadingTracks(true);
-      setActiveTab(MY_DRIVE_TAB);
-
-      try {
-        let parentId: string | null = null;
-        let folderName = t("drive.unknown_folder");
-
-        try {
-          const parents = await getFileParents(accessToken, fileId, signal);
-          if (!stillMounted()) return;
-          const first = parents?.[0];
-          if (first !== undefined) parentId = first;
-        } catch (e: unknown) {
-          if (isCallerAborted(e)) throw e;
-          void captureError({
-            level: "warn",
-            source: "useLocateFile",
-            message: `Locate parent API failed: ${classifyDriveError(e)}`,
-          });
-        }
-
-        if (!parentId) {
-          const fileInfo = await db.files.get([getActiveAccountId(), fileId]);
-          if (!mounted) return;
-          if (fileInfo && fileInfo.parentId) {
-            parentId = fileInfo.parentId;
+            showErrorToast(
+              t(
+                apiFailed || fileInfo !== undefined
+                  ? "locate.parent_unknown"
+                  : "locate.file_not_found",
+              ),
+            );
+            return;
           }
         }
 
-        if (!parentId) throw new Error("Could not determine parent folder");
-
+        const isSameFolder = parentId === currentFolderId;
         const rootRaw = readStoredRootFolder();
         const rootId = rootRaw || ROOT_FOLDER_ID;
         // Multi-root: a file sitting directly in a configured root shows that
@@ -845,77 +1194,106 @@ export function useLocateFile(
         // out-of-root files keep the legacy boundary behavior.
         const { rootFolders } = useDriveStore.getState();
         const isMultiRoot = rootFolders.length > 1;
-        const parentRoot = isMultiRoot
-          ? rootFolders.find((root) => root.id === parentId)
-          : undefined;
-
-        if (parentRoot) {
-          folderName = parentRoot.name;
-        } else if (parentId === rootId || parentId === ROOT_FOLDER_ID) {
-          folderName = MY_DRIVE_TAB;
-        } else {
-          const parentInfo = await db.files.get([
-            getActiveAccountId(),
-            parentId,
-          ]);
-          if (!mounted) return;
-          if (parentInfo) {
-            folderName = parentInfo.name;
-          } else {
-            // F4: a cosmetic name lookup must not kill the whole locate —
-            // mirror rebuildHistory's degrade contract (warn + unknown_folder
-            // fallback), so navigation still completes.
+        let folderName: string | null = null;
+        let folderNameKnown = true;
+        if (!isSameFolder) {
+          if (parentNameFromDetail !== "") {
+            folderName = parentNameFromDetail;
+          } else if (isMultiRoot) {
+            const parentRoot = rootFolders.find((root) => root.id === parentId);
+            if (parentRoot) folderName = parentRoot.name;
+          }
+          if (
+            folderName === null &&
+            (parentId === rootId || parentId === ROOT_FOLDER_ID)
+          ) {
+            folderName = MY_DRIVE_TAB;
+          }
+          if (folderName === null) {
             try {
-              const fetchedName = await getFileName(
-                accessToken,
+              const parentInfo = await db.files.get([
+                getActiveAccountId(),
                 parentId,
-                signal,
-              );
-              if (!stillMounted()) return;
-              if (fetchedName !== null) folderName = fetchedName;
+              ]);
+              if (!isCurrent()) return;
+              if (parentInfo) folderName = parentInfo.name;
             } catch (e: unknown) {
-              if (isCallerAborted(e)) throw e;
+              if (!isCurrent() || isCallerAborted(e)) return;
               void captureError({
                 level: "warn",
                 source: "useLocateFile",
-                message: `Parent name fetch failed: ${classifyDriveError(e)}`,
+                message: `Locate parent Dexie lookup failed: ${
+                  e instanceof Error ? e.name : typeof e
+                }`,
               });
+              showInfoToast(t("locate.metadata_failed"));
             }
+          }
+          if (!isCurrent()) return;
+          if (folderName === null) {
+            folderNameKnown = false;
+            folderName = t("drive.unknown_folder");
           }
         }
 
-        if (parentId === currentFolderId) {
-          commitLocateOrigin();
-          setHighlightedFileId({
-            id: fileId,
-            ts: Date.now(),
-            folderId: parentId,
-          });
-          return;
+        const historyPromise = isSameFolder ? null : rebuildHistory(parentId);
+        setIsLoadingTracks(true);
+        loadingSet = true;
+        beginCommit();
+        if (!isSameFolder) {
+          setCurrentFolderId(parentId);
+          setCurrentFolderName(folderName ?? t("drive.unknown_folder"));
         }
+        setActiveTab(MY_DRIVE_TAB);
+        activateHighlight(fileId, parentId);
 
-        const newHistory = await rebuildHistory(parentId);
-        if (!stillMounted()) return;
-
-        commitLocateOrigin();
-        setFolderHistory(newHistory);
-        setCurrentFolderId(parentId);
-        setCurrentFolderName(folderName);
-        setHighlightedFileId({
-          id: fileId,
-          ts: Date.now(),
-          folderId: parentId,
-        });
+        if (historyPromise !== null) {
+          void historyPromise
+            .then((newHistory) => {
+              if (!isCurrentAfterCommit()) return;
+              setFolderHistory(newHistory);
+            })
+            .catch((err: unknown) => {
+              if (isCallerAborted(err) || !isCurrentAfterCommit()) return;
+              void captureError({
+                level: "error",
+                source: "useLocateFile",
+                message: `Locate history rebuild failed: ${classifyDriveError(err)}`,
+              });
+              showErrorToast(t("locate.history_failed"));
+            });
+        }
+        if (!isSameFolder && !folderNameKnown) {
+          void getFileName(accessToken, parentId, signal)
+            .then((fetchedName) => {
+              if (fetchedName === null) return;
+              if (!isCurrentAfterCommit()) return;
+              if (useDriveStore.getState().currentFolderId !== parentId) return;
+              setCurrentFolderName(fetchedName);
+            })
+            .catch((err: unknown) => {
+              if (isCallerAborted(err) || !isCurrentAfterCommit()) return;
+              void captureError({
+                level: "warn",
+                source: "useLocateFile",
+                message: `Parent name fetch failed: ${classifyDriveError(err)}`,
+              });
+              showInfoToast(t("locate.parent_name_failed"));
+            });
+        }
       } catch (err: unknown) {
-        if (isCallerAborted(err)) return;
+        if (isCallerAborted(err) || requestId !== locateSeqRef.current) return;
         void captureError({
           level: "error",
           source: "useLocateFile",
           message: `Locate file failed: ${classifyDriveError(err)}`,
         });
+        showErrorToast(t("locate.failed"));
       } finally {
-        locateInFlightRef.current = false;
-        if (mounted) setIsLoadingTracks(false);
+        if (activeRequest === request) activeRequest = null;
+        if (loadingSet && requestId === locateSeqRef.current && mounted) {
+          setIsLoadingTracks(false);
+        }
       }
     };
 
@@ -926,7 +1304,9 @@ export function useLocateFile(
     window.addEventListener(EVENT_LOCATE_FILE, handleLocateListener);
     return () => {
       mounted = false;
-      abortController.abort();
+      if (activeRequest !== null && !activeRequest.committed) {
+        activeRequest.controller.abort();
+      }
       window.removeEventListener(EVENT_LOCATE_FILE, handleLocateListener);
     };
   }, [
@@ -937,6 +1317,7 @@ export function useLocateFile(
     setCurrentFolderName,
     setFolderHistory,
     setIsLoadingTracks,
+    nextHighlightTs,
     t,
   ]);
 

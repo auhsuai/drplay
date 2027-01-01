@@ -18,6 +18,7 @@ import {
   type LocateReturnContext,
 } from "../../../../utils/locateReturn";
 import { canApplySelectionAction } from "../../../../utils/rootPermissions";
+import { showErrorToast } from "../../../../utils/simpleToast";
 import type { RootFolder } from "../../../../utils/rootFolders";
 import { useAuthStore } from "../../../../store/authStore";
 import { isTelegramTrack } from "../../../../utils/telegram";
@@ -323,6 +324,10 @@ export function useMainContentState({
     locateActiveItemIdRef.current = itemId;
   }, []);
 
+  const handleLocateTimeout = useCallback(() => {
+    showErrorToast(t("locate.row_timeout"));
+  }, [t]);
+
   const locateFlashTarget = useHighlightScroll({
     mainRef,
     virtualizedListRef,
@@ -333,6 +338,7 @@ export function useMainContentState({
     setCurrentPage: explorer.setCurrentPage,
     setSelectedIds: explorer.setSelectedIds,
     clearHighlightedFile,
+    onLocateTimeout: handleLocateTimeout,
     locateRestore: scrollRestoreTarget,
   });
 

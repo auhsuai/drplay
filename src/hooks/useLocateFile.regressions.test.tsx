@@ -108,7 +108,7 @@ function seedDb(map: Record<string, Partial<DriveFile> | undefined>) {
 }
 
 describe("useLocateFile — regressions", () => {
-  it("F1: drops a second locate-file while the first is still in flight", async () => {
+  it("F1 (slice 4.4): a newer locate supersedes an in-flight older one; the older result later is ignored", async () => {
     let releaseFirst!: (value: Response) => void;
     const firstCallGate = new Promise<Response>((resolve) => {
       releaseFirst = resolve;
@@ -124,18 +124,23 @@ describe("useLocateFile — regressions", () => {
     expect(mockedFetch).toHaveBeenCalledTimes(1);
 
     await act(async () => {
-      fireLocate({ fileId: "fb" });
+      fireLocate({
+        fileId: "fb",
+        parentId: CURRENT,
+        parentName: "Current",
+      });
       await flushAsyncWork();
     });
 
     expect(mockedFetch).toHaveBeenCalledTimes(1);
-    expect(setters.setIsLoadingTracks).toHaveBeenCalledTimes(1);
+    expect(setters.setIsLoadingTracks.mock.calls).toEqual([[true], [false]]);
+    expect(result.current.highlightedFileId?.id).toBe("fb");
 
     await act(async () => {
       releaseFirst(apiResp({ parents: [CURRENT] }));
       await flushAsyncWork();
     });
-    expect(result.current.highlightedFileId?.id).toBe("fa");
+    expect(result.current.highlightedFileId?.id).toBe("fb");
   });
 
   it("F3: a newer locate replaces the older highlight and is only cleared by the list callback", async () => {

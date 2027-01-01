@@ -48,7 +48,6 @@ vi.mock("react-i18next", () => {
 const mockedFetch = fetchWithAuthMock;
 const filesGet = filesGetMock;
 
-const DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files";
 let setters: {
   setCurrentFolderId: Mock;
   setCurrentFolderName: Mock;
@@ -107,7 +106,7 @@ function seedDb(map: Record<string, Partial<DriveFile> | undefined>) {
 }
 
 describe("useLocateFile — behavior contract", () => {
-  it("locates a file via the Drive API, rebuilds history and navigates to the parent", async () => {
+  it("locates a file from Dexie, rebuilds history and navigates to the parent without calling the parents API", async () => {
     seedDb({
       fa: { id: "fa", name: "File A", parentId: "parent-a" },
       "parent-a": { id: "parent-a", name: "Parent A", parentId: "root" },
@@ -117,10 +116,8 @@ describe("useLocateFile — behavior contract", () => {
 
     await locateAndWait({ fileId: "fa" });
 
-    expect(mockedFetch).toHaveBeenCalledTimes(1);
-    expect(mockedFetch.mock.calls[0]?.[0]).toBe(
-      `${DRIVE_FILES_URL}/fa?fields=parents`,
-    );
+    // Slice 4.4: detail/Dexie metadata is used before any parents API call.
+    expect(mockedFetch).not.toHaveBeenCalled();
     expect(setters.setActiveTab).toHaveBeenCalledWith("My Drive");
     expect(setters.setCurrentFolderId).toHaveBeenCalledWith("parent-a");
     expect(setters.setCurrentFolderName).toHaveBeenCalledWith("Parent A");
@@ -135,7 +132,7 @@ describe("useLocateFile — behavior contract", () => {
     expect(setters.setIsLoadingTracks.mock.calls).toEqual([[true], [false]]);
   });
 
-  it("falls back to Dexie when the API responds !ok", async () => {
+  it("keeps using the Dexie parent even when the API would answer !ok", async () => {
     seedDb({
       fb: { id: "fb", name: "File B", parentId: "parent-b" },
       "parent-b": { id: "parent-b", name: "Parent B", parentId: "root" },
@@ -145,7 +142,7 @@ describe("useLocateFile — behavior contract", () => {
 
     await locateAndWait({ fileId: "fb" });
 
-    expect(mockedFetch).toHaveBeenCalledTimes(1);
+    expect(mockedFetch).not.toHaveBeenCalled();
     expect(setters.setCurrentFolderId).toHaveBeenCalledWith("parent-b");
     expect(setters.setCurrentFolderName).toHaveBeenCalledWith("Parent B");
     expect(setters.setFolderHistory).toHaveBeenCalledWith([
@@ -160,8 +157,8 @@ describe("useLocateFile — behavior contract", () => {
 
     await locateAndWait({ fileId: `drive_pf1` });
 
-    expect(mockedFetch.mock.calls[0]?.[0]).toBe(
-      `${DRIVE_FILES_URL}/pf1?fields=parents`,
+    expect(String(mockedFetch.mock.calls[0]?.[0])).toContain(
+      "/pf1?fields=parents",
     );
     expect(result.current.highlightedFileId?.id).toBe("pf1");
   });

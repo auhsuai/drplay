@@ -35,13 +35,23 @@ import { FLASH_DURATION_MS } from "../hooks/useHighlightFlash";
 // ITEMS_PER_PAGE is pinned to 5 through the module mock so the pagination math
 // is deterministic (the real value differs per platform: mobile single-page).
 
-const { useDriveExplorerMock, scrollToIndexSpy, virtualizerMock } = vi.hoisted(
-  () => ({
+const { useDriveExplorerMock, scrollToIndexSpy, virtualizerMock, toastMock } =
+  vi.hoisted(() => ({
     useDriveExplorerMock: vi.fn(),
     scrollToIndexSpy: vi.fn(),
     virtualizerMock: vi.fn(),
-  }),
-);
+    toastMock: {
+      showErrorToast: vi.fn(),
+      showInfoToast: vi.fn(),
+      showSuccessToast: vi.fn(),
+    },
+  }));
+
+vi.mock("../../../utils/simpleToast", () => ({
+  showErrorToast: toastMock.showErrorToast,
+  showInfoToast: toastMock.showInfoToast,
+  showSuccessToast: toastMock.showSuccessToast,
+}));
 
 vi.mock("@tanstack/react-virtual", () => ({
   useVirtualizer: virtualizerMock,
@@ -506,7 +516,7 @@ describe("MainContent locate lifecycle: wait row, settle, smooth scroll, flash",
     expect(clearHighlightedFile).toHaveBeenCalledTimes(1);
   });
 
-  it("wait timeout (30s): ends waiting cleanly by clearing the highlight, with no late scroll when the row arrives afterwards", () => {
+  it("wait timeout (30s): ends waiting cleanly by clearing the highlight and shows a reason toast, with no late scroll when the row arrives afterwards", () => {
     const clearHighlightedFile = vi.fn();
     const highlight = { id: "id1", ts: 9000, folderId: "root" };
     useDriveExplorerMock.mockReturnValue(makeExplorerState([]));
@@ -522,6 +532,8 @@ describe("MainContent locate lifecycle: wait row, settle, smooth scroll, flash",
     expect(clearHighlightedFile).not.toHaveBeenCalled();
     advance(1);
     expect(clearHighlightedFile).toHaveBeenCalledTimes(1);
+    expect(toastMock.showErrorToast).toHaveBeenCalledTimes(1);
+    expect(toastMock.showErrorToast).toHaveBeenCalledWith("locate.row_timeout");
 
     // A row arriving after the wait already timed out must not yank the list.
     useDriveExplorerMock.mockReturnValue(makeExplorerState(makeItems(3)));

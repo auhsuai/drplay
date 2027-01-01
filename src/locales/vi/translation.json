@@ -1491,6 +1491,23 @@
     "disable_confirm_ok": "Tắt",
     "disable_confirm_cancel": "Hủy"
   },
+  "locate": {
+    "invalid_id": "Không thể tìm vị trí mục này vì mã định danh không hợp lệ.",
+    "source_gate_disabled": "Nguồn này đang tắt nên không thể tìm vị trí mục này.",
+    "episode_missing": "Tập này không còn trong danh sách.",
+    "episode_check_failed": "Không kiểm tra được danh sách tập. Đang mở chương trình thay thế.",
+    "telegram_root_missing": "Không tìm thấy nguồn Telegram của bài hát này.",
+    "telegram_topic_missing": "Không xác định được chủ đề của bài hát này trong Telegram.",
+    "drive_unavailable": "Hãy đăng nhập Google Drive để tìm vị trí mục này.",
+    "parent_unknown": "Không xác định được thư mục chứa mục này.",
+    "file_not_found": "Mục này không còn trong danh sách.",
+    "history_failed": "Đã tìm thấy tệp nhưng không dựng lại được đường dẫn thư mục.",
+    "metadata_failed": "Không đọc được thông tin cục bộ của mục. Đang thử cách khác.",
+    "title_unavailable": "Không tải được tên của mục này.",
+    "parent_name_failed": "Không tải được tên thư mục.",
+    "failed": "Không thể tìm vị trí mục này. Vui lòng thử lại.",
+    "row_timeout": "Không tìm thấy mục này trong danh sách (đã hết thời gian chờ)."
+  },
   "source3": {
     "load_failed": "Không thể tải Rophim. Vui lòng thử lại.",
     "show_unopenable": "Không thể mở chương trình này vì dữ liệu nguồn đã lưu chưa đầy đủ hoặc không còn khả dụng.",
