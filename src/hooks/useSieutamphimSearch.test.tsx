@@ -9,6 +9,7 @@ import { sieutamphimSearchShows } from "../utils/sieutamphimApi";
 import { setHhpandaGateEnabled } from "../utils/hhpandaGate";
 import * as stpIndex from "../utils/sieutamphimIndex";
 import { STP_ROOT_ID, stpShowFolderId } from "../utils/sieutamphimRoot";
+import { HHPANDA_ROOT_ID } from "../utils/hhpandaRoot";
 import {
   STP_SEARCH_DEBOUNCE_MS,
   useSieutamphimSearch,
@@ -64,14 +65,27 @@ async function advance(ms: number): Promise<void> {
 function renderSearch(
   initialQuery: string,
   initialFolder: string = STP_ROOT_ID,
+  initialScope?: { global?: boolean },
 ) {
-  const initialProps: { query: string; folder?: string } = {
+  const initialProps: {
+    query: string;
+    folder?: string;
+    scope?: { global?: boolean } | undefined;
+  } = {
     query: initialQuery,
     folder: initialFolder,
+    scope: initialScope,
   };
   return renderHook(
-    ({ query, folder = STP_ROOT_ID }: { query: string; folder?: string }) =>
-      useSieutamphimSearch(query, folder),
+    ({
+      query,
+      folder = STP_ROOT_ID,
+      scope,
+    }: {
+      query: string;
+      folder?: string;
+      scope?: { global?: boolean } | undefined;
+    }) => useSieutamphimSearch(query, folder, scope),
     { initialProps },
   );
 }
@@ -96,17 +110,20 @@ afterEach(async () => {
 describe("useSieutamphimSearch", () => {
   it("stays idle and never invokes while the gate is off", async () => {
     const view = renderSearch("conan");
-    expect(view.result.current).toEqual({ status: "idle", items: [] });
+    expect(view.result.current).toMatchObject({ status: "idle", items: [] });
     await advance(STP_SEARCH_DEBOUNCE_MS * 2);
     expect(mockedSearch).not.toHaveBeenCalled();
-    expect(view.result.current).toEqual({ status: "idle", items: [] });
+    expect(view.result.current).toMatchObject({ status: "idle", items: [] });
   });
 
   it("debounces, trims the query and preserves server order", async () => {
     setHhpandaGateEnabled(true);
-    mockedSearch.mockResolvedValue([show("b", "B Show"), show("a", "A Show")]);
+    mockedSearch.mockResolvedValue([
+      show("b", "Conan B"),
+      show("a", "Conan A"),
+    ]);
     const view = renderSearch("  conan  ");
-    expect(view.result.current).toEqual({ status: "loading", items: [] });
+    expect(view.result.current).toMatchObject({ status: "loading", items: [] });
 
     await advance(STP_SEARCH_DEBOUNCE_MS - 1);
     expect(mockedSearch).not.toHaveBeenCalled();
@@ -115,9 +132,9 @@ describe("useSieutamphimSearch", () => {
     await advance(1);
     expect(mockedSearch).toHaveBeenCalledTimes(1);
     expect(mockedSearch).toHaveBeenCalledWith("conan");
-    expect(view.result.current).toEqual({
+    expect(view.result.current).toMatchObject({
       status: "success",
-      items: [show("b", "B Show"), show("a", "A Show")],
+      items: [show("b", "Conan B"), show("a", "Conan A")],
     });
   });
 
@@ -141,13 +158,13 @@ describe("useSieutamphimSearch", () => {
       first.resolve([show("alpha-show")]);
       await Promise.resolve();
     });
-    expect(view.result.current).toEqual({ status: "loading", items: [] });
+    expect(view.result.current).toMatchObject({ status: "loading", items: [] });
 
     await act(async () => {
       second.resolve([show("beta-show")]);
       await Promise.resolve();
     });
-    expect(view.result.current).toEqual({
+    expect(view.result.current).toMatchObject({
       status: "success",
       items: [show("beta-show")],
     });
@@ -155,21 +172,21 @@ describe("useSieutamphimSearch", () => {
 
   it("clears results for an empty or whitespace query without invoking", async () => {
     setHhpandaGateEnabled(true);
-    mockedSearch.mockResolvedValue([show("a")]);
+    mockedSearch.mockResolvedValue([show("a", "Conan A")]);
     const view = renderSearch("conan");
     await advance(STP_SEARCH_DEBOUNCE_MS);
-    expect(view.result.current.items).toEqual([show("a")]);
+    expect(view.result.current.items).toEqual([show("a", "Conan A")]);
 
     view.rerender({ query: "   " });
-    expect(view.result.current).toEqual({ status: "idle", items: [] });
+    expect(view.result.current).toMatchObject({ status: "idle", items: [] });
     await advance(STP_SEARCH_DEBOUNCE_MS * 2);
     expect(mockedSearch).toHaveBeenCalledTimes(1);
-    expect(view.result.current).toEqual({ status: "idle", items: [] });
+    expect(view.result.current).toMatchObject({ status: "idle", items: [] });
   });
 
   it("clears results when the gate turns off and refetches when it turns on", async () => {
     setHhpandaGateEnabled(true);
-    mockedSearch.mockResolvedValue([show("a")]);
+    mockedSearch.mockResolvedValue([show("a", "Conan A")]);
     const view = renderSearch("conan");
     await advance(STP_SEARCH_DEBOUNCE_MS);
     expect(view.result.current.status).toBe("success");
@@ -177,19 +194,19 @@ describe("useSieutamphimSearch", () => {
     act(() => {
       setHhpandaGateEnabled(false);
     });
-    expect(view.result.current).toEqual({ status: "idle", items: [] });
+    expect(view.result.current).toMatchObject({ status: "idle", items: [] });
     await advance(STP_SEARCH_DEBOUNCE_MS * 2);
     expect(mockedSearch).toHaveBeenCalledTimes(1);
 
     act(() => {
       setHhpandaGateEnabled(true);
     });
-    expect(view.result.current).toEqual({ status: "loading", items: [] });
+    expect(view.result.current).toMatchObject({ status: "loading", items: [] });
     await advance(STP_SEARCH_DEBOUNCE_MS);
     expect(mockedSearch).toHaveBeenCalledTimes(2);
-    expect(view.result.current).toEqual({
+    expect(view.result.current).toMatchObject({
       status: "success",
-      items: [show("a")],
+      items: [show("a", "Conan A")],
     });
   });
 
@@ -198,7 +215,7 @@ describe("useSieutamphimSearch", () => {
     mockedSearch.mockRejectedValueOnce(new Error("search failed"));
     const view = renderSearch("conan");
     await advance(STP_SEARCH_DEBOUNCE_MS);
-    expect(view.result.current).toEqual({ status: "error", items: [] });
+    expect(view.result.current).toMatchObject({ status: "error", items: [] });
   });
 
   it("drops an in-flight response after unmount without warnings", async () => {
@@ -221,26 +238,98 @@ describe("useSieutamphimSearch", () => {
 
   it("clears shown results when leaving the STP folder and refetches on return", async () => {
     setHhpandaGateEnabled(true);
-    mockedSearch.mockResolvedValue([show("a")]);
+    mockedSearch.mockResolvedValue([show("a", "Conan A")]);
     const view = renderSearch("conan");
     await advance(STP_SEARCH_DEBOUNCE_MS);
-    expect(view.result.current).toEqual({
+    expect(view.result.current).toMatchObject({
       status: "success",
-      items: [show("a")],
+      items: [show("a", "Conan A")],
     });
 
     view.rerender({ query: "conan", folder: "root-folder-id" });
-    expect(view.result.current).toEqual({ status: "idle", items: [] });
+    expect(view.result.current).toMatchObject({ status: "idle", items: [] });
     await advance(STP_SEARCH_DEBOUNCE_MS * 2);
     expect(mockedSearch).toHaveBeenCalledTimes(1);
 
     view.rerender({ query: "conan", folder: STP_ROOT_ID });
-    expect(view.result.current).toEqual({ status: "loading", items: [] });
+    expect(view.result.current).toMatchObject({ status: "loading", items: [] });
     await advance(STP_SEARCH_DEBOUNCE_MS);
     expect(mockedSearch).toHaveBeenCalledTimes(2);
-    expect(view.result.current).toEqual({
+    expect(view.result.current).toMatchObject({
       status: "success",
-      items: [show("a")],
+      items: [show("a", "Conan A")],
+    });
+  });
+
+  it("runs in global scope at the virtual root, stays idle in Drive and other web trees, and stays active in its own tree", async () => {
+    setHhpandaGateEnabled(true);
+    mockedSearch.mockResolvedValue([show("conan-global", "Conan Global")]);
+    const view = renderSearch("conan", "virtual-root", { global: true });
+    expect(view.result.current.status).toBe("loading");
+    await advance(STP_SEARCH_DEBOUNCE_MS);
+    expect(mockedSearch).toHaveBeenCalledWith("conan");
+    expect(view.result.current).toMatchObject({
+      status: "success",
+      items: [show("conan-global", "Conan Global")],
+    });
+
+    view.rerender({
+      query: "conan",
+      folder: "root-folder-id",
+      scope: { global: false },
+    });
+    expect(view.result.current).toMatchObject({ status: "idle", items: [] });
+    view.rerender({
+      query: "conan",
+      folder: HHPANDA_ROOT_ID,
+      scope: { global: false },
+    });
+    expect(view.result.current).toMatchObject({ status: "idle", items: [] });
+    await advance(STP_SEARCH_DEBOUNCE_MS * 2);
+    expect(mockedSearch).toHaveBeenCalledTimes(1);
+
+    view.rerender({
+      query: "conan",
+      folder: stpShowFolderId("conan"),
+      scope: { global: false },
+    });
+    expect(view.result.current.status).toBe("loading");
+    await advance(STP_SEARCH_DEBOUNCE_MS);
+    expect(mockedSearch).toHaveBeenCalledTimes(2);
+    expect(view.result.current.status).toBe("success");
+  });
+
+  it("post-filters online results to title matches only", async () => {
+    setHhpandaGateEnabled(true);
+    mockedSearch.mockResolvedValue([
+      show("title-match", "Conan Match"),
+      show("description-match", "Mo Ta Khac"),
+    ]);
+    const view = renderSearch("conan");
+    await advance(STP_SEARCH_DEBOUNCE_MS);
+    expect(view.result.current.items.map((item) => item.slug)).toEqual([
+      "title-match",
+    ]);
+  });
+
+  it("retries the online search after an error and recovers", async () => {
+    setHhpandaGateEnabled(true);
+    mockedSearch
+      .mockRejectedValueOnce(new Error("search failed"))
+      .mockResolvedValueOnce([show("retry-hit", "Conan Retry")]);
+    const view = renderSearch("conan");
+    await advance(STP_SEARCH_DEBOUNCE_MS);
+    expect(view.result.current.status).toBe("error");
+    expect(view.result.current.retry).toBeTypeOf("function");
+    act(() => {
+      view.result.current.retry?.();
+    });
+    expect(view.result.current.status).toBe("loading");
+    await advance(STP_SEARCH_DEBOUNCE_MS);
+    expect(mockedSearch).toHaveBeenCalledTimes(2);
+    expect(view.result.current).toMatchObject({
+      status: "success",
+      items: [show("retry-hit", "Conan Retry")],
     });
   });
 
@@ -250,7 +339,7 @@ describe("useSieutamphimSearch", () => {
     const view = renderSearch("other", stpShowFolderId("conan"));
     await advance(STP_SEARCH_DEBOUNCE_MS);
     expect(mockedSearch).toHaveBeenCalledWith("other");
-    expect(view.result.current).toEqual({
+    expect(view.result.current).toMatchObject({
       status: "success",
       items: [show("other")],
     });
@@ -273,7 +362,7 @@ describe("useSieutamphimSearch local-first cache search", () => {
       );
       const view = renderSearch(query);
       await waitFor(() => {
-        expect(view.result.current).toEqual({
+        expect(view.result.current).toMatchObject({
           status: "success",
           items: [
             {
@@ -294,16 +383,16 @@ describe("useSieutamphimSearch local-first cache search", () => {
     vi.useRealTimers();
     setHhpandaGateEnabled(true);
     await seedShow(cachedShow({ slug: "other", title: "Khác" }));
-    mockedSearch.mockResolvedValue([show("online-hit", "Online Hit")]);
+    mockedSearch.mockResolvedValue([show("online-hit", "Conan Online Hit")]);
     const view = renderSearch("conan");
 
     await waitFor(() => {
       expect(mockedSearch).toHaveBeenCalledWith("conan");
     });
     await waitFor(() => {
-      expect(view.result.current).toEqual({
+      expect(view.result.current).toMatchObject({
         status: "success",
-        items: [show("online-hit", "Online Hit")],
+        items: [show("online-hit", "Conan Online Hit")],
       });
     });
   });
@@ -313,9 +402,9 @@ describe("useSieutamphimSearch local-first cache search", () => {
     setHhpandaGateEnabled(true);
     await seedShow(cachedShow({ slug: "conan", title: "Conan" }));
     const view = renderSearch("   ");
-    expect(view.result.current).toEqual({ status: "idle", items: [] });
+    expect(view.result.current).toMatchObject({ status: "idle", items: [] });
     await waitReal(STP_SEARCH_DEBOUNCE_MS + 100);
-    expect(view.result.current).toEqual({ status: "idle", items: [] });
+    expect(view.result.current).toMatchObject({ status: "idle", items: [] });
     expect(mockedSearch).not.toHaveBeenCalled();
   });
 
@@ -324,7 +413,7 @@ describe("useSieutamphimSearch local-first cache search", () => {
     await seedShow(cachedShow({ slug: "conan", title: "Conan" }));
     const view = renderSearch("conan");
     await waitReal(STP_SEARCH_DEBOUNCE_MS + 50);
-    expect(view.result.current).toEqual({ status: "idle", items: [] });
+    expect(view.result.current).toMatchObject({ status: "idle", items: [] });
     expect(mockedSearch).not.toHaveBeenCalled();
 
     act(() => {
@@ -338,7 +427,7 @@ describe("useSieutamphimSearch local-first cache search", () => {
     act(() => {
       setHhpandaGateEnabled(false);
     });
-    expect(view.result.current).toEqual({ status: "idle", items: [] });
+    expect(view.result.current).toMatchObject({ status: "idle", items: [] });
     await waitReal(STP_SEARCH_DEBOUNCE_MS + 50);
     expect(mockedSearch).not.toHaveBeenCalled();
   });
@@ -350,7 +439,7 @@ describe("useSieutamphimSearch local-first cache search", () => {
     const view = renderSearch("conan");
     await waitReal(STP_SEARCH_DEBOUNCE_MS + 50);
     expect(readSpy).not.toHaveBeenCalled();
-    expect(view.result.current).toEqual({ status: "idle", items: [] });
+    expect(view.result.current).toMatchObject({ status: "idle", items: [] });
     readSpy.mockRestore();
   });
 
@@ -360,7 +449,7 @@ describe("useSieutamphimSearch local-first cache search", () => {
     const view = renderSearch("zzz");
     await seedShow(cachedShow({ slug: "zzz-show", title: "ZZZ Show" }));
     await waitFor(() => {
-      expect(view.result.current).toEqual({
+      expect(view.result.current).toMatchObject({
         status: "success",
         items: [show("zzz-show", "ZZZ Show")],
       });
@@ -377,7 +466,7 @@ describe("useSieutamphimSearch local-first cache search", () => {
     const readSpy = vi.spyOn(stpIndex, "listStpShows");
     const view = renderSearch("conan", "root-folder-id");
     await waitReal(STP_SEARCH_DEBOUNCE_MS + 100);
-    expect(view.result.current).toEqual({ status: "idle", items: [] });
+    expect(view.result.current).toMatchObject({ status: "idle", items: [] });
     expect(readSpy).not.toHaveBeenCalled();
     expect(mockedSearch).not.toHaveBeenCalled();
     readSpy.mockRestore();
@@ -387,7 +476,7 @@ describe("useSieutamphimSearch local-first cache search", () => {
     vi.useRealTimers();
     setHhpandaGateEnabled(true);
     await seedShow(cachedShow({ slug: "conan", title: "Conan" }));
-    mockedSearch.mockResolvedValue([show("online-hit", "Online Hit")]);
+    mockedSearch.mockResolvedValue([show("online-hit", "Other Online Hit")]);
     const view = renderSearch("conan", stpShowFolderId("conan"));
     await waitFor(() => {
       expect(view.result.current.items.map((s) => s.slug)).toEqual(["conan"]);
@@ -400,12 +489,42 @@ describe("useSieutamphimSearch local-first cache search", () => {
       folder: stpShowFolderId("conan"),
     });
     await waitFor(() => {
-      expect(view.result.current).toEqual({
+      expect(view.result.current).toMatchObject({
         status: "success",
-        items: [show("online-hit", "Online Hit")],
+        items: [show("online-hit", "Other Online Hit")],
       });
     });
     expect(mockedSearch).toHaveBeenCalledWith("other");
+  });
+
+  it("in global scope serves cached hits without online search and queries online once on a miss", async () => {
+    vi.useRealTimers();
+    setHhpandaGateEnabled(true);
+    await seedShow(cachedShow({ slug: "conan", title: "Thám Tử Conan" }));
+    mockedSearch.mockResolvedValue([show("miss-hit", "Miss Hit")]);
+    const view = renderSearch("conan", "virtual-root", { global: true });
+    await waitFor(() => {
+      expect(view.result.current.items.map((item) => item.slug)).toEqual([
+        "conan",
+      ]);
+    });
+    await waitReal(STP_SEARCH_DEBOUNCE_MS + 100);
+    expect(mockedSearch).not.toHaveBeenCalled();
+
+    view.rerender({
+      query: "miss",
+      folder: "virtual-root",
+      scope: { global: true },
+    });
+    await waitFor(() => {
+      expect(mockedSearch).toHaveBeenCalledWith("miss");
+    });
+    await waitFor(() => {
+      expect(view.result.current.items.map((item) => item.slug)).toEqual([
+        "miss-hit",
+      ]);
+    });
+    expect(mockedSearch).toHaveBeenCalledTimes(1);
   });
 
   it("shows only the current query across local hits and online misses", async () => {
@@ -439,7 +558,7 @@ describe("useSieutamphimSearch local-first cache search", () => {
       expect(mockedSearch).toHaveBeenNthCalledWith(2, "zzz");
     });
     await waitFor(() => {
-      expect(view.result.current).toEqual({
+      expect(view.result.current).toMatchObject({
         status: "success",
         items: [show("zzz-online", "ZZZ Online")],
       });

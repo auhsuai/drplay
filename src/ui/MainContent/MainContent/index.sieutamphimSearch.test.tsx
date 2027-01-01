@@ -260,11 +260,11 @@ describe("MainContent SieuTamPhim online search", () => {
     );
     render(<MainContent {...makeProps()} />);
 
-    expect(await screen.findByTestId("stp-search-section")).toBeTruthy();
-    expect(screen.getByTestId("stp-search-loading")).toBeTruthy();
-    const section = screen.getByTestId("stp-search-section");
-    expect(section.getAttribute("aria-label")).toBe(en.stp.search.heading);
-    expect(screen.queryByText(en.stp.search.heading)).toBeNull();
+    expect(
+      screen.getByRole("status", { name: en.drive.searching }),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("stp-search-section")).toBeNull();
+    expect(screen.queryByTestId("stp-search-loading")).toBeNull();
 
     await waitFor(() => {
       expect(mockedInvoke).toHaveBeenCalledWith(STP_SEARCH_SHOWS_COMMAND, {
@@ -272,17 +272,21 @@ describe("MainContent SieuTamPhim online search", () => {
       });
     });
     await act(async () => {
-      pending.resolve([show("b-show", "B Show"), show("a-show", "A Show")]);
+      pending.resolve([show("b-show", "Conan B"), show("a-show", "Conan A")]);
       await Promise.resolve();
     });
 
     const rows = await screen.findAllByTestId("stp-search-row");
+    expect(
+      screen.getByTestId("stp-search-section").getAttribute("aria-label"),
+    ).toBe(en.stp.search.heading);
+    expect(screen.queryByText(en.stp.search.heading)).toBeNull();
     expect(rows.map((row) => row.getAttribute("data-stp-slug"))).toEqual([
       opaqueId("b-show"),
       opaqueId("a-show"),
     ]);
-    expect(rows[0]?.textContent).toContain("B Show");
-    expect(rows[1]?.textContent).toContain("A Show");
+    expect(rows[0]?.textContent).toContain("Conan B");
+    expect(rows[1]?.textContent).toContain("Conan A");
     expect(screen.getByTestId("song-card").getAttribute("data-item-id")).toBe(
       "normal-1",
     );
@@ -432,7 +436,10 @@ describe("MainContent SieuTamPhim online search", () => {
       await waitFor(() => {
         expect(searchInvokeCalls()).toHaveLength(1);
       });
-      expect(screen.getByTestId("stp-search-loading")).toBeTruthy();
+      expect(screen.queryByTestId("stp-search-section")).toBeNull();
+      expect(
+        screen.getByRole("status", { name: en.drive.searching }),
+      ).toBeTruthy();
 
       view.rerender(
         <MainContent {...makeProps({ currentFolderId: ROOT_ID })} />,
@@ -456,10 +463,10 @@ describe("MainContent SieuTamPhim online search", () => {
         expect(searchInvokeCalls()).toHaveLength(2);
       });
       await act(async () => {
-        second.resolve([show("back-show", "Back Show")]);
+        second.resolve([show("back-show", "Conan Back Show")]);
         await Promise.resolve();
       });
-      expect(await screen.findByText("Back Show")).toBeTruthy();
+      expect(await screen.findByText("Conan Back Show")).toBeTruthy();
     } finally {
       const proto = HTMLElement.prototype as unknown as { scrollTo?: unknown };
       delete proto.scrollTo;
@@ -499,12 +506,12 @@ describe("MainContent SieuTamPhim online search", () => {
 
   it("clears the section when the gate is turned off at runtime", async () => {
     setHhpandaGateEnabled(true);
-    mockedInvoke.mockResolvedValue([show("a-show", "A Show")]);
+    mockedInvoke.mockResolvedValue([show("a-show", "Conan A Show")]);
     useDriveExplorerMock.mockReturnValue(
       makeExplorerState({ searchQuery: "conan", hasSearchQuery: true }),
     );
     render(<MainContent {...makeProps()} />);
-    expect(await screen.findByText("A Show")).toBeTruthy();
+    expect(await screen.findByText("Conan A Show")).toBeTruthy();
     expect(searchInvokeCalls()).toHaveLength(1);
 
     act(() => {
@@ -513,7 +520,7 @@ describe("MainContent SieuTamPhim online search", () => {
     await waitFor(() => {
       expect(screen.queryByTestId("stp-search-section")).toBeNull();
     });
-    expect(screen.queryByText("A Show")).toBeNull();
+    expect(screen.queryByText("Conan A Show")).toBeNull();
     expect(searchInvokeCalls()).toHaveLength(1);
   });
 

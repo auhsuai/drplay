@@ -229,6 +229,7 @@
     "no_audio": "No playable files in this folder.",
     "no_search_results": "No matching items found.",
     "searching": "Searching…",
+    "search_error": "Couldn't complete the search. Please try again.",
     "listing_error": "Couldn't load this folder. Please try again.",
     "search_result": "Search Result",
     "results_truncated": "Showing the first {{shown}} of {{total}} matching results.",

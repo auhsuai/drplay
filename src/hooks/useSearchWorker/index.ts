@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { db } from "../../db/db";
 import { captureError } from "../../utils/errorLog";
 import { useActiveAccountId } from "../../utils/activeAccount";
@@ -55,6 +55,8 @@ export function useSearchWorker(
    * that the user cannot see. Absent/malformed reads as false (fail closed:
    * the UI shows no notice rather than claiming truncation). */
   truncated: boolean;
+  /** Re-dispatch the current query (same identity/epoch) after a failure. */
+  retry: () => void;
 } {
   // Request identity = everything a result depends on. Results are only ever
   // exposed when their identity AND lifecycle epoch match the CURRENT ones, so
@@ -534,10 +536,14 @@ export function useSearchWorker(
     identity,
     epochForRender,
   );
+  const retry = useCallback(() => {
+    setRefreshTick((tick) => tick + 1);
+  }, []);
   return {
     hits: query.trim() === "" ? [] : hits,
     status,
     totalMatches,
     truncated,
+    retry,
   };
 }

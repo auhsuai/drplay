@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CircleAlert, Link, LoaderCircle } from "lucide-react";
+import { Link } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { Source3SearchState } from "../../../hooks/useSource3Search";
 import { usePinnedIds } from "../../../hooks/usePinnedIds";
@@ -17,15 +17,19 @@ import {
   source3ShowFolderId,
 } from "../../../utils/source3Root";
 import { WebShowSearchRow } from "./WebShowSearchRow";
+import { SearchErrorBox } from "./SearchErrorBox";
+import { WebSourceBadge } from "./WebSourceBadge";
 
 function Source3SearchRow({
   show,
   onSelect,
   isPinned,
+  showSourceBadge,
 }: {
   show: Source3ShowSummary;
   onSelect: (show: Source3ShowSummary) => void;
   isPinned: boolean;
+  showSourceBadge: boolean;
 }) {
   const initialCoverPath = show.coverPath?.trim() ?? "";
   const [coverPath, setCoverPath] = useState(initialCoverPath);
@@ -69,6 +73,9 @@ function Source3SearchRow({
       }}
       testId="source3-search-row"
       dataAttributes={{ "data-source3-slug": show.slug }}
+      sourceBadge={
+        showSourceBadge ? <WebSourceBadge source="source3" /> : undefined
+      }
     >
       {src !== null ? (
         <img
@@ -104,14 +111,19 @@ function Source3SearchRow({
 export function Source3SearchSection({
   state,
   onSelect,
+  onRetry,
+  showSourceBadge = false,
 }: {
   state: Source3SearchState;
   onSelect: (show: Source3ShowSummary) => void;
+  onRetry?: (() => void) | undefined;
+  showSourceBadge?: boolean | undefined;
 }) {
   const { t } = useTranslation();
   const pinnedIds = usePinnedIds();
   if (
     state.status === "idle" ||
+    state.status === "loading" ||
     (state.status === "success" && state.items.length === 0)
   ) {
     return null;
@@ -123,24 +135,12 @@ export function Source3SearchSection({
       aria-label={t("source3.search.heading")}
       className="pb-3"
     >
-      {state.status === "loading" ? (
-        <div
-          data-testid="source3-search-loading"
-          role="status"
-          className="flex items-center gap-2 rounded-xl bg-[#F8F9FA] px-3 py-2.5 text-sm text-gray-500 dark:bg-[#202124] dark:text-gray-400"
-        >
-          <LoaderCircle className="w-4 h-4 animate-spin shrink-0" aria-hidden />
-          {t("source3.search.loading")}
-        </div>
-      ) : state.status === "error" ? (
-        <div
-          data-testid="source3-search-error"
-          role="status"
-          className="flex items-center gap-2 rounded-xl bg-red-50 px-3 py-2.5 text-sm font-medium text-red-600 dark:bg-red-900/20 dark:text-red-400"
-        >
-          <CircleAlert className="w-4 h-4 shrink-0" aria-hidden />
-          {t("source3.search.error")}
-        </div>
+      {state.status === "error" ? (
+        <SearchErrorBox
+          testId="source3-search-error"
+          message={t("source3.search.error")}
+          onRetry={onRetry}
+        />
       ) : (
         <div className="flex flex-col gap-2">
           {state.items.map((show) => (
@@ -149,6 +149,7 @@ export function Source3SearchSection({
               show={show}
               onSelect={onSelect}
               isPinned={pinnedIds.has(source3ShowFolderId(show.slug))}
+              showSourceBadge={showSourceBadge}
             />
           ))}
         </div>

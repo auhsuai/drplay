@@ -121,6 +121,8 @@ export function useDriveSearch(
   setSearchMode: (mode: SearchMode) => void;
   searchSort: SearchSort;
   setSearchSort: (sort: SearchSort) => void;
+  /** Retry the primary (local worker) search for the current query. */
+  retrySearch: () => void;
 } {
   const translation = useTranslation();
   const t = translation.t;
@@ -198,11 +200,13 @@ export function useDriveSearch(
   // same render instead of keeping them visible while the next request runs.
   // Empty queries never reach the worker (return []), so the normal Drive
   // listing below wins.
-  const { hits, status, totalMatches, truncated } = useSearchWorker(
-    searchQuery,
-    GLOBAL_SEARCH_LIMIT,
-    context,
-  );
+  const {
+    hits,
+    status,
+    totalMatches,
+    truncated,
+    retry: retrySearch,
+  } = useSearchWorker(searchQuery, GLOBAL_SEARCH_LIMIT, context);
 
   // Remote (Drive server-side) half of hybrid search. It gates itself: only
   // global mode with a token, at least one configured root and a 2+ char query
@@ -296,5 +300,6 @@ export function useDriveSearch(
     setSearchMode,
     searchSort,
     setSearchSort,
+    retrySearch,
   };
 }

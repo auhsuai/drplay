@@ -89,31 +89,33 @@ describe("SieutamphimSearchSection visibility", () => {
     expect(screen.queryByText("stp.search.empty")).toBeNull();
   });
 
-  it("renders the aria-label without a web heading, loading and error states", () => {
+  it("renders nothing while loading and renders the aria-label, error and Retry after failure", () => {
+    const onRetry = vi.fn();
     const view = render(
       <SieutamphimSearchSection
         state={{ status: "loading", items: [] }}
         onSelect={() => {}}
+        onRetry={onRetry}
       />,
     );
-    const section = screen.getByTestId("stp-search-section");
-    expect(section.getAttribute("aria-label")).toBe("stp.search.heading");
-    expect(screen.queryByText("stp.search.heading")).toBeNull();
-    expect(screen.getByTestId("stp-search-loading").getAttribute("role")).toBe(
-      "status",
-    );
-    expect(screen.getByText("stp.search.loading")).toBeTruthy();
+    expect(screen.queryByTestId("stp-search-section")).toBeNull();
 
     view.rerender(
       <SieutamphimSearchSection
         state={{ status: "error", items: [] }}
         onSelect={() => {}}
+        onRetry={onRetry}
       />,
     );
+    const section = screen.getByTestId("stp-search-section");
+    expect(section.getAttribute("aria-label")).toBe("stp.search.heading");
+    expect(screen.queryByText("stp.search.heading")).toBeNull();
     expect(screen.getByTestId("stp-search-error").getAttribute("role")).toBe(
       "status",
     );
     expect(screen.getByText("stp.search.error")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "common.retry" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -246,6 +248,30 @@ describe("SieutamphimSearchSection row menu and pin", () => {
     await waitFor(() => {
       expect(screen.queryByRole("menu")).toBeNull();
     });
+  });
+
+  it("shows the red SieuTamPhim web badge only for global search rows", () => {
+    const view = render(
+      <SieutamphimSearchSection
+        state={{ status: "success", items: [SHOW_LOCAL] }}
+        onSelect={() => {}}
+        showSourceBadge
+      />,
+    );
+    const badge = screen.getByTestId("web-source-badge");
+    expect(badge.textContent).toBe("drive.source_sieutamphim");
+    expect(badge.getAttribute("data-web-source")).toBe("sieutamphim");
+    expect(badge.className).toContain("bg-red-500/10");
+    expect(badge.className).toContain("text-red-700");
+    expect(badge.className).toContain("dark:bg-red-400/20");
+
+    view.rerender(
+      <SieutamphimSearchSection
+        state={{ status: "success", items: [SHOW_LOCAL] }}
+        onSelect={() => {}}
+      />,
+    );
+    expect(screen.queryByTestId("web-source-badge")).toBeNull();
   });
 
   it("shows the pin badge and Unpin when the show folder is pinned", async () => {

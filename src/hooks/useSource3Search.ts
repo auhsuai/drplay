@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import type { Source3ShowRow } from "../db/db";
 import { useActiveAccountId } from "../utils/activeAccount";
@@ -8,6 +8,7 @@ import {
 } from "../utils/source3Api";
 import { listSource3Shows } from "../utils/source3Index";
 import { searchSource3ShowsLocal } from "../utils/source3LocalSearch";
+import { matchesShowSearchFields } from "../utils/webShowSearchMatch";
 import {
   SOURCE3_ROOT_ID,
   parseSource3ServerFolderId,
@@ -19,9 +20,15 @@ export const SOURCE3_SEARCH_DEBOUNCE_MS = 275;
 
 export type Source3SearchStatus = "idle" | "loading" | "success" | "error";
 
+export interface Source3SearchScope {
+  /** Search from the Root Folders view even though its folder id is not source3's. */
+  global?: boolean | undefined;
+}
+
 export interface Source3SearchState {
   status: Source3SearchStatus;
   items: Source3ShowSummary[];
+  retry?: (() => void) | undefined;
 }
 
 interface StoredSearchResult {
@@ -35,7 +42,6 @@ interface CachedShows {
   rows: Source3ShowRow[];
 }
 
-const IDLE: Source3SearchState = { status: "idle", items: [] };
 const NO_ROWS: Source3ShowRow[] = [];
 
 function isSource3Folder(folderId: string | null | undefined): boolean {
@@ -50,14 +56,21 @@ function isSource3Folder(folderId: string | null | undefined): boolean {
 export function useSource3Search(
   query: string,
   currentFolderId?: string | null,
+  scope?: Source3SearchScope,
 ): Source3SearchState {
   const gateEnabled = useHhpandaGateEnabled();
   const accountId = useActiveAccountId();
-  const enabled = gateEnabled && isSource3Folder(currentFolderId);
+  const enabled =
+    gateEnabled && (isSource3Folder(currentFolderId) || scope?.global === true);
   const key = query.trim();
   const hasQuery = key !== "";
   const active = enabled && hasQuery;
   const [stored, setStored] = useState<StoredSearchResult | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const retry = useCallback(() => {
+    setStored(null);
+    setRetryNonce((nonce) => nonce + 1);
+  }, []);
 
   const cached = useLiveQuery<CachedShows>(async () => {
     if (!enabled || !hasQuery) return { accountId, rows: NO_ROWS };
@@ -92,7 +105,10 @@ export function useSource3Search(
       source3SearchShows(key)
         .then((items) => {
           if (!alive) return;
-          setStored({ key, status: "success", items });
+          const titleMatches = items.filter((item) =>
+            matchesShowSearchFields([item.title, item.originTitle], key),
+          );
+          setStored({ key, status: "success", items: titleMatches });
         })
         .catch(() => {
           if (!alive) return;
@@ -103,14 +119,16 @@ export function useSource3Search(
       alive = false;
       clearTimeout(timer);
     };
-  }, [enabled, key, hasLocal]);
+  }, [enabled, key, hasLocal, retryNonce]);
 
-  if (!active) return IDLE;
-  if (localItems.length > 0) return { status: "success", items: localItems };
+  if (!active) return { status: "idle", items: [], retry };
+  if (localItems.length > 0) {
+    return { status: "success", items: localItems, retry };
+  }
   if (stored === null || stored.key !== key) {
-    return { status: "loading", items: [] };
+    return { status: "loading", items: [], retry };
   }
   return stored.status === "success"
-    ? { status: "success", items: stored.items }
-    : { status: "error", items: [] };
+    ? { status: "success", items: stored.items, retry }
+    : { status: "error", items: [], retry };
 }

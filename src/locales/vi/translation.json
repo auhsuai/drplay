@@ -229,6 +229,7 @@
     "no_audio": "Thư mục này chưa có tệp nào có thể phát.",
     "no_search_results": "Không tìm thấy mục phù hợp.",
     "searching": "Đang tìm…",
+    "search_error": "Không hoàn tất được tìm kiếm. Vui lòng thử lại.",
     "listing_error": "Không tải được thư mục này. Vui lòng thử lại.",
     "search_result": "Kết quả tìm kiếm",
     "results_truncated": "Chỉ hiển thị {{shown}} trong tổng số {{total}} kết quả phù hợp.",

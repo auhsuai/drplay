@@ -265,11 +265,11 @@ describe("MainContent HHPanda online search", () => {
     );
     render(<MainContent {...makeProps()} />);
 
-    expect(await screen.findByTestId("hhpanda-search-section")).toBeTruthy();
-    expect(screen.getByTestId("hhpanda-search-loading")).toBeTruthy();
-    const section = screen.getByTestId("hhpanda-search-section");
-    expect(section.getAttribute("aria-label")).toBe(en.hhpanda.search.heading);
-    expect(screen.queryByText(en.hhpanda.search.heading)).toBeNull();
+    expect(
+      screen.getByRole("status", { name: en.drive.searching }),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("hhpanda-search-section")).toBeNull();
+    expect(screen.queryByTestId("hhpanda-search-loading")).toBeNull();
 
     await waitFor(() => {
       expect(mockedInvoke).toHaveBeenCalledWith(HHPANDA_SEARCH_SHOWS_COMMAND, {
@@ -277,17 +277,24 @@ describe("MainContent HHPanda online search", () => {
       });
     });
     await act(async () => {
-      pending.resolve([show("b-show", "B Show"), show("a-show", "A Show")]);
+      pending.resolve([
+        show("b-show", "Tien Nghich B"),
+        show("a-show", "Tien Nghich A"),
+      ]);
       await Promise.resolve();
     });
 
     const rows = await screen.findAllByTestId("hhpanda-search-row");
+    expect(
+      screen.getByTestId("hhpanda-search-section").getAttribute("aria-label"),
+    ).toBe(en.hhpanda.search.heading);
+    expect(screen.queryByText(en.hhpanda.search.heading)).toBeNull();
     expect(rows.map((row) => row.getAttribute("data-hhpanda-slug"))).toEqual([
       opaqueId("b-show"),
       opaqueId("a-show"),
     ]);
-    expect(rows[0]?.textContent).toContain("B Show");
-    expect(rows[1]?.textContent).toContain("A Show");
+    expect(rows[0]?.textContent).toContain("Tien Nghich B");
+    expect(rows[1]?.textContent).toContain("Tien Nghich A");
     expect(screen.getByTestId("song-card").getAttribute("data-item-id")).toBe(
       "normal-1",
     );
@@ -448,7 +455,10 @@ describe("MainContent HHPanda online search", () => {
       await waitFor(() => {
         expect(searchInvokeCalls()).toHaveLength(1);
       });
-      expect(screen.getByTestId("hhpanda-search-loading")).toBeTruthy();
+      expect(screen.queryByTestId("hhpanda-search-section")).toBeNull();
+      expect(
+        screen.getByRole("status", { name: en.drive.searching }),
+      ).toBeTruthy();
 
       view.rerender(
         <MainContent {...makeProps({ currentFolderId: ROOT_ID })} />,
@@ -472,10 +482,10 @@ describe("MainContent HHPanda online search", () => {
         expect(searchInvokeCalls()).toHaveLength(2);
       });
       await act(async () => {
-        second.resolve([show("back-show", "Back Show")]);
+        second.resolve([show("back-show", "Tien Back Show")]);
         await Promise.resolve();
       });
-      expect(await screen.findByText("Back Show")).toBeTruthy();
+      expect(await screen.findByText("Tien Back Show")).toBeTruthy();
     } finally {
       const proto = HTMLElement.prototype as unknown as { scrollTo?: unknown };
       delete proto.scrollTo;
@@ -515,12 +525,12 @@ describe("MainContent HHPanda online search", () => {
 
   it("clears the section when the gate is turned off at runtime", async () => {
     setHhpandaGateEnabled(true);
-    mockedInvoke.mockResolvedValue([show("a-show", "A Show")]);
+    mockedInvoke.mockResolvedValue([show("a-show", "Tien A Show")]);
     useDriveExplorerMock.mockReturnValue(
       makeExplorerState({ searchQuery: "tien", hasSearchQuery: true }),
     );
     render(<MainContent {...makeProps()} />);
-    expect(await screen.findByText("A Show")).toBeTruthy();
+    expect(await screen.findByText("Tien A Show")).toBeTruthy();
     expect(searchInvokeCalls()).toHaveLength(1);
 
     act(() => {
@@ -529,7 +539,7 @@ describe("MainContent HHPanda online search", () => {
     await waitFor(() => {
       expect(screen.queryByTestId("hhpanda-search-section")).toBeNull();
     });
-    expect(screen.queryByText("A Show")).toBeNull();
+    expect(screen.queryByText("Tien A Show")).toBeNull();
     expect(searchInvokeCalls()).toHaveLength(1);
   });
 

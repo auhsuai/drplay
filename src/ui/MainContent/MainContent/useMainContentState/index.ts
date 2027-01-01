@@ -195,9 +195,15 @@ export function useMainContentState({
 
   const searchQuery =
     typeof explorer.searchQuery === "string" ? explorer.searchQuery : "";
-  const hhpandaSearch = useHhpandaSearch(searchQuery, currentFolderId);
-  const stpSearch = useSieutamphimSearch(searchQuery, currentFolderId);
-  const source3Search = useSource3Search(searchQuery, currentFolderId);
+  const hhpandaSearch = useHhpandaSearch(searchQuery, currentFolderId, {
+    global: isVirtualRoot,
+  });
+  const stpSearch = useSieutamphimSearch(searchQuery, currentFolderId, {
+    global: isVirtualRoot,
+  });
+  const source3Search = useSource3Search(searchQuery, currentFolderId, {
+    global: isVirtualRoot,
+  });
   const explorerSetSearchQuery = explorer.setSearchQuery;
   const handleHhpandaShowSelect = useCallback(
     (show: HhpandaShowSummary): void => {

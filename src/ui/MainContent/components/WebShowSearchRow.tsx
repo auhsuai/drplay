@@ -23,6 +23,7 @@ interface WebShowSearchRowProps {
   onSelect: () => void;
   testId: string;
   dataAttributes: RowDataAttributes;
+  sourceBadge?: ReactNode;
   children: ReactNode;
 }
 
@@ -39,6 +40,7 @@ export function WebShowSearchRow({
   onSelect,
   testId,
   dataAttributes,
+  sourceBadge,
   children,
 }: WebShowSearchRowProps) {
   const rowRef = useRef<HTMLButtonElement>(null);
@@ -103,6 +105,7 @@ export function WebShowSearchRow({
           <span className="overflow-hidden flex-1 min-w-0 font-semibold text-[15px] transition-colors truncate leading-tight text-gray-800 dark:text-gray-200 group-hover:text-brand-text">
             {title}
           </span>
+          {sourceBadge ?? null}
         </div>
       </button>
       {menuAnchor !== null && (

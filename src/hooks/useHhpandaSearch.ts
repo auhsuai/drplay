@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import type { HhpandaShowRow } from "../db/db";
 import { useActiveAccountId } from "../utils/activeAccount";
@@ -8,6 +8,7 @@ import {
 } from "../utils/hhpandaApi";
 import { listHhpandaShows } from "../utils/hhpandaIndex";
 import { searchHhpandaShowsLocal } from "../utils/hhpandaLocalSearch";
+import { matchesShowSearchFields } from "../utils/webShowSearchMatch";
 import {
   HHPANDA_ROOT_ID,
   parseHhpandaShowFolderId,
@@ -18,9 +19,15 @@ export const HHPANDA_SEARCH_DEBOUNCE_MS = 275;
 
 export type HhpandaSearchStatus = "idle" | "loading" | "success" | "error";
 
+export interface HhpandaSearchScope {
+  /** Search from the Root Folders view even though its folder id is not HHPanda's. */
+  global?: boolean | undefined;
+}
+
 export interface HhpandaSearchState {
   status: HhpandaSearchStatus;
   items: HhpandaShowSummary[];
+  retry?: (() => void) | undefined;
 }
 
 interface StoredSearchResult {
@@ -34,11 +41,11 @@ interface CachedShows {
   rows: HhpandaShowRow[];
 }
 
-const IDLE: HhpandaSearchState = { status: "idle", items: [] };
 const NO_ROWS: HhpandaShowRow[] = [];
 
-// HHPanda show search only runs while the user is browsing the HHPanda tree
-// (its root or a show folder); everywhere else it stays idle.
+// HHPanda show search runs while the user is browsing the HHPanda tree
+// (its root or a show folder), or from Root Folders when the caller passes
+// the global scope; everywhere else it stays idle.
 function isHhpandaFolder(folderId: string | null | undefined): boolean {
   if (typeof folderId !== "string" || folderId === "") return false;
   return (
@@ -51,18 +58,26 @@ function isHhpandaFolder(folderId: string | null | undefined): boolean {
 // command after a debounce. The stored online result is keyed by the trimmed
 // query so a late answer from an older query is never displayed, and the
 // effect cleanup marks in-flight work stale on query, folder or gate change,
-// local hit or unmount (no state writes after unmount).
+// local hit or unmount (no state writes after unmount). Online results are
+// post-filtered by title/enName so description-only server hits are dropped.
 export function useHhpandaSearch(
   query: string,
   currentFolderId?: string | null,
+  scope?: HhpandaSearchScope,
 ): HhpandaSearchState {
   const gateEnabled = useHhpandaGateEnabled();
   const accountId = useActiveAccountId();
-  const enabled = gateEnabled && isHhpandaFolder(currentFolderId);
+  const enabled =
+    gateEnabled && (isHhpandaFolder(currentFolderId) || scope?.global === true);
   const key = query.trim();
   const hasQuery = key !== "";
   const active = enabled && hasQuery;
   const [stored, setStored] = useState<StoredSearchResult | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const retry = useCallback(() => {
+    setStored(null);
+    setRetryNonce((nonce) => nonce + 1);
+  }, []);
 
   const cached = useLiveQuery<CachedShows>(async () => {
     if (!enabled || !hasQuery) return { accountId, rows: NO_ROWS };
@@ -102,7 +117,10 @@ export function useHhpandaSearch(
       hhpandaSearchShows(key)
         .then((items) => {
           if (!alive) return;
-          setStored({ key, status: "success", items });
+          const titleMatches = items.filter((item) =>
+            matchesShowSearchFields([item.title, item.enName], key),
+          );
+          setStored({ key, status: "success", items: titleMatches });
         })
         .catch(() => {
           if (!alive) return;
@@ -113,14 +131,16 @@ export function useHhpandaSearch(
       alive = false;
       clearTimeout(timer);
     };
-  }, [enabled, key, hasLocal]);
+  }, [enabled, key, hasLocal, retryNonce]);
 
-  if (!active) return IDLE;
-  if (localItems.length > 0) return { status: "success", items: localItems };
+  if (!active) return { status: "idle", items: [], retry };
+  if (localItems.length > 0) {
+    return { status: "success", items: localItems, retry };
+  }
   if (stored === null || stored.key !== key) {
-    return { status: "loading", items: [] };
+    return { status: "loading", items: [], retry };
   }
   return stored.status === "success"
-    ? { status: "success", items: stored.items }
-    : { status: "error", items: [] };
+    ? { status: "success", items: stored.items, retry }
+    : { status: "error", items: [], retry };
 }

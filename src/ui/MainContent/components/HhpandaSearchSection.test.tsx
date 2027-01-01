@@ -145,6 +145,54 @@ describe("HhpandaSearchSection covers", () => {
 });
 
 describe("HhpandaSearchSection row menu and pin", () => {
+  it("renders nothing while loading and renders the error box with Retry on failure", () => {
+    const onRetry = vi.fn();
+    const view = render(
+      <HhpandaSearchSection
+        state={{ status: "loading", items: [] }}
+        onSelect={() => {}}
+        onRetry={onRetry}
+      />,
+    );
+    expect(screen.queryByTestId("hhpanda-search-section")).toBeNull();
+    view.rerender(
+      <HhpandaSearchSection
+        state={{ status: "error", items: [] }}
+        onSelect={() => {}}
+        onRetry={onRetry}
+      />,
+    );
+    expect(
+      screen.getByTestId("hhpanda-search-error").getAttribute("role"),
+    ).toBe("status");
+    fireEvent.click(screen.getByRole("button", { name: "common.retry" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the blue HHPanda web badge only for global search rows", () => {
+    const view = render(
+      <HhpandaSearchSection
+        state={{ status: "success", items: [SHOW_LOCAL] }}
+        onSelect={() => {}}
+        showSourceBadge
+      />,
+    );
+    const badge = screen.getByTestId("web-source-badge");
+    expect(badge.textContent).toBe("drive.source_hhpanda");
+    expect(badge.getAttribute("data-web-source")).toBe("hhpanda");
+    expect(badge.className).toContain("bg-blue-500/10");
+    expect(badge.className).toContain("text-blue-700");
+    expect(badge.className).toContain("dark:bg-blue-400/20");
+
+    view.rerender(
+      <HhpandaSearchSection
+        state={{ status: "success", items: [SHOW_LOCAL] }}
+        onSelect={() => {}}
+      />,
+    );
+    expect(screen.queryByTestId("web-source-badge")).toBeNull();
+  });
+
   it("omits the web heading while keeping the section aria-label", () => {
     render(
       <HhpandaSearchSection

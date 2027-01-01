@@ -122,6 +122,7 @@ export function useDriveExplorer(
     setSearchMode,
     searchSort,
     setSearchSort,
+    retrySearch,
   } = useDriveSearch(currentFolderId, token, accountEmail);
   const { items, isListingPending } = useDriveListing({
     currentFolderId,
@@ -515,6 +516,7 @@ export function useDriveExplorer(
     setSearchMode,
     searchSort,
     setSearchSort,
+    retrySearch,
     currentPage,
     setCurrentPage,
     totalPages,

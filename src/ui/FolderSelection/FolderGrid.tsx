@@ -1,4 +1,4 @@
-import { Search, LoaderCircle, Folder, type LucideIcon } from "lucide-react";
+import { Search, Folder, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { SkeletonRowList } from "../components/Skeleton";
 import { SkeletonTransition } from "../components/SkeletonTransition";
@@ -203,12 +203,7 @@ export function FolderGrid({
                   onOpenFolder={openFolder}
                 />
               )}
-              {isSearchingApi && (
-                <div className="flex items-center justify-center gap-2 py-4 text-sm text-gray-400">
-                  <LoaderCircle className="w-4 h-4 animate-spin" />
-                  {t("folder_selection.searching_deeper")}
-                </div>
-              )}
+              {isSearchingApi && searchLoadingIndicator(t, "py-4")}
             </div>
           )
         ) : filteredFolders.length === 0 && !isLoading ? (

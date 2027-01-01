@@ -66,11 +66,13 @@ afterEach(() => {
 });
 
 describe("Source3SearchSection", () => {
-  it("renders nothing for idle/empty and renders loading/error states", () => {
+  it("renders nothing for idle/loading/empty and renders error with Retry", () => {
+    const onRetry = vi.fn();
     const view = render(
       <Source3SearchSection
         state={{ status: "idle", items: [] }}
         onSelect={() => {}}
+        onRetry={onRetry}
       />,
     );
     expect(screen.queryByTestId("source3-search-section")).toBeNull();
@@ -78,23 +80,25 @@ describe("Source3SearchSection", () => {
       <Source3SearchSection
         state={{ status: "loading", items: [] }}
         onSelect={() => {}}
+        onRetry={onRetry}
+      />,
+    );
+    expect(screen.queryByTestId("source3-search-section")).toBeNull();
+    view.rerender(
+      <Source3SearchSection
+        state={{ status: "error", items: [] }}
+        onSelect={() => {}}
+        onRetry={onRetry}
       />,
     );
     const section = screen.getByTestId("source3-search-section");
     expect(section.getAttribute("aria-label")).toBe("source3.search.heading");
     expect(screen.queryByText("source3.search.heading")).toBeNull();
     expect(
-      screen.getByTestId("source3-search-loading").getAttribute("role"),
-    ).toBe("status");
-    view.rerender(
-      <Source3SearchSection
-        state={{ status: "error", items: [] }}
-        onSelect={() => {}}
-      />,
-    );
-    expect(
       screen.getByTestId("source3-search-error").getAttribute("role"),
     ).toBe("status");
+    fireEvent.click(screen.getByRole("button", { name: "common.retry" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
   it("shows local cover and selects the show with its coverPath", async () => {
@@ -159,6 +163,30 @@ describe("Source3SearchSection", () => {
     await waitFor(() => {
       expect(screen.queryByRole("menu")).toBeNull();
     });
+  });
+
+  it("shows the amber Rophim web badge only for global search rows", () => {
+    const view = render(
+      <Source3SearchSection
+        state={{ status: "success", items: [SHOW_LOCAL] }}
+        onSelect={() => {}}
+        showSourceBadge
+      />,
+    );
+    const badge = screen.getByTestId("web-source-badge");
+    expect(badge.textContent).toBe("drive.source_source3");
+    expect(badge.getAttribute("data-web-source")).toBe("source3");
+    expect(badge.className).toContain("bg-amber-500/15");
+    expect(badge.className).toContain("text-amber-800");
+    expect(badge.className).toContain("dark:bg-amber-400/20");
+
+    view.rerender(
+      <Source3SearchSection
+        state={{ status: "success", items: [SHOW_LOCAL] }}
+        onSelect={() => {}}
+      />,
+    );
+    expect(screen.queryByTestId("web-source-badge")).toBeNull();
   });
 
   it("shows the pin badge and Unpin when the show folder is pinned", async () => {
