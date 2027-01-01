@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { makeRootItems, makeFileItems, makeExplorerState, baseProps, makeStoredRoots, __hoisted } from "./multiSourceTestUtils";
+import {
+  makeRootItems,
+  makeFileItems,
+  makeExplorerState,
+  baseProps,
+  makeStoredRoots,
+  __hoisted,
+} from "./multiSourceTestUtils";
 import { afterEach, describe, expect, it } from "vitest";
 import { act, render, screen } from "@testing-library/react";
 import en from "../../../locales/en/translation.json";
@@ -42,14 +49,34 @@ describe("MainContent virtual-root signed-out root rows", () => {
     );
   }
 
-  it("marks signed-out Google and Telegram roots for login and restores them live on sign-in", () => {
+  it("marks signed-out Google, Shared and Telegram roots for login and restores them live on sign-in", () => {
     useAuthStore.setState({ googleConnected: false, telegramConnected: false });
     renderVirtualRoot();
 
     expect(rootRowNeedsLogin()).toEqual({
       "root-google": "true",
       "root-telegram": "true",
+      "root-shared": "true",
+    });
+
+    act(() => {
+      useAuthStore.setState({ googleConnected: true, telegramConnected: true });
+    });
+    expect(rootRowNeedsLogin()).toEqual({
+      "root-google": "false",
+      "root-telegram": "false",
       "root-shared": "false",
+    });
+  });
+
+  it("marks a shared root for login when Google is signed out even if Telegram is connected", () => {
+    useAuthStore.setState({ googleConnected: false, telegramConnected: true });
+    renderVirtualRoot();
+
+    expect(rootRowNeedsLogin()).toEqual({
+      "root-google": "true",
+      "root-telegram": "false",
+      "root-shared": "true",
     });
 
     act(() => {
@@ -78,7 +105,6 @@ describe("MainContent virtual-root signed-out root rows", () => {
     expect(viLocale.drive.needs_login).toBe("Cần đăng nhập");
   });
 });
-
 
 describe("MainContent shared-root capability gating", () => {
   it("hides New Folder and Upload in a read-only shared root", () => {

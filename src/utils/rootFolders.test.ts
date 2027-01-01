@@ -3,6 +3,7 @@ import {
   MAX_ROOT_FOLDERS,
   parseRootFolders,
   rootSource,
+  rootSourceCategory,
   rootsSignature,
   type RootFolder,
 } from "./rootFolders";
@@ -203,6 +204,20 @@ describe("rootSource", () => {
     expect(rootSource({ id: "a", name: "A", source: "telegram" })).toBe(
       "telegram",
     );
+  });
+});
+
+describe("rootSourceCategory", () => {
+  it.each([
+    ["google", "google"],
+    ["telegram", "telegram"],
+    ["shared", "google"],
+    ["hhpanda", "link"],
+    ["sieutamphim", "link"],
+    ["source3", "link"],
+    ["sports", "sports"],
+  ] as const)("maps %s to %s", (source, category) => {
+    expect(rootSourceCategory(source)).toBe(category);
   });
 });
 

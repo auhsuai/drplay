@@ -213,7 +213,7 @@ export function MainContentBody({
       if (!item.isFolder || item.parentId !== VIRTUAL_ROOT_ID) return item;
       const source = item.sourceKind ?? "google";
       const needsLogin =
-        (source === "google" && !googleConnected) ||
+        ((source === "google" || source === "shared") && !googleConnected) ||
         (source === "telegram" && !telegramConnected);
       if (!needsLogin) return item;
       return { ...item, needsLogin: true };
