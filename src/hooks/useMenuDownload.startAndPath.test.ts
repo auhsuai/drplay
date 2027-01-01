@@ -4,7 +4,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MouseEvent } from "react";
 import { useMenuDownload } from "./useMenuDownload";
 import type { FileDownloadProgressEvent } from "../utils/fileDownload";
-import { mockedInvoke, mockedGetValidToken, mockedFetchWithAuth, mockedGetEffectiveDownloadPath, mockedGetCustomDownloadPath, mockedJoin, mockedOpen, t, makeTrack, metadataResponse, runDownload, flushChain } from "./useMenuDownload.testUtils";
+import {
+  mockedInvoke,
+  mockedGetValidToken,
+  mockedFetchWithAuth,
+  mockedGetEffectiveDownloadPath,
+  mockedGetCustomDownloadPath,
+  mockedJoin,
+  mockedOpen,
+  t,
+  makeTrack,
+  metadataResponse,
+  runDownload,
+  flushChain,
+} from "./useMenuDownload.testUtils";
 
 const { MockChannel } = vi.hoisted(() => {
   class MockChannel {
@@ -111,6 +124,16 @@ describe("useMenuDownload starts a Rust streaming download", () => {
     });
     expect(typeof request.downloadId).toBe("string");
     expect(request.downloadId).not.toBe("");
+  });
+
+  it("keeps the Drive default filename even when the track has a parent folder", async () => {
+    await runDownload(
+      makeTrack({ parentName: "Album", showTitle: "Show Title" }),
+    );
+
+    expect(startCall().request.destPath).toBe(
+      "C:\\Downloads\\Test Song - Test Artist.mp3",
+    );
   });
 
   it("passes the track's resourceKey to metadata and start_file_download", async () => {
