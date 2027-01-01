@@ -19,6 +19,7 @@ mod command_order;
 mod ipc;
 mod job;
 mod process;
+mod property_throttle;
 
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -35,6 +36,7 @@ static COMMAND_ORDER: CommandOrder = CommandOrder::new();
 use handle::{
     mpv_state, running_ipc_from_state, sidecar_status_from_state, take_labelled, MpvHandle,
 };
+use property_throttle::{PendingProperty, PropertyThrottleSink};
 pub(crate) use handle::mpv_kill_sync_best_effort;
 // Wire types shared with the in-process libmpv engine dispatcher
 // (src/player): both engines must emit the same message shapes through the
@@ -86,24 +88,54 @@ fn app_handle() -> Result<&'static tauri::AppHandle, String> {
 /// Map IPC messages to the frontend event names fixed by the contract.
 /// Shared with the libmpv engine dispatcher (src/player): one mapper keeps
 /// both engines byte-identical on the wire.
+///
+/// `mpv-property` passes through `PropertyThrottleSink`: high-frequency
+/// properties are coalesced (with a trailing emit) before `app.emit`, which
+/// on Windows evaluates a WebView2 script per event and leaks renderer memory
+/// (tauri-apps/tauri#12724). Everything else keeps immediate emission.
 pub(crate) fn event_sink(app: tauri::AppHandle) -> EventSink {
     use tauri::Emitter;
+    let property_app = app.clone();
+    let property_sink = PropertyThrottleSink::new(Box::new(move |message: PendingProperty| {
+        if let Err(emit_error) = property_app.emit(
+            "mpv-property",
+            json!({
+                "name": message.name,
+                "data": message.data,
+                "epoch": message.epoch,
+                "conn": message.conn,
+            }),
+        ) {
+            log::warn!(
+                "[mpv] failed to emit mpv-property {} (conn {}): {emit_error}",
+                message.name,
+                message.conn
+            );
+        }
+    }));
     Arc::new(move |message: IpcMessage, epoch: u64, conn: u64| match message {
         IpcMessage::PropertyChange { name, data } => {
-            let _ =
-                app.emit("mpv-property", json!({ "name": name, "data": data, "epoch": epoch, "conn": conn }));
+            property_sink.submit(PendingProperty { name, data, epoch, conn });
         }
         IpcMessage::MpvEvent { event, reason, error } => {
-            let _ = app.emit(
+            // Flush pending property values first so a trailing value never
+            // arrives after the event that ends the playback/connection.
+            property_sink.flush_pending_now();
+            if let Err(emit_error) = app.emit(
                 "mpv-event",
                 json!({ "event": event, "reason": reason, "error": error, "epoch": epoch, "conn": conn }),
-            );
+            ) {
+                log::warn!("[mpv] failed to emit mpv-event {event} (conn {conn}): {emit_error}");
+            }
         }
         IpcMessage::ConnectionClosed { cause } => {
-            let _ = app.emit(
+            property_sink.flush_pending_now();
+            if let Err(emit_error) = app.emit(
                 "mpv-event",
                 json!({ "event": "ipc-closed", "reason": cause, "error": null, "epoch": epoch, "conn": conn }),
-            );
+            ) {
+                log::warn!("[mpv] failed to emit mpv-event ipc-closed (conn {conn}): {emit_error}");
+            }
         }
     })
 }
