@@ -70,8 +70,6 @@ export function ListingStatus({
   return (
     <div
       data-testid={testId}
-      role="status"
-      aria-live="polite"
       className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-3 text-sm text-gray-500 dark:text-gray-400 animate-in fade-in duration-200"
     >
       {content}

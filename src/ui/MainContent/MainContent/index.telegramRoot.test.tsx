@@ -360,7 +360,6 @@ describe("MainContent Telegram root scan status", () => {
       });
     });
     expect(status()).toBeNull();
-    expect(screen.queryByText(en.telegram_root.up_to_date)).toBeNull();
     expect(screen.getByTestId("song-card")).toBeTruthy();
   });
 
@@ -418,7 +417,6 @@ describe("MainContent Telegram root scan status", () => {
       });
     });
     expect(screen.queryByTestId("telegram-scan-status")).toBeNull();
-    expect(screen.queryByText(en.telegram_root.up_to_date)).toBeNull();
   });
 
   it("shows the scan error with a retry button that restarts the scan", async () => {

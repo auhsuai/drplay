@@ -49,18 +49,14 @@ describe("Source3ListingStatus body status", () => {
     expect(screen.queryByTestId("source3-listing-status")).toBeNull();
     view.rerender(<Source3ListingStatus refresh={state()} />);
     expect(screen.queryByTestId("source3-listing-status")).toBeNull();
-    expect(screen.queryByText("source3.loading")).toBeNull();
-    expect(screen.queryByText("source3.refreshing")).toBeNull();
   });
 
   it("renders nothing while loading or refreshing", () => {
     mockedHook.mockReturnValue(state({ refreshing: true }));
     const view = render(<Source3ListingStatus currentFolderId="source3" />);
     expect(screen.queryByTestId("source3-listing-status")).toBeNull();
-    expect(screen.queryByText("source3.refreshing")).toBeNull();
     view.rerender(<Source3ListingStatus refresh={state({ loading: true })} />);
     expect(screen.queryByTestId("source3-listing-status")).toBeNull();
-    expect(screen.queryByText("source3.loading")).toBeNull();
   });
 
   it("shows the error state with a retry button", () => {
@@ -69,6 +65,7 @@ describe("Source3ListingStatus body status", () => {
     expect(screen.getByTestId("source3-listing-status").textContent).toContain(
       "source3.load_failed",
     );
+    expect(screen.queryByRole("status")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "common.retry" }));
     expect(retry).toHaveBeenCalledTimes(1);
   });

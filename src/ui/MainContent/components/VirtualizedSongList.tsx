@@ -91,6 +91,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   treeMetaById,
   filePathsById,
   columnsConfig,
+  ariaBusy = false,
   ref,
 }: {
   items: DriveItem[];
@@ -167,6 +168,8 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   filePathsById?: ReadonlyMap<string, string> | undefined;
   /** Shared column/metadata config; rows re-render when it changes. */
   columnsConfig?: ListColumnsConfig | undefined;
+  /** True while a background refresh/search runs over the visible list. */
+  ariaBusy?: boolean | undefined;
   ref?: React.Ref<VirtualizedSongListHandle>;
 }) {
   const { t } = useTranslation();
@@ -399,6 +402,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
       ref={rowVirtualizer.containerRef}
       role="grid"
       aria-label={t("drive.song_list")}
+      aria-busy={ariaBusy ? "true" : undefined}
       aria-rowcount={items.length}
       aria-colcount={1}
       aria-multiselectable={isSelectionMode || undefined}

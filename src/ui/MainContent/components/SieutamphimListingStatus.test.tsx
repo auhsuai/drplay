@@ -63,12 +63,10 @@ describe("SieutamphimListingStatus body status", () => {
       <SieutamphimListingStatus currentFolderId="sieutamphim" />,
     );
     expect(screen.queryByTestId("stp-listing-status")).toBeNull();
-    expect(screen.queryByText("stp.refreshing")).toBeNull();
     view.rerender(
       <SieutamphimListingStatus refresh={state({ loading: true })} />,
     );
     expect(screen.queryByTestId("stp-listing-status")).toBeNull();
-    expect(screen.queryByText("stp.loading")).toBeNull();
   });
 
   it("shows a retryable error", () => {
@@ -77,6 +75,7 @@ describe("SieutamphimListingStatus body status", () => {
       <SieutamphimListingStatus refresh={state({ error: true, retry })} />,
     );
     expect(screen.getByText("stp.load_failed")).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "common.retry" }));
     expect(retry).toHaveBeenCalledTimes(1);
   });

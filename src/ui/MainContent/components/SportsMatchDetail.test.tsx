@@ -237,7 +237,6 @@ describe("SportsMatchDetail multi-source list", () => {
       },
       { timeout: 1_500 },
     );
-    expect(screen.queryByText(en.sports.sources.loading)).toBeNull();
     await act(async () => {
       resolveFirst?.(sourcesPayload([source("g1", "Alpha", "green")]));
       await Promise.resolve();

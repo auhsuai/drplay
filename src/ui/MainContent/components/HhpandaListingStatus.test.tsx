@@ -56,19 +56,15 @@ describe("HhpandaListingStatus body status", () => {
     render(<HhpandaListingStatus currentFolderId="hhpanda" />);
     expect(screen.queryByTestId("hhpanda-listing-status")).toBeNull();
     expect(screen.queryByTestId("hhpanda-refresh-button")).toBeNull();
-    expect(screen.queryByText("hhpanda.loading")).toBeNull();
-    expect(screen.queryByText("hhpanda.refreshing")).toBeNull();
   });
 
   it("renders nothing while loading or refreshing", () => {
     mockedHook.mockReturnValue(state({ refreshing: true }));
     const view = render(<HhpandaListingStatus currentFolderId="hhpanda" />);
     expect(screen.queryByTestId("hhpanda-listing-status")).toBeNull();
-    expect(screen.queryByText("hhpanda.refreshing")).toBeNull();
     expect(screen.queryByTestId("hhpanda-refresh-button")).toBeNull();
     view.rerender(<HhpandaListingStatus refresh={state({ loading: true })} />);
     expect(screen.queryByTestId("hhpanda-listing-status")).toBeNull();
-    expect(screen.queryByText("hhpanda.loading")).toBeNull();
   });
 
   it("keeps the retryable error state without a body refresh button", () => {
@@ -77,6 +73,9 @@ describe("HhpandaListingStatus body status", () => {
     render(<HhpandaListingStatus currentFolderId="hhpanda" />);
     expect(screen.queryByTestId("hhpanda-refresh-button")).toBeNull();
     expect(screen.getByText("hhpanda.load_failed")).toBeTruthy();
+    // Errors are announced by MainContent's shared live region, not a second
+    // role=status in the row.
+    expect(screen.queryByRole("status")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "common.retry" }));
     expect(retry).toHaveBeenCalledTimes(1);
   });

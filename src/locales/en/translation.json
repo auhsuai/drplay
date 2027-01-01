@@ -96,6 +96,7 @@
     "cancel": "Cancel",
     "selected": "selected",
     "retry": "Retry",
+    "updated": "Updated",
     "slow_loading": "Still loading…",
     "delete": "Delete",
     "unknown": "Unknown",
@@ -205,7 +206,6 @@
     "scanning": "Indexing… {{indexed}} tracks",
     "waiting": "Telegram rate limit — waiting {{seconds}}s",
     "paused": "Scan paused while playing",
-    "up_to_date": "Up to date",
     "error": "Couldn't scan this channel.",
     "empty": "No audio in this channel yet."
   },
@@ -1373,10 +1373,8 @@
     }
   },
   "hhpanda": {
-    "loading": "Loading HHPanda…",
     "load_failed": "Couldn't load HHPanda. Please try again.",
     "refresh": "Refresh HHPanda",
-    "refreshing": "Refreshing HHPanda…",
     "badge": {
       "new_episode": "New",
       "new_count": "{{count}} new",
@@ -1385,7 +1383,6 @@
     },
     "search": {
       "heading": "HHPanda",
-      "loading": "Searching HHPanda…",
       "empty": "No results on HHPanda.",
       "error": "Couldn't search HHPanda. Please try again."
     },
@@ -1408,12 +1405,10 @@
     }
   },
   "stp": {
-    "loading": "Loading SieuTamPhim…",
     "load_failed": "Couldn't load SieuTamPhim. Please try again.",
     "show_unopenable": "This show can't be opened because its saved source data is incomplete or unavailable.",
     "show_open_failed": "Couldn't open this show. Refresh SieuTamPhim and try again.",
     "refresh": "Refresh SieuTamPhim",
-    "refreshing": "Refreshing SieuTamPhim…",
     "badge": {
       "new_episode": "New",
       "new_count": "{{count}} new",
@@ -1422,7 +1417,6 @@
     },
     "search": {
       "heading": "SieuTamPhim",
-      "loading": "Searching SieuTamPhim…",
       "empty": "No results on SieuTamPhim.",
       "error": "Couldn't search SieuTamPhim. Please try again."
     },
@@ -1448,10 +1442,8 @@
   "sports": {
     "root_name": "Sports",
     "empty": "No matches to show right now.",
-    "loading": "Loading sports fixtures…",
     "load_failed": "Couldn't load sports fixtures. Please try again.",
     "refresh": "Refresh sports",
-    "refreshing": "Refreshing sports…",
     "countdown": "in {{time}}",
     "sort": {
       "name": "Name",
@@ -1477,7 +1469,6 @@
     "sources": {
       "title": "Stream sources",
       "refresh": "Refresh sources",
-      "loading": "Checking stream sources…",
       "load_failed": "Couldn't load stream sources. Please try again.",
       "pre_live": "Stream links aren't open yet — they usually open about 60 minutes before kickoff.",
       "unavailable": "No stream sources are available for this match.",
@@ -1501,12 +1492,10 @@
     "disable_confirm_cancel": "Cancel"
   },
   "source3": {
-    "loading": "Loading Rophim…",
     "load_failed": "Couldn't load Rophim. Please try again.",
     "show_unopenable": "This show can't be opened because its saved source data is incomplete or unavailable.",
     "show_open_failed": "Couldn't open this show. Refresh Rophim and try again.",
     "refresh": "Refresh Rophim",
-    "refreshing": "Refreshing Rophim…",
     "badge": {
       "new_episode": "New",
       "new_count": "{{count}} new",
@@ -1515,8 +1504,6 @@
     },
     "search": {
       "heading": "Rophim",
-      "loading": "Searching Rophim…",
-      "empty": "No results on Rophim.",
       "error": "Couldn't search Rophim. Please try again."
     },
     "playback": {

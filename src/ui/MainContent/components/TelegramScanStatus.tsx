@@ -30,7 +30,7 @@ export function TelegramScanStatus({
   return (
     <div
       data-testid="telegram-scan-status"
-      role="status"
+      role={phase === "error" ? undefined : "status"}
       className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-3 text-sm text-gray-500 dark:text-gray-400 animate-in fade-in duration-200"
     >
       {phase === "scanning" && (

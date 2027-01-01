@@ -59,6 +59,9 @@ describe("TelegramScanStatus", () => {
     expect(screen.getByTestId("telegram-scan-status").textContent).toContain(
       "telegram_root.scanning:3",
     );
+    expect(
+      screen.getByTestId("telegram-scan-status").getAttribute("role"),
+    ).toBe("status");
   });
 
   it.each(["waiting", "paused"] as const)(
@@ -86,7 +89,6 @@ describe("TelegramScanStatus", () => {
         />,
       );
       expect(screen.queryByTestId("telegram-scan-status")).toBeNull();
-      expect(screen.queryByText(/up_to_date/)).toBeNull();
     },
   );
 
@@ -103,6 +105,11 @@ describe("TelegramScanStatus", () => {
       expect(screen.getByTestId("telegram-scan-status").textContent).toContain(
         "telegram_root.error",
       );
+      // Scan errors are announced by MainContent's shared live region; the
+      // visible error row does not double-announce via role=status.
+      expect(
+        screen.getByTestId("telegram-scan-status").getAttribute("role"),
+      ).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "common.retry" }));
       expect(retry).toHaveBeenCalledTimes(1);
     },

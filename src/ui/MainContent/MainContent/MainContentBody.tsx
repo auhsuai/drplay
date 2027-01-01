@@ -6,6 +6,7 @@ import React, {
   useState,
 } from "react";
 import type { RefObject } from "react";
+import type { ParseKeys } from "i18next";
 import type { Track } from "../../../types";
 import type { VirtualItem } from "@tanstack/react-virtual";
 import type { TabKey } from "../../../utils/driveConstants";
@@ -64,6 +65,7 @@ import { PaginationControls } from "../components/PaginationControls";
 import { SkeletonRowList } from "../../components/Skeleton";
 import { SkeletonTransition } from "../../components/SkeletonTransition";
 import { searchLoadingIndicator } from "../utils/searchStatus";
+import { useListLiveAnnouncement } from "./useListLiveAnnouncement";
 import {
   groupSearchResults,
   type SearchResultTreeInfo,
@@ -74,6 +76,39 @@ import { useListColumnsConfig } from "../../../hooks/useListColumnsConfig";
 import { HEADER_CHROME_HEIGHT_PX } from "../hooks/useSkeletonRows";
 import { CircleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
+
+interface ListingRefreshA11yState {
+  active: boolean;
+  loading: boolean;
+  error: boolean;
+  refreshing: boolean;
+  unopenable?: boolean | undefined;
+  openFailed?: boolean | undefined;
+}
+
+function listingRefreshBusy(
+  refresh: ListingRefreshA11yState | undefined,
+): boolean {
+  return refresh?.active === true && (refresh.loading || refresh.refreshing);
+}
+
+function listingRefreshErrorKey(
+  refresh: ListingRefreshA11yState | undefined,
+  keys: {
+    loadFailed: ParseKeys;
+    unopenable?: ParseKeys | undefined;
+    openFailed?: ParseKeys | undefined;
+  },
+): ParseKeys | null {
+  if (refresh?.active !== true) return null;
+  if (refresh.unopenable === true && keys.unopenable !== undefined) {
+    return keys.unopenable;
+  }
+  if (refresh.openFailed === true && keys.openFailed !== undefined) {
+    return keys.openFailed;
+  }
+  return refresh.error ? keys.loadFailed : null;
+}
 
 interface MainContentBodyProps {
   activeTab: TabKey;
@@ -474,6 +509,55 @@ export function MainContentBody({
     source3Search.retry?.();
     retryPrimarySearch?.();
   };
+
+  // Slice 3.4: background refresh/search is silent visually, so expose it as
+  // aria-busy on the list grid and announce only the settled outcome.
+  const activeRefreshErrorKey =
+    listingRefreshErrorKey(hhpandaRefresh, {
+      loadFailed: "hhpanda.load_failed",
+    }) ??
+    listingRefreshErrorKey(stpRefresh, {
+      loadFailed: "stp.load_failed",
+      unopenable: "stp.show_unopenable",
+      openFailed: "stp.show_open_failed",
+    }) ??
+    listingRefreshErrorKey(source3Refresh, {
+      loadFailed: "source3.load_failed",
+      unopenable: "source3.show_unopenable",
+      openFailed: "source3.show_open_failed",
+    }) ??
+    listingRefreshErrorKey(sportsRefresh, {
+      loadFailed: "sports.load_failed",
+    });
+  const listingRefreshIsBusy =
+    listingRefreshBusy(hhpandaRefresh) ||
+    listingRefreshBusy(stpRefresh) ||
+    listingRefreshBusy(source3Refresh) ||
+    listingRefreshBusy(sportsRefresh);
+  const telegramScanInProgress =
+    telegramScan.isTelegramRoot &&
+    telegramScan.peerId !== null &&
+    (telegramScan.phase === "scanning" ||
+      telegramScan.phase === "waiting" ||
+      telegramScan.phase === "paused");
+  const isListBusy =
+    listingRefreshIsBusy || anySearchLoading || telegramScanInProgress;
+  const liveErrorKey: ParseKeys | null =
+    activeRefreshErrorKey ??
+    (listingError ? "drive.listing_error" : null) ??
+    (anyWebSearchError || explorer.searchStatus === "error"
+      ? "drive.search_error"
+      : null) ??
+    (telegramScan.isTelegramRoot &&
+    telegramScan.peerId !== null &&
+    telegramScan.phase === "error"
+      ? "telegram_root.error"
+      : null);
+  const liveAnnouncement = useListLiveAnnouncement({
+    busy: isListBusy,
+    errorKey: liveErrorKey,
+    updatedKey: "common.updated",
+  });
   // Transition identity for the content area. Folder view keys on the folder;
   // the active search view keys on the visible result generation (trimmed
   // query + mode + sort + ordered ids) so results appearing/replacing replay
@@ -549,6 +633,14 @@ export function MainContentBody({
         minHeight: `calc(100% - ${String(HEADER_CHROME_HEIGHT_PX)}px)`,
       }}
     >
+      <div
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid="main-content-live-status"
+        className="sr-only"
+      >
+        {liveAnnouncement}
+      </div>
       {!hasSearchQuery && (
         <TelegramScanStatus scan={telegramScan} hasRows={hasListRows} />
       )}
@@ -768,6 +860,7 @@ export function MainContentBody({
                       hideRowColumns={hideListChrome}
                       sharedContext={sharedContext}
                       columnsConfig={columnsConfig}
+                      ariaBusy={isListBusy}
                     />
 
                     <div

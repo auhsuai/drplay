@@ -46,10 +46,8 @@ describe("SportsListingStatus", () => {
       <SportsListingStatus refresh={state({ loading: true })} />,
     );
     expect(screen.queryByTestId("sports-listing-status")).toBeNull();
-    expect(screen.queryByText("sports.loading")).toBeNull();
     rerender(<SportsListingStatus refresh={state({ refreshing: true })} />);
     expect(screen.queryByTestId("sports-listing-status")).toBeNull();
-    expect(screen.queryByText("sports.refreshing")).toBeNull();
   });
 
   it("shows the error state with a retry button", () => {
@@ -58,6 +56,7 @@ describe("SportsListingStatus", () => {
     expect(screen.getByTestId("sports-listing-status").textContent).toContain(
       "sports.load_failed",
     );
+    expect(screen.queryByRole("status")).toBeNull();
     fireEvent.click(screen.getByText("common.retry"));
     expect(retry).toHaveBeenCalledTimes(1);
   });
