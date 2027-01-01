@@ -51,6 +51,7 @@ export const MainContent = React.memo(function MainContent(
     searchInputRef,
     virtualizedListRef,
     locateFlashTarget,
+    handleActiveItemChange,
     showNewFolderModal,
     showBulkMoveScreen,
     showBulkCopyScreen,
@@ -263,6 +264,7 @@ export const MainContent = React.memo(function MainContent(
           sharedContext={permissions.isSharedContext}
           mainRef={mainRef}
           virtualizedListRef={virtualizedListRef}
+          onActiveItemChange={handleActiveItemChange}
           omnibox={omnibox}
           onOmniboxActivate={handleOmniboxActivate}
           onOmniboxAddToRoot={handleOmniboxAddToRoot}

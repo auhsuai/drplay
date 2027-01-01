@@ -16,6 +16,7 @@ import type { SearchMode, SearchSort } from "../../../hooks/useDriveSearch";
 import type { TelegramRootScanState } from "../../../hooks/useTelegramRootScan";
 import { useMyDriveScope } from "../../../hooks/useMyDriveScope";
 import { useDriveStore } from "../../../store/driveStore";
+import { clearLocateReturnContext } from "../../../utils/locateReturn";
 import {
   rootSource,
   rootSourceCategory,
@@ -138,6 +139,7 @@ interface MainContentBodyProps {
   sharedContext: boolean;
   mainRef: RefObject<HTMLElement | null>;
   virtualizedListRef: RefObject<VirtualizedSongListHandle | null>;
+  onActiveItemChange?: ((itemId: string | null) => void) | undefined;
   omnibox: OmniboxState;
   onOmniboxActivate: () => void;
   onOmniboxAddToRoot: () => void;
@@ -192,6 +194,7 @@ export function MainContentBody({
   sharedContext,
   mainRef,
   virtualizedListRef,
+  onActiveItemChange,
   omnibox,
   onOmniboxActivate,
   onOmniboxAddToRoot,
@@ -437,6 +440,9 @@ export function MainContentBody({
     };
   });
   const handlePlay = useCallback((t: Track) => {
+    // Opening/playing a file is manual navigation: the pre-locate context is
+    // stale now.
+    clearLocateReturnContext();
     const { filteredItems, onPlay: play } = playContextRef.current;
     play(
       t,
@@ -845,6 +851,7 @@ export function MainContentBody({
                       onRemoveItem={onRemoveItem}
                       restorePosition={restoreForList}
                       onPositionChange={handlePositionChange}
+                      onActiveItemChange={onActiveItemChange}
                       watchProgressById={watchProgressById}
                       isSelectionMode={explorer.isSelectionMode}
                       selectedIds={explorer.selectedIds}

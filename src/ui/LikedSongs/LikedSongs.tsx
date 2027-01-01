@@ -19,6 +19,11 @@ import { captureError } from "../../utils/errorLog";
 import { DEBUG_EVENTS, onDebugEvent } from "../debug/debugEvents";
 import { useWatchBarProgress } from "../MainContent/hooks/watchBarProgress";
 import { isSportsTrack } from "../../utils/sportsRoot";
+import { TABS } from "../../utils/driveConstants";
+import {
+  consumeLocateTabScrollRestore,
+  registerLocateSourceScrollProvider,
+} from "../../utils/locateReturn";
 
 const LIKED_SONGS_MODULE = "LikedSongs";
 
@@ -32,9 +37,32 @@ export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
   const keyboardCardNavEnabled = useKeyboardCardActivationEnabled();
   const [favorites, setFavorites] = useState<Track[]>([]);
   const scrollRef = useRef<HTMLElement>(null);
+  const pendingScrollRestoreRef = useRef<number | null>(null);
   const visibleFavorites = useDisplayFilteredTracks(favorites, "");
   // One live pins read for the whole liked list, never per row.
   const pinnedIds = usePinnedIds();
+
+  useEffect(() => {
+    return registerLocateSourceScrollProvider(
+      TABS.likedSongs,
+      () => scrollRef.current?.scrollTop ?? 0,
+    );
+  }, []);
+  useEffect(() => {
+    const offset = consumeLocateTabScrollRestore(TABS.likedSongs);
+    if (offset !== null && offset > 0) {
+      pendingScrollRestoreRef.current = offset;
+    }
+  }, []);
+  useEffect(() => {
+    if (pendingScrollRestoreRef.current === null) return;
+    if (visibleFavorites.length === 0) return;
+    const offset = pendingScrollRestoreRef.current;
+    pendingScrollRestoreRef.current = null;
+    if (scrollRef.current !== null) {
+      scrollRef.current.scrollTop = offset;
+    }
+  }, [visibleFavorites]);
 
   useEffect(() => {
     // loadFavorites swallows + logs its own failures (single error source) —

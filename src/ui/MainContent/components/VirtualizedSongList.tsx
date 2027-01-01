@@ -46,6 +46,8 @@ const rowId = (index: number): string => `song-row-${String(index)}`;
 
 export type VirtualizedSongListHandle = {
   scrollToIndex: (index: number, options?: ScrollToOptions) => void;
+  /** Jump to an exact scroll offset (locate-return context restore). */
+  scrollToOffset: (offset: number) => void;
   /** Make the row the grid's active descendant and focus the grid on it. */
   focusRow: (index: number) => void;
 };
@@ -89,6 +91,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   sharedContext = false,
   restorePosition,
   onPositionChange,
+  onActiveItemChange,
   watchProgressById,
   treeMetaById,
   filePathsById,
@@ -152,6 +155,8 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   restorePosition?: SongListPosition | null | undefined;
   /** Reports the resting list position (debounced) and the final one on unmount. */
   onPositionChange?: ((position: SongListPosition) => void) | undefined;
+  /** Reports the active row id so locate can restore row focus. */
+  onActiveItemChange?: ((itemId: string | null) => void) | undefined;
   /**
    * Per-row watch-bar percentages for this listing (id → 0-100), read once by
    * the parent and threaded down so a row never reads IDB itself. Absent means
@@ -260,6 +265,9 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
     scrollToIndex: (index, options) => {
       rowVirtualizer.scrollToIndex(index, options);
     },
+    scrollToOffset: (offset) => {
+      rowVirtualizer.scrollToOffset(offset, { align: "start" });
+    },
     focusRow: (index) => {
       setActiveIndex(index);
       gridRef.current?.focus({ preventScroll: true });
@@ -309,6 +317,14 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   // active — an out-of-range index simply has no active row.
   const effectiveActiveIndex =
     activeIndex >= 0 && activeIndex < items.length ? activeIndex : -1;
+
+  const activeItemId =
+    effectiveActiveIndex >= 0
+      ? (items[effectiveActiveIndex]?.id ?? null)
+      : null;
+  React.useEffect(() => {
+    onActiveItemChange?.(activeItemId);
+  }, [activeItemId, onActiveItemChange]);
 
   // Visible active-row marker while the grid owns the keyboard focus.
   const rowClassName = (index: number): string =>

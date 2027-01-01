@@ -12,6 +12,8 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { LikedSongs } from "./LikedSongs";
 import { DEBUG_EVENTS } from "../debug/debugEvents";
 import en from "../../locales/en/translation.json";
+import { TABS } from "../../utils/driveConstants";
+import { requestLocateTabScrollRestore } from "../../utils/locateReturn";
 
 // Resolve keys against the real en resources so assertions read the shipped
 // copy instead of hard-coded fallbacks (HomeTab.test convention). The second
@@ -498,5 +500,22 @@ describe("LikedSongs right-click locate skips Sports", () => {
     } finally {
       window.removeEventListener("locate-file", locateSpy);
     }
+  });
+});
+
+describe("LikedSongs locate return scroll restore (slice 4.3)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("re-applies the saved scroll offset once favorites render after remount", async () => {
+    mocks.getFavorites.mockResolvedValue([TRACK]);
+    requestLocateTabScrollRestore(TABS.likedSongs, 180);
+    const { container } = renderView();
+    await screen.findByText("Liked Track 1");
+
+    const main = container.querySelector("main");
+    expect(main?.scrollTop).toBe(180);
   });
 });

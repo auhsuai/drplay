@@ -42,6 +42,7 @@ export function useHighlightScroll({
   setSelectedIds,
   clearHighlightedFile,
   onLocateTimeout,
+  locateRestore,
 }: {
   mainRef: RefObject<HTMLElement | null>;
   virtualizedListRef: RefObject<VirtualizedSongListHandle | null>;
@@ -54,6 +55,8 @@ export function useHighlightScroll({
   setSelectedIds?: Dispatch<SetStateAction<Set<string>>> | undefined;
   clearHighlightedFile?: (() => void) | undefined;
   onLocateTimeout?: ((target: LocateFlashTarget) => void) | undefined;
+  /** A locate-return restore owns the viewport for this folder change. */
+  locateRestore?: { folderId: string; restoreId: number } | null | undefined;
 }): LocateFlashTarget | null {
   // Consume-once latch for locate scrolling: the ts of the last locate we
   // actually landed on. Data churn (search refreshes, Dexie writes) keeps
@@ -78,6 +81,7 @@ export function useHighlightScroll({
   // user navigates manually within the window (audit B3: the old check was
   // folder-blind and skipped scroll-to-top unfairly).
   const prevFolderRef = useRef(currentFolderId);
+  const restoredFolderRef = useRef<number | null>(null);
   useEffect(() => {
     if (mainRef.current) {
       const isFolderChange = currentFolderId !== prevFolderRef.current;
@@ -91,12 +95,23 @@ export function useHighlightScroll({
       const isLiveHighlightForDestination =
         highlightedFileId != null &&
         highlightedFileId.folderId === currentFolderId;
-      if (isFolderChange && !isLiveHighlightForDestination) {
+      const isLocateRestoreFolder =
+        locateRestore != null &&
+        locateRestore.folderId === currentFolderId &&
+        restoredFolderRef.current !== locateRestore.restoreId;
+      if (isLocateRestoreFolder) {
+        restoredFolderRef.current = locateRestore.restoreId;
+      }
+      if (
+        isFolderChange &&
+        !isLiveHighlightForDestination &&
+        !isLocateRestoreFolder
+      ) {
         mainRef.current.scrollTo({ top: 0, behavior: "smooth" });
       }
       prevFolderRef.current = currentFolderId;
     }
-  }, [currentFolderId, highlightedFileId, mainRef]);
+  }, [currentFolderId, highlightedFileId, mainRef, locateRestore]);
 
   // Locate lifecycle per highlight ts:
   //   1. arm the 30s row-wait timeout as soon as the locate is observed;

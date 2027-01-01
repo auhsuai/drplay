@@ -6,6 +6,7 @@ import {
   isTextEntryTarget,
 } from "../../../utils/selectionShortcuts";
 import { nextSearchMode } from "../searchMode";
+import { peekLocateReturnContext } from "../../../utils/locateReturn";
 import { hasBlockingOverlay } from "./keyboardOverlayGuard";
 
 // The docked queue pane owns its own keyboard while focus is inside it, so
@@ -40,11 +41,14 @@ export function useMainContentKeyboard({
   hasHistory,
   onBack,
   onSearchEnter,
+  onRestoreLocateOrigin,
 }: {
   searchInputRef: RefObject<HTMLInputElement | null>;
   setSearchQuery: Dispatch<SetStateAction<string>>;
   /** Omnibox Enter while the search input owns the keyboard (returns true when handled). */
   onSearchEnter?: (() => boolean) | undefined;
+  /** First Esc/Backspace after a locate restores the pre-locate context. */
+  onRestoreLocateOrigin?: (() => boolean) | undefined;
   searchMode: SearchMode;
   setSearchMode: (mode: SearchMode) => void;
   isSelectionMode: boolean;
@@ -89,6 +93,28 @@ export function useMainContentKeyboard({
       })
     )
       return;
+    // Slice 4.3: the first Esc/Backspace after a successful locate returns to
+    // the saved context once. Stand down for editable focus, selection mode,
+    // modifiers and open dialogs so the ordinary keyboard behavior runs.
+    if (
+      (e.key === "Escape" || e.key === "Backspace") &&
+      onRestoreLocateOrigin !== undefined &&
+      !e.repeat &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      !e.shiftKey &&
+      !isSelectionMode &&
+      !isEditableTarget(document.activeElement) &&
+      document.querySelector('[role="dialog"], [role="alertdialog"]') ===
+        null &&
+      peekLocateReturnContext() !== null
+    ) {
+      if (onRestoreLocateOrigin()) {
+        e.preventDefault();
+        return;
+      }
+    }
     if (
       e.key === "Enter" &&
       onSearchEnter !== undefined &&
@@ -212,6 +238,7 @@ export function useMainContentKeyboard({
     setSelectionAnchorId,
     onSelectAll,
     onSearchEnter,
+    onRestoreLocateOrigin,
     onBack,
     hasHistory,
     showNewFolderModal,

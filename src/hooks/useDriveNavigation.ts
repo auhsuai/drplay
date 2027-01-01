@@ -13,6 +13,7 @@ import {
   folderBoundaryHistory,
   resolveFolderAncestry,
 } from "../utils/folderAncestry";
+import { clearLocateReturnContext } from "../utils/locateReturn";
 
 const NAVIGATION_MODULE = "useDriveNavigation";
 
@@ -47,6 +48,7 @@ export const useDriveNavigation = () => {
       const { currentFolderId: openFromId, currentFolderName: openFromName } =
         useDriveStore.getState();
       if (folderId === openFromId) return;
+      clearLocateReturnContext();
       const seq = ++navSeq.current;
       if (parentId === undefined || parentId === openFromId) {
         setFolderHistory((prev) => [
@@ -123,6 +125,7 @@ export const useDriveNavigation = () => {
 
   const handleBack = useCallback(() => {
     if (folderHistory.length > 0) {
+      clearLocateReturnContext();
       ++navSeq.current;
       const newHistory = [...folderHistory];
       const previousFolder = newHistory.pop();
@@ -140,6 +143,7 @@ export const useDriveNavigation = () => {
 
   const handleBreadcrumbClick = useCallback(
     (id: string, name: string, index: number) => {
+      clearLocateReturnContext();
       ++navSeq.current;
       const newHistory = folderHistory.slice(0, index);
       setFolderHistory(newHistory);

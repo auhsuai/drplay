@@ -16,6 +16,7 @@ import { useDriveBulkOps } from "./useDriveBulkOps";
 import { useDriveStore } from "../store/driveStore";
 import { useMyDriveScope } from "./useMyDriveScope";
 import { useActiveAccountId } from "../utils/activeAccount";
+import type { LocateMyDriveSnapshot } from "../utils/locateReturn";
 import { VIRTUAL_ROOT_ID } from "../utils/driveConstants";
 import {
   groupSearchResults,
@@ -49,6 +50,7 @@ export function useDriveExplorer(
   onRefresh: () => void,
   onRemoveItem?: (id: string) => void,
   sortOption: string = "name_natural",
+  locateRestore: LocateMyDriveSnapshot | null = null,
 ) {
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -382,7 +384,36 @@ export function useDriveExplorer(
     searchSort: searchSortKey,
     displayFilter: displayFilterQuery,
   });
-  if (
+  // Slice 4.3: returning from a locate restores the source view as one
+  // settling step — page, search query and selection — instead of running the
+  // folder-change reset (which would wipe them). restoreId makes it one-shot.
+  const [appliedLocateRestoreId, setAppliedLocateRestoreId] = useState<
+    number | null
+  >(null);
+  const locateRestoreApplies =
+    locateRestore !== null &&
+    locateRestore.folderId === currentFolderId &&
+    appliedLocateRestoreId !== locateRestore.restoreId;
+  if (locateRestoreApplies) {
+    setAppliedLocateRestoreId(locateRestore.restoreId);
+    setPrevResetKey({
+      folder: currentFolderId,
+      search: locateRestore.searchQuery,
+      sort: sortOption,
+      mode: searchMode,
+      roots: rootsKey,
+      account: accountEmail,
+      searchSort: searchSortKey,
+      displayFilter: displayFilterQuery,
+    });
+    if (searchQuery !== locateRestore.searchQuery) {
+      setSearchQuery(locateRestore.searchQuery);
+    }
+    setCurrentPage(locateRestore.page);
+    setSelectedIds(new Set(locateRestore.selectedIds));
+    setIsSelectionMode(locateRestore.isSelectionMode);
+    setSelectionAnchorId(locateRestore.selectionAnchorId);
+  } else if (
     prevResetKey.folder !== currentFolderId ||
     prevResetKey.search !== searchQuery ||
     prevResetKey.sort !== sortOption ||

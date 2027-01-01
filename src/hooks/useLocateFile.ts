@@ -15,6 +15,10 @@ import { ROOT_FOLDER_KEY } from "../utils/storageKeys";
 import { getActiveAccountId } from "../utils/activeAccount";
 import { readScopedValue } from "../utils/accountScopedStorage";
 import { useDriveStore } from "../store/driveStore";
+import {
+  buildLocateReturnContext,
+  setLocateReturnContext,
+} from "../utils/locateReturn";
 import { parseTelegramTrackId } from "../utils/telegram";
 import {
   parseTelegramTopicFolderId,
@@ -205,6 +209,7 @@ export function useLocateFile(
   setFolderHistory: (history: { id: string; name: string }[]) => void,
   setActiveTab: (tab: TabKey) => void,
   setIsLoadingTracks: (loading: boolean) => void,
+  activeTab: TabKey = MY_DRIVE_TAB,
 ) {
   const { t } = useTranslation();
   const [highlightedFileId, setHighlightedFileId] = useState<{
@@ -213,6 +218,12 @@ export function useLocateFile(
     folderId: string;
   } | null>(null);
   const locateInFlightRef = useRef(false);
+  // Read through a ref so capture uses the tab the user launched locate from,
+  // even if the locate itself switches to My Drive before it succeeds.
+  const activeTabRef = useRef<TabKey>(activeTab);
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
   // The locate highlight stays live until the list reports the row landed
   // (then it clears after its post-landing duration or on row-wait timeout).
   const clearHighlightedFile = useCallback(() => {
@@ -255,6 +266,22 @@ export function useLocateFile(
       // silently by design (the menu entry is hidden at the call sites too).
       if (isSportsSyntheticId(fileId)) return;
 
+      // Snapshot the source context now (active tab / folder / history / live
+      // My Drive view) but commit it only when this locate actually navigates
+      // or highlights — early returns and failures must not leave a stale
+      // context behind, and the locate may switch tabs before it finishes.
+      const storeState = useDriveStore.getState();
+      const locateOrigin = buildLocateReturnContext({
+        activeTab: activeTabRef.current,
+        currentFolderId,
+        currentFolderName: storeState.currentFolderName,
+        folderHistory: storeState.folderHistory,
+        sortOption: storeState.sortOption,
+      });
+      const commitLocateOrigin = () => {
+        setLocateReturnContext(locateOrigin);
+      };
+
       // HHPanda ids are synthetic: never send them to Drive from locate.
       // They resolve inside the virtual HHPanda tree instead.
       if (isHhpandaSyntheticId(fileId)) {
@@ -278,6 +305,7 @@ export function useLocateFile(
 
           if (show !== null) {
             // Show folder locate stays at the Rophim root.
+            commitLocateOrigin();
             if (currentFolderId !== SOURCE3_ROOT_ID) {
               setFolderHistory(rootHistory);
               setCurrentFolderId(SOURCE3_ROOT_ID);
@@ -313,6 +341,7 @@ export function useLocateFile(
 
           if (server !== null) {
             // Server folder locate stays on the show folder.
+            commitLocateOrigin();
             if (currentFolderId !== showFolderId) {
               setFolderHistory([
                 ...rootHistory,
@@ -360,6 +389,7 @@ export function useLocateFile(
           if (!stillMounted()) return;
 
           if (serverFolderId === null) {
+            commitLocateOrigin();
             if (currentFolderId !== showFolderId) {
               setFolderHistory([
                 ...rootHistory,
@@ -383,6 +413,7 @@ export function useLocateFile(
             detail.parentName.trim() !== ""
               ? detail.parentName.trim()
               : resolvedShowTitle;
+          commitLocateOrigin();
           if (currentFolderId !== serverFolderId) {
             setFolderHistory([
               ...rootHistory,
@@ -426,6 +457,7 @@ export function useLocateFile(
               }
             }
             if (!stillMounted()) return;
+            commitLocateOrigin();
             if (currentFolderId !== showFolderId) {
               const { rootFolders } = useDriveStore.getState();
               const rootName =
@@ -453,6 +485,7 @@ export function useLocateFile(
             return;
           }
           if (parseStpShowFolderId(fileId) !== null) {
+            commitLocateOrigin();
             if (currentFolderId !== STP_ROOT_ID) {
               const { rootFolders } = useDriveStore.getState();
               const rootName =
@@ -503,6 +536,7 @@ export function useLocateFile(
             }
           }
           if (!stillMounted()) return;
+          commitLocateOrigin();
           if (currentFolderId !== showFolderId) {
             const { rootFolders } = useDriveStore.getState();
             const rootName =
@@ -530,6 +564,7 @@ export function useLocateFile(
           return;
         }
         if (parseHhpandaShowFolderId(fileId) !== null) {
+          commitLocateOrigin();
           if (currentFolderId !== HHPANDA_ROOT_ID) {
             const { rootFolders } = useDriveStore.getState();
             const rootName =
@@ -629,6 +664,7 @@ export function useLocateFile(
             telegramTarget.peerId,
             resolvedTopicId,
           );
+          commitLocateOrigin();
           if (currentFolderId !== targetFolderId) {
             const history = isMultiRoot
               ? [
@@ -649,6 +685,7 @@ export function useLocateFile(
           return;
         }
 
+        commitLocateOrigin();
         if (currentFolderId !== root.id) {
           setFolderHistory(
             isMultiRoot
@@ -848,6 +885,7 @@ export function useLocateFile(
         }
 
         if (parentId === currentFolderId) {
+          commitLocateOrigin();
           setHighlightedFileId({
             id: fileId,
             ts: Date.now(),
@@ -859,6 +897,7 @@ export function useLocateFile(
         const newHistory = await rebuildHistory(parentId);
         if (!stillMounted()) return;
 
+        commitLocateOrigin();
         setFolderHistory(newHistory);
         setCurrentFolderId(parentId);
         setCurrentFolderName(folderName);

@@ -58,6 +58,7 @@ export function AppShell({ app, player, onTabChange }: AppShellProps) {
     isLoadingTracks,
     highlightedFileId,
     clearHighlightedFile,
+    restoreLocateOrigin,
     theme,
     setTheme,
     currentTrack,
@@ -219,6 +220,7 @@ export function AppShell({ app, player, onTabChange }: AppShellProps) {
               onBreadcrumbClick={handleBreadcrumbClick}
               highlightedFileId={highlightedFileId}
               clearHighlightedFile={clearHighlightedFile}
+              onRestoreLocateOrigin={restoreLocateOrigin}
               sortOption={sortOption}
               setSortOption={setSortOption}
               theme={theme}
