@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AudioController } from "../../../lib/AudioController";
 import type { Track } from "../../../types";
@@ -114,5 +114,17 @@ describe("VideoPlayerBar — live sports", () => {
     expect(screen.getByTestId("sports-live-status").textContent).toBe(
       en.sports.playback.buffering,
     );
+  });
+
+  it("offers a source-list toggle for live sports without leaving the player", () => {
+    const onToggleSources = vi.fn();
+    render(
+      <VideoPlayerBar {...baseProps({ onToggleSources, sourcesOpen: true })} />,
+    );
+    const toggle = screen.getByTestId("sports-sources-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.getAttribute("aria-label")).toBe(en.sports.sources.title);
+    fireEvent.click(toggle);
+    expect(onToggleSources).toHaveBeenCalledTimes(1);
   });
 });

@@ -32,6 +32,10 @@ import { isStpTrack } from "../../utils/sieutamphimRoot";
 import { isSource3Track } from "../../utils/source3Root";
 import { isSportsTrack } from "../../utils/sportsRoot";
 import {
+  notifySportsManualSwitch,
+  resetSportsRecoveryState,
+} from "../../utils/sportsRecovery";
+import {
   resolveSportsPlaybackSource,
   sportsPlaybackErrorCode,
   sportsPlaybackMessageKey,
@@ -399,6 +403,8 @@ export function usePlayerTrackPlayback(
         } else if (isTelegramManifest) {
           markPlayback("token", { trackId: targetTrack.id });
         } else if (isSports) {
+          resetSportsRecoveryState(targetTrack.sports?.matchId);
+          notifySportsManualSwitch(targetTrack.sports?.matchId);
           usePlayerStore.getState().setErrorInfo(null);
           try {
             sportsSource = await resolveSportsPlaybackSource(targetTrack, {

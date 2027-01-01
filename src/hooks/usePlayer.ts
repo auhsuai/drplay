@@ -53,6 +53,7 @@ import { usePlayerSession } from "./player/usePlayerSession";
 import { usePlayerQueue } from "./player/usePlayerQueue";
 import { usePlayerPlaybackPolicy } from "./player/usePlayerPlaybackPolicy";
 import { usePlayerSkipSegments } from "./player/usePlayerSkipSegments";
+import { useSportsRecovery } from "./player/useSportsRecovery";
 import type { QueueDriveItem } from "./player/usePlayerQueue";
 import type { TabKey } from "../utils/driveConstants";
 
@@ -216,6 +217,9 @@ export const usePlayer = (accessToken: string | null) => {
   const { handlePlayTrack } = usePlayerTrackPlayback(accessToken, {
     updateQueueContext,
   });
+
+  // Live sports recovery (Slice C3): detection + bounded auto rescue.
+  useSportsRecovery();
 
   useEffect(() => {
     handlePlayTrackRef.current = handlePlayTrack;

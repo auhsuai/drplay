@@ -3,13 +3,14 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::server::{spawn_proxy_with_sports_and_retry, ErrorSink, RetryPolicy};
 use super::sports::{
-    rewrite_sports_playlist, select_variant_uri, SportsResourceKind, SportsStreamHub,
-    MAX_VARIANT_BANDWIDTH_BPS,
+    rewrite_sports_playlist, select_variant_uri, session_id_from_url, SportsResourceKind,
+    SportsStreamHealth, SportsStreamHub, MAX_VARIANT_BANDWIDTH_BPS,
 };
 use super::TokenSource;
 
@@ -556,4 +557,87 @@ async fn sports_relay_open_and_segment_errors_are_clear_without_upstream_url() {
     let body = failed_segment.text().await.unwrap();
     assert!(!body.contains(&upstream_host));
     assert!(!body.contains("bad.ts"));
+}
+
+#[tokio::test]
+async fn sports_relay_tracks_consecutive_segment_failures_and_resets_on_success() {
+    let segment_status = Arc::new(AtomicU16::new(404));
+    let status_handler = Arc::clone(&segment_status);
+    let mock = spawn_mock(move |hit| match hit.path.as_str() {
+        "/live.m3u8" => MockReply::ok(
+            "application/vnd.apple.mpegurl",
+            "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4.0,\ns.ts\n".to_string(),
+        ),
+        "/s.ts" => {
+            if status_handler.load(Ordering::SeqCst) == 200 {
+                MockReply::ok("video/mp2t", b"S".to_vec())
+            } else {
+                MockReply::status(404)
+            }
+        }
+        _ => MockReply::status(404),
+    });
+    let hub =
+        SportsStreamHub::with_test_options(Duration::from_secs(60), Duration::from_secs(5), 8)
+            .expect("hub");
+    let port = start_proxy(Arc::clone(&hub)).await;
+    let handle = hub
+        .open_stream(
+            &format!("http://127.0.0.1:{}/live.m3u8", mock.port),
+            None,
+            "match-1",
+            "src-failures",
+            port,
+            CAPABILITY,
+        )
+        .await
+        .expect("open");
+    let sid = session_id_from_url(&handle.url).expect("handle url carries sid");
+    assert!(session_id_from_url("http://127.0.0.1:1/stream/cap/other").is_none());
+
+    let rest = handle.url.split_once("://").unwrap().1;
+    let entry = rest[rest.find('/').unwrap()..].to_string();
+    let playlist = get(port, &entry, None).await;
+    assert_eq!(playlist.status().as_u16(), 200);
+    let playlist_body = playlist.text().await.unwrap();
+    let seg_path = first_segment_path(&playlist_body);
+
+    assert_eq!(
+        hub.stream_health(sid, Instant::now()),
+        SportsStreamHealth {
+            active: true,
+            consecutive_failures: 0
+        }
+    );
+    for expected in 1..=3u32 {
+        let failed = get(port, &seg_path, None).await;
+        assert_eq!(failed.status().as_u16(), 502);
+        let health = hub.stream_health(sid, Instant::now());
+        assert!(health.active);
+        assert_eq!(health.consecutive_failures, expected);
+    }
+
+    segment_status.store(200, Ordering::SeqCst);
+    let recovered = get(port, &seg_path, None).await;
+    assert_eq!(recovered.status().as_u16(), 200);
+    assert_eq!(recovered.text().await.unwrap(), "S");
+    let health = hub.stream_health(sid, Instant::now());
+    assert!(health.active);
+    assert_eq!(health.consecutive_failures, 0);
+
+    assert!(hub.close_session(sid));
+    assert_eq!(
+        hub.stream_health(sid, Instant::now()),
+        SportsStreamHealth {
+            active: false,
+            consecutive_failures: 0
+        }
+    );
+    assert_eq!(
+        hub.stream_health("missing-session", Instant::now()),
+        SportsStreamHealth {
+            active: false,
+            consecutive_failures: 0
+        }
+    );
 }

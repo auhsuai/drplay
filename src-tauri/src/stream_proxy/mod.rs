@@ -36,6 +36,7 @@ pub use sieutamphim::StpStreamHandle;
 pub use source3::Source3StreamHandle;
 pub(crate) use source3::Source3StreamHub;
 pub use sports::SportsStreamHandle;
+pub use sports::SportsStreamHealth;
 pub(crate) use sports::SportsStreamHub;
 
 // The credential policy for one upstream hop is shared with the download
@@ -728,6 +729,44 @@ pub(crate) async fn open_sports_resolved_stream(
         log::warn!("[sports] open_stream relay failed: {clean}");
         clean
     })
+}
+
+/// Grace-closes a live sports relay session from its localhost handle URL.
+/// Idempotent: false when the proxy is not started or the URL is not a sports
+/// handle.
+#[tauri::command]
+pub fn sports_close_stream(app: tauri::AppHandle, url: String) -> Result<bool, String> {
+    let Some(sid) = sports::session_id_from_url(&url) else {
+        return Ok(false);
+    };
+    let state = proxy_state(&app);
+    let guard = lock_state(&state)?;
+    let Some(started) = guard.as_ref() else {
+        return Ok(false);
+    };
+    Ok(started.sports.close_session(sid))
+}
+
+/// Relay health for a live sports session: active plus consecutive upstream
+/// segment failures since the last successful segment. Never exposes upstream
+/// URLs/referers.
+#[tauri::command]
+pub fn sports_stream_health(
+    app: tauri::AppHandle,
+    url: String,
+) -> Result<SportsStreamHealth, String> {
+    let Some(sid) = sports::session_id_from_url(&url) else {
+        return Err("invalid_input [url] malformed sports stream url".to_string());
+    };
+    let state = proxy_state(&app);
+    let guard = lock_state(&state)?;
+    let Some(started) = guard.as_ref() else {
+        return Ok(SportsStreamHealth {
+            active: false,
+            consecutive_failures: 0,
+        });
+    };
+    Ok(started.sports.stream_health(sid, std::time::Instant::now()))
 }
 
 /// Extracts `{sid}` from `http://127.0.0.1:{port}/stream/{capability}/v3/{sid}/...`.

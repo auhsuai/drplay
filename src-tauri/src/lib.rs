@@ -531,6 +531,8 @@ pub fn run() {
             stream_proxy::video_source_2_close_stream,
             stream_proxy::video_source_3_open_stream,
             stream_proxy::video_source_3_close_stream,
+            stream_proxy::sports_close_stream,
+            stream_proxy::sports_stream_health,
             stream_proxy::stream_proxy_start,
             stream_proxy::stream_proxy_clear_token,
             // Embedded chapter metadata: reads the chapter list of the track

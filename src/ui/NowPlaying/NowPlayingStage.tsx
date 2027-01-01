@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 import type { PlayMode, Track } from "../../types";
 import { ChevronDown, Music } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -17,6 +17,7 @@ import type { NowPlayingViewModel } from "./useNowPlayingViewModel";
 import { STAGE_HOLE_CLIP_PATH } from "./components/videoHostHole";
 import { isSportsTrack } from "../../utils/sportsRoot";
 import { requestSportsChangeSource } from "../../utils/sportsPlayback";
+import { SportsSourcePanel } from "./components/SportsSourcePanel";
 
 /**
  * S4: clips the player background layer to everything EXCEPT the native host
@@ -112,6 +113,7 @@ export function NowPlayingStage({
   const isLiveSports = isSportsTrack(currentTrack);
   const sportsMatchId =
     currentTrack.sports?.matchId ?? errorInfo?.sportsMatchId;
+  const [sourcesOpen, setSourcesOpen] = useState(false);
 
   return (
     <main
@@ -146,7 +148,7 @@ export function NowPlayingStage({
           isLiveSports || errorInfo?.sportsMatchId !== undefined
             ? () => {
                 requestSportsChangeSource(sportsMatchId);
-                onBack();
+                setSourcesOpen(true);
               }
             : undefined
         }
@@ -265,7 +267,24 @@ export function NowPlayingStage({
             active={isOpen}
             chromeVisible={chromeVisible}
             chromeHoverHandlers={chromeHoverHandlers}
+            sourcesOpen={sourcesOpen}
+            onToggleSources={() => {
+              setSourcesOpen((open) => !open);
+            }}
           />
+          {isLiveSports && sourcesOpen ? (
+            <div
+              data-testid="sports-source-panel-host"
+              className="absolute right-3 top-3 bottom-16 z-40 w-72 max-w-[calc(100%-1.5rem)] max-h-[60%] overflow-y-auto rounded-xl border border-gray-200 dark:border-[#2A2A2A] bg-white/95 dark:bg-[#202124]/95 shadow-lg"
+            >
+              <SportsSourcePanel
+                currentTrack={currentTrack}
+                onClose={() => {
+                  setSourcesOpen(false);
+                }}
+              />
+            </div>
+          ) : null}
         </div>
       ) : (
         // No entrance fade/zoom here: the overlay's own slide is the ONLY

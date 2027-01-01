@@ -1,4 +1,4 @@
-import { Maximize, Minimize, MoreVertical } from "lucide-react";
+import { ListVideo, Maximize, Minimize, MoreVertical } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { AudioController } from "../../../lib/AudioController";
 import type { Track } from "../../../types";
@@ -58,6 +58,10 @@ export interface VideoPlayerBarProps {
    * under the cursor. Ignored outside fullscreen (the hook is inert there).
    */
   chromeHoverHandlers?: ChromeHoverHandlers | undefined;
+  /** Live sports: whether the in-player source panel is open. */
+  sourcesOpen?: boolean | undefined;
+  /** Live sports: toggle the in-player source panel without leaving the player. */
+  onToggleSources?: (() => void) | undefined;
 }
 
 /**
@@ -90,6 +94,8 @@ export function VideoPlayerBar({
   active = true,
   chromeVisible = true,
   chromeHoverHandlers,
+  sourcesOpen = false,
+  onToggleSources,
 }: VideoPlayerBarProps) {
   const { t } = useTranslation();
   const liveMeta =
@@ -202,6 +208,18 @@ export function VideoPlayerBar({
         {/* Default form of the shared slider: rail from the xl breakpoint up
             (spec §33 — the mute icon stays clickable everywhere). */}
         <VolumeSlider audio={audio} />
+        {liveMeta !== null && onToggleSources !== undefined ? (
+          <button
+            type="button"
+            data-testid="sports-sources-toggle"
+            aria-label={t("sports.sources.title")}
+            aria-expanded={sourcesOpen}
+            onClick={onToggleSources}
+            className={iconButtonClass}
+          >
+            <ListVideo className="w-5 h-5" />
+          </button>
+        ) : null}
         {/* Slice 1 (D): the standalone Audio/Subtitle buttons are gone. Both
             are reachable from the native menu — More's "full" section and the
             right-click submenus — so they were duplicate entry points, and

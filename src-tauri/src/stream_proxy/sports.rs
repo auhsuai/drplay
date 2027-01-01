@@ -66,6 +66,15 @@ pub struct SportsStreamHandle {
     pub source_id: String,
 }
 
+/// Relay health for one live sports session: active plus the count of
+/// consecutive upstream segment failures since the last successful segment.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SportsStreamHealth {
+    pub active: bool,
+    pub consecutive_failures: u32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SportsResourceKind {
     Segment,
@@ -114,6 +123,7 @@ struct SessionData {
     resource_index: HashMap<String, usize>,
     last_access: Instant,
     closing_until: Option<Instant>,
+    consecutive_failures: u32,
 }
 
 struct SessionView {
@@ -242,6 +252,7 @@ impl SportsStreamHub {
                 resource_index: HashMap::new(),
                 last_access: now,
                 closing_until: None,
+                consecutive_failures: 0,
             },
         );
         drop(sessions);
@@ -254,7 +265,6 @@ impl SportsStreamHub {
         })
     }
 
-    #[allow(dead_code)] // C3 switch/close command will call this; tests exercise grace close.
     pub(crate) fn close_session(&self, sid: &str) -> bool {
         let now = Instant::now();
         let mut sessions = lock_sessions(&self.sessions);
@@ -265,6 +275,44 @@ impl SportsStreamHub {
             session.closing_until = Some(now + self.grace);
         }
         true
+    }
+
+    pub(crate) fn note_resource_failure(&self, sid: &str) {
+        let now = Instant::now();
+        let mut sessions = lock_sessions(&self.sessions);
+        let Some(session) = sessions.get_mut(sid) else {
+            return;
+        };
+        if check_session_active(session, now, self.ttl).is_ok() {
+            session.consecutive_failures = session.consecutive_failures.saturating_add(1);
+        }
+    }
+
+    pub(crate) fn note_resource_success(&self, sid: &str) {
+        let now = Instant::now();
+        let mut sessions = lock_sessions(&self.sessions);
+        let Some(session) = sessions.get_mut(sid) else {
+            return;
+        };
+        if check_session_active(session, now, self.ttl).is_ok() {
+            session.consecutive_failures = 0;
+        }
+    }
+
+    pub(crate) fn stream_health(&self, sid: &str, now: Instant) -> SportsStreamHealth {
+        let sessions = lock_sessions(&self.sessions);
+        let active = sessions.get(sid).is_some_and(|session| {
+            session.closing_until.is_none()
+                && now.saturating_duration_since(session.last_access) <= self.ttl
+        });
+        let consecutive_failures = sessions
+            .get(sid)
+            .filter(|_| active)
+            .map_or(0, |session| session.consecutive_failures);
+        SportsStreamHealth {
+            active,
+            consecutive_failures,
+        }
     }
 
     fn with_active_session<T>(
@@ -484,6 +532,12 @@ fn short_sid(sid: &str) -> String {
 
 fn redacted_target(url: &Url) -> String {
     crate::log_redaction::redact_url(url.as_str())
+}
+
+pub(crate) fn session_id_from_url(url: &str) -> Option<&str> {
+    let (_, tail) = url.split_once("/sports/")?;
+    let sid = tail.split('/').next()?;
+    is_valid_sid(sid).then_some(sid)
 }
 
 fn is_valid_sid(sid: &str) -> bool {
@@ -802,7 +856,7 @@ async fn handle_sports_entry(
 async fn proxy_sports_resource(
     context: &Arc<ProxyContext>,
     short_sid: &str,
-    _sid: &str,
+    sid: &str,
     kind: SportsResourceKind,
     index: usize,
     resource: ResourceView,
@@ -831,6 +885,7 @@ async fn proxy_sports_resource(
     {
         Ok(upstream) => upstream,
         Err((status, message)) => {
+            context.sports.note_resource_failure(sid);
             log::warn!(
                 "[stream_proxy] sports session {short_sid} {}/{index}: responding {status}: {message}",
                 kind.route_name()
@@ -841,6 +896,7 @@ async fn proxy_sports_resource(
     };
     let status = upstream.status();
     if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+        context.sports.note_resource_failure(sid);
         log::warn!(
             "[stream_proxy] sports session {short_sid} {}/{index}: upstream 416 from {}",
             kind.route_name(),
@@ -852,6 +908,7 @@ async fn proxy_sports_resource(
         );
     }
     if !status.is_success() {
+        context.sports.note_resource_failure(sid);
         log::warn!(
             "[stream_proxy] sports session {short_sid} {}/{index}: upstream status {} from {}",
             kind.route_name(),
@@ -863,6 +920,7 @@ async fn proxy_sports_resource(
             "sports upstream returned an error",
         );
     }
+    context.sports.note_resource_success(sid);
     let mut builder = Response::builder().status(status.as_u16());
     let content_type = kind
         .forced_content_type()
@@ -892,6 +950,8 @@ async fn proxy_sports_resource(
             upstream,
             relay_body_idle_timeout(context),
             short_sid.to_string(),
+            sid.to_string(),
+            Arc::clone(&context.sports),
             kind,
             index,
         )
@@ -1019,10 +1079,13 @@ fn playlist_response(entry: String, is_head: bool) -> Response<ProxyBody> {
         .expect("static playlist response always builds")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sports_relay_body(
     upstream: reqwest::Response,
     idle_timeout: Duration,
     short_sid: String,
+    sid: String,
+    hub: Arc<SportsStreamHub>,
     kind: SportsResourceKind,
     index: usize,
 ) -> ProxyBody {
@@ -1031,6 +1094,8 @@ fn sports_relay_body(
         (Box::pin(stream), false),
         move |(mut stream, done)| {
             let short_sid = short_sid.clone();
+            let sid = sid.clone();
+            let hub = Arc::clone(&hub);
             async move {
                 if done {
                     return None;
@@ -1038,6 +1103,7 @@ fn sports_relay_body(
                 match tokio::time::timeout(idle_timeout, stream.next()).await {
                     Ok(Some(Ok(chunk))) => Some((Ok(Frame::data(chunk)), (stream, false))),
                     Ok(Some(Err(_body_error))) => {
+                        hub.note_resource_failure(&sid);
                         log::warn!(
                             "[stream_proxy] sports session {short_sid} {}/{index}: upstream body error",
                             kind.route_name()
@@ -1049,6 +1115,7 @@ fn sports_relay_body(
                     }
                     Ok(None) => None,
                     Err(_elapsed) => {
+                        hub.note_resource_failure(&sid);
                         log::warn!(
                             "[stream_proxy] sports session {short_sid} {}/{index}: upstream body idle for {idle_timeout:?} — aborting",
                             kind.route_name()

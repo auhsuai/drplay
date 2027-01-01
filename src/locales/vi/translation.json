@@ -1485,7 +1485,11 @@
       "gate_disabled": "Thể thao đang tắt.",
       "source_unavailable": "Nguồn phát này hiện không khả dụng. Hãy thử nguồn khác.",
       "network_error": "Lỗi mạng khi mở nguồn phát. Hãy thử nguồn khác.",
-      "open_failed": "Không mở được nguồn phát này. Hãy thử nguồn khác."
+      "open_failed": "Không mở được nguồn phát này. Hãy thử nguồn khác.",
+      "switching_source": "Đang chuyển sang nguồn {{name}}…",
+      "all_sources_failed": "Tất cả nguồn trực tiếp đã lỗi. Hãy chọn nguồn khác để tiếp tục xem.",
+      "auto_switch_paused": "Đã tạm dừng tự chuyển nguồn. Hãy chọn nguồn để tiếp tục.",
+      "current_source": "Nguồn đang phát"
     }
   },
   "hhpanda_gate": {

@@ -1485,7 +1485,11 @@
       "gate_disabled": "Sports is turned off.",
       "source_unavailable": "This stream source isn't available right now. Try another source.",
       "network_error": "Network error while opening the stream. Try another source.",
-      "open_failed": "Couldn't open this stream. Try another source."
+      "open_failed": "Couldn't open this stream. Try another source.",
+      "switching_source": "Switching to {{name}}…",
+      "all_sources_failed": "All live sources failed. Pick another source to keep watching.",
+      "auto_switch_paused": "Auto source switching paused. Pick a source to continue.",
+      "current_source": "Current source"
     }
   },
   "hhpanda_gate": {

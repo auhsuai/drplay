@@ -2,9 +2,14 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Track } from "../types";
 import { captureError } from "./errorLog";
 import { isHhpandaGateEnabled } from "./hhpandaGate";
+import { SPORTS_ROOT_SOURCE, sportsSourceId } from "./sportsRoot";
 
 export const SPORTS_OPEN_STREAM_COMMAND = "sports_open_stream";
 export const SPORTS_OPEN_STREAM_TIMEOUT_MS = 60_000;
+export const SPORTS_CLOSE_STREAM_COMMAND = "sports_close_stream";
+export const SPORTS_CLOSE_STREAM_TIMEOUT_MS = 5_000;
+export const SPORTS_STREAM_HEALTH_COMMAND = "sports_stream_health";
+export const SPORTS_STREAM_HEALTH_TIMEOUT_MS = 5_000;
 export const SPORTS_CHANGE_SOURCE_EVENT = "drplay:sports-change-source";
 
 const LOG_SOURCE = "sportsPlayback";
@@ -44,6 +49,11 @@ export type SportsPlaybackSource = {
 
 export type SportsPlaybackOptions = {
   signal?: AbortSignal | undefined;
+};
+
+export type SportsStreamHealth = {
+  active: boolean;
+  consecutiveFailures: number;
 };
 
 export type SportsPlaybackMessageKey =
@@ -236,4 +246,86 @@ export function requestSportsChangeSource(matchId?: string): void {
       detail: { matchId: matchId ?? null },
     }),
   );
+}
+
+function normalizeHealth(raw: unknown): SportsStreamHealth {
+  if (!isRecord(raw)) {
+    throw new SportsPlaybackError("parse", "malformed stream health reply");
+  }
+  const active = raw.active;
+  const consecutiveFailures = raw.consecutiveFailures;
+  if (
+    typeof active !== "boolean" ||
+    typeof consecutiveFailures !== "number" ||
+    !Number.isInteger(consecutiveFailures) ||
+    consecutiveFailures < 0
+  ) {
+    throw new SportsPlaybackError("parse", "malformed stream health reply");
+  }
+  return { active, consecutiveFailures };
+}
+
+/** Reads the relay's per-session consecutive upstream segment error count. */
+export async function sportsStreamHealth(
+  url: string,
+  options: SportsPlaybackOptions = {},
+): Promise<SportsStreamHealth> {
+  if (!isLocalSportsUrl(url)) {
+    throw new SportsPlaybackError("parse", "malformed sports stream url");
+  }
+  throwIfAborted(options.signal);
+  try {
+    const raw = await invokeWithTimeout<unknown>(
+      SPORTS_STREAM_HEALTH_COMMAND,
+      { url },
+      SPORTS_STREAM_HEALTH_TIMEOUT_MS,
+    );
+    return normalizeHealth(raw);
+  } catch (error: unknown) {
+    if (isAbortError(error)) throw error;
+    const failure = classifyCommandError(error);
+    logWarn(`sports-stream-health-failed:${sportsPlaybackErrorCode(failure)}`);
+    throw failure;
+  }
+}
+
+/** Best-effort grace-close of a sports relay session when leaving a stream. */
+export async function closeSportsPlaybackStream(url: string): Promise<boolean> {
+  if (!isLocalSportsUrl(url)) return false;
+  try {
+    const raw = await invokeWithTimeout<unknown>(
+      SPORTS_CLOSE_STREAM_COMMAND,
+      { url },
+      SPORTS_CLOSE_STREAM_TIMEOUT_MS,
+    );
+    return raw === true;
+  } catch (error: unknown) {
+    const failure = classifyCommandError(error);
+    logWarn(`sports-close-stream-failed:${sportsPlaybackErrorCode(failure)}`);
+    return false;
+  }
+}
+
+/** Builds a fresh synthetic track for another source; never reuses a stream URL. */
+export function buildSportsSourceTrack(
+  track: Track,
+  source: { id: string; name: string },
+): Track {
+  const meta = track.sports;
+  if (meta === undefined) {
+    return { ...track, streamUrl: "" };
+  }
+  return {
+    ...track,
+    id: sportsSourceId(meta.matchId, source.id),
+    artist: `${meta.leagueName} · ${source.name}`,
+    streamUrl: "",
+    source: SPORTS_ROOT_SOURCE,
+    originalName: track.originalName ?? `${track.title}.mp4`,
+    sports: {
+      ...meta,
+      sourceId: source.id,
+      sourceName: source.name,
+    },
+  };
 }
