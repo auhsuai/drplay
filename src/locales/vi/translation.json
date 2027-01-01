@@ -1495,6 +1495,7 @@
     "load_failed": "Không thể tải Rophim. Vui lòng thử lại.",
     "show_unopenable": "Không thể mở chương trình này vì dữ liệu nguồn đã lưu chưa đầy đủ hoặc không còn khả dụng.",
     "show_open_failed": "Không thể mở chương trình này. Hãy làm mới Rophim rồi thử lại.",
+    "locate_server_missing": "Không xác định được server của tập này.",
     "refresh": "Làm mới Rophim",
     "badge": {
       "new_episode": "Mới",

@@ -22,6 +22,8 @@ import {
   telegramTopicTitle,
 } from "../utils/telegramTrackMapping";
 import { isHhpandaGateEnabled } from "../utils/hhpandaGate";
+import { isSportsSyntheticId } from "../utils/sportsRoot";
+import { showInfoToast } from "../utils/simpleToast";
 import {
   HHPANDA_ROOT_ID,
   HHPANDA_ROOT_NAME,
@@ -45,6 +47,7 @@ import {
   parseSource3ShowFolderId,
   SOURCE3_ROOT_ID,
   SOURCE3_ROOT_NAME,
+  source3ServerFolderId,
   source3ShowFolderId,
 } from "../utils/source3Root";
 
@@ -141,6 +144,44 @@ async function readSource3ShowTitle(
   return title === "" ? null : title;
 }
 
+interface Source3EpisodeLocateRow {
+  serverKey?: string | null | undefined;
+  choices?: Array<{ id?: string | null | undefined }> | undefined;
+}
+
+interface Source3EpisodeLocateTable {
+  where: (index: string) => {
+    equals: (value: unknown) => {
+      toArray: () => Promise<Source3EpisodeLocateRow[]>;
+    };
+  };
+}
+
+async function readSource3EpisodeServerKey(
+  accountId: string,
+  showId: string,
+  episodeId: string,
+): Promise<string | null> {
+  const table = (
+    db as unknown as {
+      source3Episodes?: Source3EpisodeLocateTable;
+    }
+  ).source3Episodes;
+  if (table === undefined) return null;
+  const rows = await table
+    .where("[accountId+showSlug]")
+    .equals([accountId, showId])
+    .toArray();
+  for (const row of rows) {
+    const serverKey = typeof row.serverKey === "string" ? row.serverKey : "";
+    if (serverKey === "") continue;
+    if (row.choices?.some((choice) => choice.id === episodeId) === true) {
+      return serverKey;
+    }
+  }
+  return null;
+}
+
 const HISTORY_LIMIT = 20;
 const HIGHLIGHT_DURATION_MS = 5000;
 const DRIVE_ID_PREFIX = "drive_";
@@ -207,6 +248,9 @@ export function useLocateFile(
       if (fileId.startsWith(DRIVE_ID_PREFIX)) {
         fileId = fileId.replace(DRIVE_ID_PREFIX, "");
       }
+      // Sports owns no Drive folder to locate into: ignore its synthetic ids
+      // silently by design (the menu entry is hidden at the call sites too).
+      if (isSportsSyntheticId(fileId)) return;
       const clearHighlightTimer = () => {
         if (highlightTimerRef.current !== null) {
           clearTimeout(highlightTimerRef.current);
@@ -238,14 +282,18 @@ export function useLocateFile(
               (entry) =>
                 entry.id === SOURCE3_ROOT_ID || entry.source === "source3",
             )?.name ?? SOURCE3_ROOT_NAME;
-          if (show !== null && currentFolderId !== SOURCE3_ROOT_ID) {
-            setFolderHistory(
-              rootFolders.length > 1
-                ? [{ id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME }]
-                : [],
-            );
-            setCurrentFolderId(SOURCE3_ROOT_ID);
-            setCurrentFolderName(rootName);
+          const rootHistory: { id: string; name: string }[] =
+            rootFolders.length > 1
+              ? [{ id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME }]
+              : [];
+
+          if (show !== null) {
+            // Show folder locate stays at the Rophim root.
+            if (currentFolderId !== SOURCE3_ROOT_ID) {
+              setFolderHistory(rootHistory);
+              setCurrentFolderId(SOURCE3_ROOT_ID);
+              setCurrentFolderName(rootName);
+            }
             setActiveTab(MY_DRIVE_TAB);
             setHighlightedFileId({
               id: fileId,
@@ -255,10 +303,14 @@ export function useLocateFile(
             scheduleHighlightClear();
             return;
           }
+
           const showFolderId = source3ShowFolderId(showId);
           let showTitle: string | null = null;
           try {
-            showTitle = await readSource3ShowTitle(getActiveAccountId(), showId);
+            showTitle = await readSource3ShowTitle(
+              getActiveAccountId(),
+              showId,
+            );
           } catch (e: unknown) {
             void captureError({
               level: "warn",
@@ -269,23 +321,96 @@ export function useLocateFile(
             });
           }
           if (!stillMounted()) return;
-          if (currentFolderId !== showFolderId) {
-            setFolderHistory(
-              rootFolders.length > 1
-                ? [
-                    { id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME },
-                    { id: SOURCE3_ROOT_ID, name: rootName },
-                  ]
-                : [{ id: SOURCE3_ROOT_ID, name: rootName }],
-            );
-            setCurrentFolderId(showFolderId);
-            setCurrentFolderName(showTitle ?? showFolderId);
+          const resolvedShowTitle = showTitle ?? showId;
+
+          if (server !== null) {
+            // Server folder locate stays on the show folder.
+            if (currentFolderId !== showFolderId) {
+              setFolderHistory([
+                ...rootHistory,
+                { id: SOURCE3_ROOT_ID, name: rootName },
+              ]);
+              setCurrentFolderId(showFolderId);
+              setCurrentFolderName(resolvedShowTitle);
+            }
+            setActiveTab(MY_DRIVE_TAB);
+            setHighlightedFileId({
+              id: fileId,
+              ts: Date.now(),
+              folderId: showFolderId,
+            });
+            scheduleHighlightClear();
+            return;
+          }
+
+          let serverFolderId: string | null = null;
+          if (typeof detail.parentId === "string") {
+            const parentServer = parseSource3ServerFolderId(detail.parentId);
+            if (parentServer !== null && parentServer.showId === showId) {
+              serverFolderId = detail.parentId;
+            }
+          }
+          if (serverFolderId === null && episode !== null) {
+            try {
+              const serverKey = await readSource3EpisodeServerKey(
+                getActiveAccountId(),
+                showId,
+                episode.episodeId,
+              );
+              if (serverKey !== null) {
+                serverFolderId = source3ServerFolderId(showId, serverKey);
+              }
+            } catch (e: unknown) {
+              void captureError({
+                level: "warn",
+                source: "useLocateFile",
+                message: `Video source 3 episode server lookup failed: ${
+                  e instanceof Error ? e.name : typeof e
+                }`,
+              });
+            }
+          }
+          if (!stillMounted()) return;
+
+          if (serverFolderId === null) {
+            if (currentFolderId !== showFolderId) {
+              setFolderHistory([
+                ...rootHistory,
+                { id: SOURCE3_ROOT_ID, name: rootName },
+              ]);
+              setCurrentFolderId(showFolderId);
+              setCurrentFolderName(resolvedShowTitle);
+            }
+            setActiveTab(MY_DRIVE_TAB);
+            setHighlightedFileId({
+              id: fileId,
+              ts: Date.now(),
+              folderId: showFolderId,
+            });
+            scheduleHighlightClear();
+            showInfoToast(t("source3.locate_server_missing"));
+            return;
+          }
+
+          const serverTitle =
+            typeof detail.parentName === "string" &&
+            detail.parentName.trim() !== ""
+              ? detail.parentName.trim()
+              : resolvedShowTitle;
+          if (currentFolderId !== serverFolderId) {
+            setFolderHistory([
+              ...rootHistory,
+              { id: SOURCE3_ROOT_ID, name: rootName },
+              { id: showFolderId, name: resolvedShowTitle },
+            ]);
+            setCurrentFolderId(serverFolderId);
+            setCurrentFolderName(serverTitle);
           }
           setActiveTab(MY_DRIVE_TAB);
           setHighlightedFileId({
             id: fileId,
             ts: Date.now(),
-            folderId: showFolderId,
+            folderId: serverFolderId,
           });
           scheduleHighlightClear();
           return;
@@ -321,8 +446,7 @@ export function useLocateFile(
               const rootName =
                 rootFolders.find(
                   (entry) =>
-                    entry.id === STP_ROOT_ID ||
-                    entry.source === "sieutamphim",
+                    entry.id === STP_ROOT_ID || entry.source === "sieutamphim",
                 )?.name ?? STP_ROOT_NAME;
               setFolderHistory(
                 rootFolders.length > 1
@@ -350,8 +474,7 @@ export function useLocateFile(
               const rootName =
                 rootFolders.find(
                   (entry) =>
-                    entry.id === STP_ROOT_ID ||
-                    entry.source === "sieutamphim",
+                    entry.id === STP_ROOT_ID || entry.source === "sieutamphim",
                 )?.name ?? STP_ROOT_NAME;
               setFolderHistory(
                 rootFolders.length > 1

@@ -7,6 +7,7 @@ import type { RootFolder } from "../../../../utils/rootFolders";
 import { captureError } from "../../../../utils/errorLog";
 import { showErrorToast } from "../../../../utils/simpleToast";
 import { hasBlockingOverlay } from "../../hooks/keyboardOverlayGuard";
+import { isSportsSyntheticId } from "../../../../utils/sportsRoot";
 
 interface UseOmniboxActionsParams {
   query: string;
@@ -62,6 +63,7 @@ export function useOmniboxActions({
   const handleOmniboxActivate = (): boolean => {
     const target = omnibox.target;
     if (target === null) return false;
+    if (isSportsSyntheticId(target.id)) return true;
     if (target.kind === "drive-folder" || target.kind === "drive-file") {
       if (!target.inRoot) {
         if (target.addRoot === undefined) return false;

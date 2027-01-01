@@ -1495,6 +1495,7 @@
     "load_failed": "Couldn't load Rophim. Please try again.",
     "show_unopenable": "This show can't be opened because its saved source data is incomplete or unavailable.",
     "show_open_failed": "Couldn't open this show. Refresh Rophim and try again.",
+    "locate_server_missing": "Couldn't determine the server for this episode.",
     "refresh": "Refresh Rophim",
     "badge": {
       "new_episode": "New",

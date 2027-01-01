@@ -2,6 +2,7 @@ import { Copy, Download, List, MapPin, SkipForward } from "lucide-react";
 import type { Track } from "../../../types";
 import { emitPlayerUi } from "../../../player/playerUiBus";
 import { isTelegramTrack } from "../../../utils/telegram";
+import { isSportsTrack } from "../../../utils/sportsRoot";
 import { MENU_ITEM_BASE_CLASS } from "./constants";
 import { CopyLinkMenuItem } from "./CopyLinkMenuItem";
 import { MoreMenuItem } from "./MoreMenuItem";
@@ -69,12 +70,14 @@ export function PlayerBarMenuItems({
             t={t}
           />
 
-          <MoreMenuItem
-            icon={MapPin}
-            label={t("menu.navigate")}
-            onClick={handleNavigateClick}
-            className={MENU_ITEM_BASE_CLASS}
-          />
+          {!isSportsTrack(track) && (
+            <MoreMenuItem
+              icon={MapPin}
+              label={t("menu.navigate")}
+              onClick={handleNavigateClick}
+              className={MENU_ITEM_BASE_CLASS}
+            />
+          )}
 
           {/* Editor for the PLAYING track's own segments. Emitted on the bus
               instead of raised through a prop: the dialog is mounted once in

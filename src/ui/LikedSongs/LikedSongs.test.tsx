@@ -451,3 +451,52 @@ describe("LikedSongs pin badge", () => {
     expect(screen.queryByTestId("pin-badge")).toBeNull();
   });
 });
+
+describe("LikedSongs right-click locate skips Sports", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("does not dispatch locate-file when right-clicking a Sports liked track", async () => {
+    localStorage.setItem("drplay_hhpanda_gate_enabled", "true");
+    const sportsTrack = {
+      ...TRACK,
+      id: "sports-match:abc123",
+      title: "Home vs Away",
+      source: "sports",
+    };
+    mocks.getFavorites.mockResolvedValue([sportsTrack]);
+    const locateSpy = vi.fn();
+    window.addEventListener("locate-file", locateSpy);
+    try {
+      renderView();
+      await screen.findByText("Home vs Away");
+
+      fireEvent.contextMenu(screen.getByText("Home vs Away"));
+
+      expect(locateSpy).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("locate-file", locateSpy);
+    }
+  });
+
+  it("still dispatches locate-file for a non-Sports liked track", async () => {
+    mocks.getFavorites.mockResolvedValue([TRACK]);
+    const locateSpy = vi.fn();
+    window.addEventListener("locate-file", locateSpy);
+    try {
+      renderView();
+      await screen.findByText("Liked Track 1");
+
+      fireEvent.contextMenu(screen.getByText("Liked Track 1"));
+
+      expect(locateSpy).toHaveBeenCalledTimes(1);
+      expect(
+        (locateSpy.mock.calls[0]?.[0] as CustomEvent).detail,
+      ).toMatchObject({ fileId: TRACK.id });
+    } finally {
+      window.removeEventListener("locate-file", locateSpy);
+    }
+  });
+});

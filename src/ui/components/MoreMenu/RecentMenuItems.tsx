@@ -3,6 +3,7 @@ import type { Track } from "../../../types";
 import type { DriveItem } from "../../../types";
 import { emitPlayerUi } from "../../../player/playerUiBus";
 import { isTelegramDriveItem, isTelegramTrack } from "../../../utils/telegram";
+import { isSportsItem, isSportsTrack } from "../../../utils/sportsRoot";
 import { MENU_ITEM_BASE_CLASS, MENU_ITEM_DELETE_CLASS } from "./constants";
 import { CopyLinkMenuItem } from "./CopyLinkMenuItem";
 import { MoreMenuItem } from "./MoreMenuItem";
@@ -44,6 +45,9 @@ export function RecentMenuItems({
     driveItem !== undefined
       ? isTelegramDriveItem(driveItem)
       : track !== undefined && isTelegramTrack(track);
+  const isSports =
+    (track !== undefined && isSportsTrack(track)) ||
+    (driveItem !== undefined && isSportsItem(driveItem));
 
   return (
     <>
@@ -81,12 +85,14 @@ export function RecentMenuItems({
             t={t}
           />
 
-          <MoreMenuItem
-            icon={MapPin}
-            label={t("menu.navigate")}
-            onClick={handleNavigateClick}
-            className={MENU_ITEM_BASE_CLASS}
-          />
+          {!isSports && (
+            <MoreMenuItem
+              icon={MapPin}
+              label={t("menu.navigate")}
+              onClick={handleNavigateClick}
+              className={MENU_ITEM_BASE_CLASS}
+            />
+          )}
 
           {isTelegram && (
             <>

@@ -18,6 +18,7 @@ import { prefetchVisibleTracks } from "../../utils/streamPrefetcher";
 import { captureError } from "../../utils/errorLog";
 import { DEBUG_EVENTS, onDebugEvent } from "../debug/debugEvents";
 import { useWatchBarProgress } from "../MainContent/hooks/watchBarProgress";
+import { isSportsTrack } from "../../utils/sportsRoot";
 
 const LIKED_SONGS_MODULE = "LikedSongs";
 
@@ -231,6 +232,7 @@ export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
                       }
                       onContextMenu={(e) => {
                         e.preventDefault();
+                        if (isSportsTrack(track)) return;
                         window.dispatchEvent(
                           new CustomEvent("locate-file", {
                             detail: {
