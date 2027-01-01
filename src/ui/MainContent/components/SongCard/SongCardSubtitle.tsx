@@ -34,16 +34,22 @@ export function SongCardSubtitle({
   historyMetadata,
 }: SongCardSubtitleProps) {
   const { t } = useTranslation();
-  const historySource = item.sourceKind ?? item.trackInfo?.source;
-  const historySourceLabel = t(sourceLabelKey(historySource));
+  const itemSource = item.sourceKind ?? item.trackInfo?.source;
+  const historySourceLabel = t(sourceLabelKey(itemSource));
   const ownShowTitle = item.trackInfo?.showTitle?.trim() ?? "";
   const historyTitle =
     ownShowTitle !== ""
       ? ownShowTitle
-      : historySource === "source3" || item.trackInfo?.source3 !== undefined
+      : itemSource === "source3" || item.trackInfo?.source3 !== undefined
         ? undefined
         : (item.trackInfo?.parentName?.trim() ?? "") || undefined;
   const showHistoryMetadata = historyMetadata === true;
+  // Web sources store server/audio type labels in trackInfo.artist for the
+  // play path and default download name; the folder row shows duration only.
+  const isWebEpisodeSource =
+    itemSource === "hhpanda" ||
+    itemSource === "sieutamphim" ||
+    itemSource === "source3";
   // Subtitle for FILES: the artist next to the duration on one line. The
   // artist comes from the same source the play path uses (meta.artist, then
   // the listing's trackInfo.artist — see onPlay in handleCardActivate), so
@@ -51,8 +57,9 @@ export function SongCardSubtitle({
   // absent. A 0/estimated duration is UNKNOWN and is simply omitted instead
   // of rendering a fake "–". Both halves unknown → no subtitle line at all
   // (no gap, no placeholder).
-  const artistText =
-    item.sourceKind === "telegram"
+  const artistText = isWebEpisodeSource
+    ? ""
+    : item.sourceKind === "telegram"
       ? (item.trackInfo?.artist.trim() ?? "")
       : meta.loaded
         ? meta.artist?.trim() || item.trackInfo?.artist.trim() || ""
