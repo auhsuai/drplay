@@ -7,6 +7,8 @@
 
 mod client;
 mod commands;
+pub(crate) use client::USER_AGENT;
+pub(crate) use health::parse_stream_inf;
 mod error;
 mod health;
 mod league;
@@ -22,13 +24,17 @@ mod tests;
 
 #[allow(unused_imports)]
 pub(crate) use commands::{
-    __cmd__sports_list_matches, __cmd__sports_match_sources, __cmd__sports_probe_health,
-    __tauri_command_name_sports_list_matches, __tauri_command_name_sports_match_sources,
+    __cmd__sports_list_matches, __cmd__sports_match_sources, __cmd__sports_open_stream,
+    __cmd__sports_probe_health, __tauri_command_name_sports_list_matches,
+    __tauri_command_name_sports_match_sources, __tauri_command_name_sports_open_stream,
     __tauri_command_name_sports_probe_health,
 };
-pub use commands::{sports_list_matches, sports_match_sources, sports_probe_health};
+pub use commands::{
+    sports_list_matches, sports_match_sources, sports_open_stream, sports_probe_health,
+};
 pub use logo::init_sports_logos_root;
 pub(crate) use logo::SPORTS_LOGOS_DIR;
+pub(crate) use sources::ResolvedSportsPlan;
 pub use types::{
     SourceFailure, SportsHealth, SportsListResult, SportsMatch, SportsMatchSources,
     SportsStreamSource,

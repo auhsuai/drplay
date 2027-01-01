@@ -524,6 +524,7 @@ pub fn run() {
             sports::sports_list_matches,
             sports::sports_probe_health,
             sports::sports_match_sources,
+            sports::sports_open_stream,
             stream_proxy::video_source_1_open_stream,
             stream_proxy::video_source_1_close_stream,
             stream_proxy::video_source_2_open_stream,

@@ -78,7 +78,7 @@ fn split_top_level_commas(raw: &str) -> Vec<&str> {
     parts
 }
 
-fn parse_stream_inf(attrs: &str) -> (Option<u64>, Option<u32>) {
+pub(crate) fn parse_stream_inf(attrs: &str) -> (Option<u64>, Option<u32>) {
     let mut bandwidth = None;
     let mut height = None;
     for part in split_top_level_commas(attrs) {

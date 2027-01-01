@@ -24,6 +24,7 @@ use std::sync::Arc;
 use futures_util::future::join_all;
 use sha2::{Digest, Sha256};
 
+use crate::source_registry::SportsSourcePlan;
 use crate::sports::client::{self, HttpRequest, RetryPolicy, SportsTransport, TransportErrorKind};
 use crate::sports::error::{ErrorCode, SportsError};
 use crate::sports::health::{self, HlsProbe};
@@ -208,6 +209,7 @@ pub(crate) fn parse_footybite_rows(match_id: &str, html: &str) -> Vec<SportsStre
             health: None,
             health_reason: None,
             link_url: Some(link),
+            plan: None,
         });
     }
     out
@@ -298,6 +300,20 @@ struct Candidate {
     quality_hint: Option<String>,
     link_url: Option<String>,
     plan: Plan,
+}
+
+fn plan_target(plan: &Plan) -> Option<SportsSourcePlan> {
+    match plan {
+        Plan::Hls { url, referer } => Some(SportsSourcePlan::Hls {
+            url: url.clone(),
+            referer: referer.clone(),
+        }),
+        Plan::FollowPage { url, referer } => Some(SportsSourcePlan::FollowPage {
+            url: url.clone(),
+            referer: referer.clone(),
+        }),
+        Plan::Unresolved => None,
+    }
 }
 
 fn plan_for_row(link: &str) -> Plan {
@@ -513,6 +529,7 @@ async fn probe_candidate(
     transport: &dyn SportsTransport,
     candidate: Candidate,
 ) -> SportsStreamSource {
+    let plan = plan_target(&candidate.plan);
     let (state, reason): (&'static str, &'static str) = match &candidate.plan {
         Plan::Unresolved => ("red", "unresolved_provider"),
         Plan::Hls { url, referer } => {
@@ -554,6 +571,7 @@ async fn probe_candidate(
         health: Some(state.to_string()),
         health_reason: Some(reason.to_string()),
         link_url: candidate.link_url,
+        plan,
     }
 }
 
@@ -687,6 +705,7 @@ pub(crate) async fn list_sources_with(
     for candidate in candidates {
         let semaphore = Arc::clone(&semaphore);
         futures.push(Box::pin(async move {
+            let plan = plan_target(&candidate.plan);
             let Ok(_permit) = semaphore.acquire().await else {
                 return SportsStreamSource {
                     id: candidate.id,
@@ -696,6 +715,7 @@ pub(crate) async fn list_sources_with(
                     health: Some("red".to_string()),
                     health_reason: Some("probe_queue_closed".to_string()),
                     link_url: candidate.link_url,
+                    plan,
                 };
             };
             probe_candidate(transport, candidate).await
@@ -709,4 +729,57 @@ pub(crate) async fn list_sources_with(
         sources,
         checked_at,
     })
+}
+
+#[derive(Debug)]
+pub(crate) struct ResolvedSportsPlan {
+    pub(crate) url: String,
+    pub(crate) referer: Option<String>,
+}
+
+/// Re-resolves the source plan at playback time (never reuses the variant or
+/// media playlist URL captured during the probe).
+pub(crate) async fn resolve_plan_fresh(
+    transport: &dyn SportsTransport,
+    plan: &SportsSourcePlan,
+) -> Result<ResolvedSportsPlan, SportsError> {
+    match plan {
+        SportsSourcePlan::Hls { url, referer } => {
+            let valid = url::Url::parse(url)
+                .map(|parsed| matches!(parsed.scheme(), "http" | "https") && parsed.host_str().is_some())
+                .unwrap_or(false);
+            if !valid {
+                return Err(SportsError::new(
+                    ErrorCode::ProviderFailed,
+                    "open_stream",
+                    "invalid stream url",
+                ));
+            }
+            Ok(ResolvedSportsPlan {
+                url: url.clone(),
+                referer: referer.clone(),
+            })
+        }
+        SportsSourcePlan::FollowPage { url, referer } => {
+            let outcome = follow_page_for_hls(transport, url, referer.as_deref()).await;
+            if let Some(failure) = outcome.failure {
+                return Err(SportsError::new(
+                    ErrorCode::ProviderFailed,
+                    "open_stream",
+                    failure,
+                ));
+            }
+            let Some(hls_url) = outcome.urls.into_iter().next() else {
+                return Err(SportsError::new(
+                    ErrorCode::ProviderFailed,
+                    "open_stream",
+                    "unresolved_provider",
+                ));
+            };
+            Ok(ResolvedSportsPlan {
+                url: hls_url,
+                referer: outcome.hls_referer,
+            })
+        }
+    }
 }

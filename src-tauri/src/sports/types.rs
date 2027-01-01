@@ -142,6 +142,10 @@ pub struct SportsStreamSource {
     pub health_reason: Option<String>,
     #[serde(skip)]
     pub(crate) link_url: Option<String>,
+    /// Internal re-resolution plan; registered into `source_registry` before
+    /// the source is returned to the frontend, then cleared.
+    #[serde(skip)]
+    pub(crate) plan: Option<crate::source_registry::SportsSourcePlan>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

@@ -22,6 +22,7 @@ use super::hhpanda::HhpandaStreamHub;
 use super::response::{message_response, stream_response};
 use super::sieutamphim::SieutamphimStreamHub;
 use super::source3::Source3StreamHub;
+use super::sports::SportsStreamHub;
 use super::timing::{self, SharedTiming, TimingEnd, TimingRecord};
 pub(super) use super::types::RetryPolicy;
 use super::types::{ProxyBody, ProxyContext, TelegramStreamSource};
@@ -86,6 +87,7 @@ pub(super) fn spawn_proxy_with_retry(
         HhpandaStreamHub::new()?,
         SieutamphimStreamHub::new()?,
         Source3StreamHub::new()?,
+        SportsStreamHub::new()?,
         retry,
     )
 }
@@ -112,6 +114,7 @@ pub(crate) fn spawn_proxy_with_telegram(
         HhpandaStreamHub::new()?,
         SieutamphimStreamHub::new()?,
         Source3StreamHub::new()?,
+        SportsStreamHub::new()?,
         RetryPolicy::default(),
     )
 }
@@ -141,12 +144,13 @@ pub(crate) fn spawn_proxy_with_telegram_and_hhpanda(
         hhpanda,
         SieutamphimStreamHub::new()?,
         Source3StreamHub::new()?,
+        SportsStreamHub::new()?,
         RetryPolicy::default(),
     )
 }
 
-/// Production entry point: shares both relay session hubs (HHPanda and
-/// sieutamphim) with the Tauri commands.
+/// Production entry point: shares all relay session hubs (HHPanda,
+/// sieutamphim, Video source 3, sports) with the Tauri commands.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_proxy_with_telegram_and_relays(
     sink: ErrorSink,
@@ -159,6 +163,7 @@ pub(crate) fn spawn_proxy_with_telegram_and_relays(
     hhpanda: Arc<HhpandaStreamHub>,
     sieutamphim: Arc<SieutamphimStreamHub>,
     source3: Arc<Source3StreamHub>,
+    sports: Arc<SportsStreamHub>,
 ) -> Result<u16, String> {
     spawn_proxy_inner(
         sink,
@@ -171,6 +176,7 @@ pub(crate) fn spawn_proxy_with_telegram_and_relays(
         hhpanda,
         sieutamphim,
         source3,
+        sports,
         RetryPolicy::default(),
     )
 }
@@ -200,6 +206,7 @@ pub(super) fn spawn_proxy_with_hhpanda_and_retry(
         hhpanda,
         SieutamphimStreamHub::new()?,
         Source3StreamHub::new()?,
+        SportsStreamHub::new()?,
         retry,
     )
 }
@@ -228,6 +235,7 @@ pub(super) fn spawn_proxy_with_sieutamphim_and_retry(
         HhpandaStreamHub::new()?,
         sieutamphim,
         Source3StreamHub::new()?,
+        SportsStreamHub::new()?,
         retry,
     )
 }
@@ -256,6 +264,36 @@ pub(super) fn spawn_proxy_with_source3_and_retry(
         HhpandaStreamHub::new()?,
         SieutamphimStreamHub::new()?,
         source3,
+        SportsStreamHub::new()?,
+        retry,
+    )
+}
+
+/// Test entry point for the live sports relay: injected hub, shrunk retry.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn spawn_proxy_with_sports_and_retry(
+    sink: ErrorSink,
+    drive_base_url: String,
+    tokens: Arc<dyn TokenSource>,
+    upstream_headers_timeout: Duration,
+    upstream_body_idle_timeout: Duration,
+    capability: String,
+    sports: Arc<SportsStreamHub>,
+    retry: RetryPolicy,
+) -> Result<u16, String> {
+    spawn_proxy_inner(
+        sink,
+        drive_base_url,
+        tokens,
+        upstream_headers_timeout,
+        upstream_body_idle_timeout,
+        capability,
+        None,
+        HhpandaStreamHub::new()?,
+        SieutamphimStreamHub::new()?,
+        Source3StreamHub::new()?,
+        sports,
         retry,
     )
 }
@@ -272,6 +310,7 @@ fn spawn_proxy_inner(
     hhpanda: Arc<HhpandaStreamHub>,
     sieutamphim: Arc<SieutamphimStreamHub>,
     source3: Arc<Source3StreamHub>,
+    sports: Arc<SportsStreamHub>,
     retry: RetryPolicy,
 ) -> Result<u16, String> {
     // Bind synchronously so the port is live the moment spawn_proxy returns.
@@ -304,6 +343,7 @@ fn spawn_proxy_inner(
         hhpanda,
         sieutamphim,
         source3,
+        sports,
         telegram_offsets: std::sync::Mutex::new(std::collections::HashMap::new()),
         virtual_caches: std::sync::Mutex::new(std::collections::HashMap::new()),
         retry,
@@ -352,7 +392,9 @@ async fn handle_request(
     let is_head = request.method() == Method::HEAD;
     let relay_head = is_head
         && request.uri().path().starts_with("/stream/")
-        && (request.uri().path().contains("/v2/") || request.uri().path().contains("/v3/"));
+        && (request.uri().path().contains("/v2/")
+            || request.uri().path().contains("/v3/")
+            || request.uri().path().contains("/sports/"));
     if request.method() != Method::GET && !relay_head {
         return message_response(StatusCode::METHOD_NOT_ALLOWED, "only GET is supported");
     }
@@ -400,6 +442,10 @@ async fn handle_request(
     if let Some(tail) = file_id.strip_prefix("v3/") {
         let range = request.headers().get(header::RANGE).cloned();
         return super::source3::handle_source3_request(&context, tail, range, is_head).await;
+    }
+    if let Some(tail) = file_id.strip_prefix("sports/") {
+        let range = request.headers().get(header::RANGE).cloned();
+        return super::sports::handle_sports_request(&context, tail, range, is_head).await;
     }
     if is_head {
         return message_response(StatusCode::METHOD_NOT_ALLOWED, "only GET is supported");

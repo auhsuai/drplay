@@ -24,8 +24,8 @@ use super::providers::{espn, footybite, livescore};
 use super::sources;
 use super::time;
 use super::types::{
-    ProviderMatch, SportsHealth, SportsListResult, SportsMatch, SportsStreamSource, SOURCE_ESPN,
-    SOURCE_FOOTYBITE, SOURCE_LIVESCORE,
+    ProviderMatch, SportsHealth, SportsListResult, SportsMatch, SportsMatchSources,
+    SportsStreamSource, SOURCE_ESPN, SOURCE_FOOTYBITE, SOURCE_LIVESCORE,
 };
 
 const ESPN_EPL: &str = include_str!("tests/fixtures/espn_epl_20261229.json");
@@ -1972,6 +1972,7 @@ fn stream_source(id: &str, name: &str, health: Option<&str>) -> SportsStreamSour
         health: health.map(str::to_string),
         health_reason: None,
         link_url: None,
+        plan: None,
     }
 }
 
@@ -2287,6 +2288,159 @@ async fn sources_discover_rows_and_mirrors_with_independent_health() {
     assert!(tnt_json.get("linkUrl").is_none());
     assert!(tnt_json.get("link_url").is_none());
     assert!(value["sources"][0].get("linkUrl").is_none());
+}
+
+// ---------------------------------------------------------------------------
+// Live sports registry + open-stream preparation (Slice Sports-C1)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn sanitize_match_sources_registers_opaque_live_sources_and_hides_upstream() {
+    let mut source =
+        stream_source("m-live:footybite:abc", "TNT Sports", Some("green"));
+    source.provider = "footybite".to_string();
+    source.quality_hint = Some("HD".to_string());
+    source.health_reason = Some("stable_hd".to_string());
+    source.name = "TNT Sports https://evil.example/page".to_string();
+    source.link_url = Some("https://secret.example/live.m3u8".to_string());
+    source.plan = Some(crate::source_registry::SportsSourcePlan::Hls {
+        url: "https://secret.example/live.m3u8".to_string(),
+        referer: None,
+    });
+    let result = super::commands::sanitize_match_sources(SportsMatchSources {
+        match_id: "match-live-1".to_string(),
+        state: "available".to_string(),
+        sources: vec![source],
+        checked_at: "2026-12-29T16:00:00Z".to_string(),
+    });
+    let sanitized = &result.sources[0];
+    assert!(crate::source_registry::is_canonical_opaque_id(
+        "ss_",
+        &sanitized.id
+    ));
+    assert!(!sanitized.id.contains("m-live"));
+    assert_eq!(sanitized.provider, "sports-source-2");
+    assert!(!sanitized.name.contains("evil.example"));
+    assert!(!sanitized
+        .health_reason
+        .as_deref()
+        .unwrap_or_default()
+        .contains("evil.example"));
+    assert_eq!(sanitized.link_url, None);
+    let json = serde_json::to_string(&result).unwrap();
+    assert!(!json.contains("secret.example"));
+    assert!(!json.contains("evil.example"));
+    let record = crate::source_registry::sports_source_lookup(&sanitized.id)
+        .expect("sanitized source must be registered");
+    assert_eq!(record.match_id, "match-live-1");
+    assert_eq!(record.internal_id, "m-live:footybite:abc");
+    assert_eq!(
+        record.plan,
+        Some(crate::source_registry::SportsSourcePlan::Hls {
+            url: "https://secret.example/live.m3u8".to_string(),
+            referer: None,
+        })
+    );
+}
+
+#[test]
+fn sports_open_lookup_rejects_red_source_mismatch_and_unknown_ids() {
+    let record = crate::source_registry::SportsSourceRecord {
+        match_id: "match-red".to_string(),
+        internal_id: "match-red:footybite:red".to_string(),
+        name: "Red".to_string(),
+        provider: "sports-source-2".to_string(),
+        quality_hint: None,
+        health: Some("red".to_string()),
+        health_reason: Some("not_found".to_string()),
+        plan: Some(crate::source_registry::SportsSourcePlan::Hls {
+            url: "https://secret.example/live.m3u8".to_string(),
+            referer: None,
+        }),
+    };
+    let red_id = crate::source_registry::register_sports_source(record);
+    let error = super::commands::lookup_sports_source_for_open("match-red", &red_id)
+        .expect_err("red source must fail clearly");
+    assert!(error.contains("source_unavailable"), "{error}");
+    assert!(error.contains("not_found"), "{error}");
+    assert!(!error.contains("secret.example"));
+
+    let green_record = crate::source_registry::SportsSourceRecord {
+        match_id: "match-green".to_string(),
+        internal_id: "match-green:footybite:green".to_string(),
+        name: "Green".to_string(),
+        provider: "sports-source-2".to_string(),
+        quality_hint: Some("HD".to_string()),
+        health: Some("green".to_string()),
+        health_reason: Some("stable_hd".to_string()),
+        plan: Some(crate::source_registry::SportsSourcePlan::Hls {
+            url: "https://secret.example/live.m3u8".to_string(),
+            referer: None,
+        }),
+    };
+    let green_id = crate::source_registry::register_sports_source(green_record.clone());
+    assert_eq!(
+        super::commands::lookup_sports_source_for_open("match-green", &green_id),
+        Ok(green_record)
+    );
+
+    let mismatch = super::commands::lookup_sports_source_for_open("match-other", &green_id)
+        .expect_err("source/match mismatch");
+    assert!(mismatch.contains("invalid_input"), "{mismatch}");
+    let malformed = super::commands::lookup_sports_source_for_open("match-green", "not-an-id")
+        .expect_err("malformed id");
+    assert!(malformed.contains("invalid_input"), "{malformed}");
+    let unknown = super::commands::lookup_sports_source_for_open(
+        "match-green",
+        "ss_ffffffffffffffffffffffff",
+    )
+    .expect_err("unknown id");
+    assert!(unknown.contains("source_unavailable"), "{unknown}");
+}
+
+#[tokio::test]
+async fn resolve_plan_fresh_refollows_page_and_rejects_dead_source() {
+    let page_url = "https://mirror.example/embed/abc";
+    let hls_url = "https://cdn.example/live/index.m3u8";
+    let transport = ScriptedTransport::new(&[(
+        page_url,
+        Reply::Ok(
+            200,
+            format!(
+                r#"<html><script>var src='{hls_url}';</script></html>"#
+            ),
+        ),
+    )]);
+    let plan = crate::source_registry::SportsSourcePlan::FollowPage {
+        url: page_url.to_string(),
+        referer: Some("https://mirror.example/watch".to_string()),
+    };
+    let resolved = super::sources::resolve_plan_fresh(&transport, &plan)
+        .await
+        .expect("fresh resolve");
+    assert_eq!(resolved.url, hls_url);
+    assert_eq!(resolved.referer.as_deref(), Some("https://mirror.example"));
+
+    let direct = crate::source_registry::SportsSourcePlan::Hls {
+        url: hls_url.to_string(),
+        referer: Some("https://ref.example".to_string()),
+    };
+    let resolved = super::sources::resolve_plan_fresh(&transport, &direct)
+        .await
+        .expect("direct hls plan");
+    assert_eq!(resolved.url, hls_url);
+    assert_eq!(resolved.referer.as_deref(), Some("https://ref.example"));
+
+    let dead = ScriptedTransport::new(&[]);
+    let missing = crate::source_registry::SportsSourcePlan::FollowPage {
+        url: page_url.to_string(),
+        referer: None,
+    };
+    let error = super::sources::resolve_plan_fresh(&dead, &missing)
+        .await
+        .expect_err("dead page must fail");
+    assert_eq!(error.code, ErrorCode::ProviderFailed);
+    assert!(!error.detail.contains(page_url));
 }
 
 // ---------------------------------------------------------------------------
