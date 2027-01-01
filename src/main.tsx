@@ -7,8 +7,16 @@ import { ErrorBoundary } from "./ui/ErrorBoundary";
 import { captureError, initLogger } from "./utils/errorLog";
 import { applyStoredTheme } from "./hooks/useTheme";
 import { applyStoredKeyboardNavigationMode } from "./utils/keyboardCardNavigationSetting";
+import { startDevPerformanceCleanup } from "./utils/devPerformanceCleanup";
 
 initLogger();
+
+// React 19 dev User Timing measures accumulate in Chromium until cleared
+// (see devPerformanceCleanup.ts). Dev-only; skipped under vitest so tests do
+// not leave a background timer running.
+if (import.meta.env.DEV && import.meta.env.MODE !== "test") {
+  startDevPerformanceCleanup();
+}
 
 // An AbortError is always thrown by an explicit controller.abort() or
 // AbortSignal.timeout(). We must NOT swallow the timeout case (that is a real
