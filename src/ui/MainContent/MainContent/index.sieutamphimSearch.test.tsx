@@ -9,7 +9,6 @@ import {
   render,
   screen,
   waitFor,
-  within,
 } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import en from "../../../locales/en/translation.json";
@@ -110,7 +109,9 @@ function opaqueId(label: string): string {
     a = Math.imul(a ^ label.charCodeAt(i), 16777619) >>> 0;
     b = Math.imul(b ^ label.charCodeAt(i), 223092871) >>> 0;
   }
-  return "vs2_" + (a.toString(16) + b.toString(16)).padStart(24, "0").slice(-24);
+  return (
+    "vs2_" + (a.toString(16) + b.toString(16)).padStart(24, "0").slice(-24)
+  );
 }
 function show(slug: string, title = slug): StpShowSummary {
   return {
@@ -262,7 +263,8 @@ describe("MainContent SieuTamPhim online search", () => {
     expect(await screen.findByTestId("stp-search-section")).toBeTruthy();
     expect(screen.getByTestId("stp-search-loading")).toBeTruthy();
     const section = screen.getByTestId("stp-search-section");
-    expect(within(section).getByText(en.stp.search.heading)).toBeTruthy();
+    expect(section.getAttribute("aria-label")).toBe(en.stp.search.heading);
+    expect(screen.queryByText(en.stp.search.heading)).toBeNull();
 
     await waitFor(() => {
       expect(mockedInvoke).toHaveBeenCalledWith(STP_SEARCH_SHOWS_COMMAND, {
@@ -318,7 +320,9 @@ describe("MainContent SieuTamPhim online search", () => {
       expect(stored?.updatedAt).toBeGreaterThan(0);
     });
     // Show scope stays unsynced so opening the folder triggers fetch_show.
-    expect(await db.stpSync.get([ACCOUNT, `show:${opaqueId("conan")}`])).toBeUndefined();
+    expect(
+      await db.stpSync.get([ACCOUNT, `show:${opaqueId("conan")}`]),
+    ).toBeUndefined();
   });
 
   it("renders STP results even when local search has no hits and hides the empty notice", async () => {
@@ -430,7 +434,9 @@ describe("MainContent SieuTamPhim online search", () => {
       });
       expect(screen.getByTestId("stp-search-loading")).toBeTruthy();
 
-      view.rerender(<MainContent {...makeProps({ currentFolderId: ROOT_ID })} />);
+      view.rerender(
+        <MainContent {...makeProps({ currentFolderId: ROOT_ID })} />,
+      );
       await waitFor(() => {
         expect(screen.queryByTestId("stp-search-section")).toBeNull();
       });
@@ -534,9 +540,9 @@ describe("MainContent SieuTamPhim online search", () => {
     const row = await screen.findByTestId("stp-search-row");
     expect(row.getAttribute("data-stp-slug")).toBe("conan");
     expect(row.textContent).toContain("Thám Tử Conan");
-    expect(
-      screen.getByTestId("stp-search-cover").getAttribute("src"),
-    ).toBe(stpCoverUrl(coverPath));
+    expect(screen.getByTestId("stp-search-cover").getAttribute("src")).toBe(
+      stpCoverUrl(coverPath),
+    );
     await new Promise((resolve) => setTimeout(resolve, 350));
     expect(searchInvokeCalls()).toEqual([]);
 

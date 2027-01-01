@@ -2,19 +2,30 @@ import { useEffect, useState } from "react";
 import { CircleAlert, Folder, LoaderCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { HhpandaSearchState } from "../../../hooks/useHhpandaSearch";
+import { usePinnedIds } from "../../../hooks/usePinnedIds";
 import type { HhpandaShowSummary } from "../../../utils/hhpandaApi";
-import { coverRetrySrc, FOLDER_COVER_MAX_RETRIES } from "../../../utils/coverRetry";
+import {
+  coverRetrySrc,
+  FOLDER_COVER_MAX_RETRIES,
+} from "../../../utils/coverRetry";
+import {
+  HHPANDA_ROOT_ID,
+  hhpandaShowFolderId,
+} from "../../../utils/hhpandaRoot";
 import {
   buildHhpandaCoverUrl,
   ensureHhpandaCoverCached,
 } from "../../../utils/hhpandaCovers";
+import { WebShowSearchRow } from "./WebShowSearchRow";
 
 function HhpandaSearchRow({
   show,
   onSelect,
+  isPinned,
 }: {
   show: HhpandaShowSummary;
   onSelect: (show: HhpandaShowSummary) => void;
+  isPinned: boolean;
 }) {
   const initialCoverPath = show.coverPath?.trim() ?? "";
   const [coverPath, setCoverPath] = useState(initialCoverPath);
@@ -47,48 +58,44 @@ function HhpandaSearchRow({
   const showCover = src !== null;
 
   return (
-    <button
-      type="button"
-      data-testid="hhpanda-search-row"
-      data-hhpanda-slug={show.slug}
-      aria-label={show.title}
+    <WebShowSearchRow
+      folderId={hhpandaShowFolderId(show.slug)}
       title={show.title}
-      onClick={() => {
+      sourceKind="hhpanda"
+      parentId={HHPANDA_ROOT_ID}
+      isPinned={isPinned}
+      onSelect={() => {
         onSelect(coverPath !== "" ? { ...show, coverPath } : show);
       }}
-      className="group w-full cursor-pointer rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/50"
+      testId="hhpanda-search-row"
+      dataAttributes={{ "data-hhpanda-slug": show.slug }}
     >
-      <div className="relative w-full rounded-xl p-3 transition-all duration-300 flex items-center gap-4 bg-[#F8F9FA] dark:bg-[#202124] hover:bg-gray-100 dark:hover:bg-[#2a2b2f] hover:shadow-md active:scale-[0.98] motion-reduce:transition-none">
-        {showCover ? (
-          <img
-            data-testid="hhpanda-search-cover"
-            src={src}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            onError={() => {
-              if (baseSrc !== null) {
-                setFailedCover({
-                  url: baseSrc,
-                  attempts: failedAttempts + 1,
-                });
-              }
-            }}
-            className="w-12 h-12 rounded-lg object-cover shrink-0 bg-gray-200 dark:bg-[#121212]"
-          />
-        ) : (
-          <div
-            className="relative w-12 h-12 rounded-lg flex items-center justify-center shrink-0 bg-amber-100 dark:bg-amber-900/30 text-amber-500"
-            aria-hidden="true"
-          >
-            <Folder className="w-6 h-6" fill="currentColor" />
-          </div>
-        )}
-        <span className="overflow-hidden flex-1 min-w-0 font-semibold text-[15px] transition-colors truncate leading-tight text-gray-800 dark:text-gray-200 group-hover:text-brand-text">
-          {show.title}
-        </span>
-      </div>
-    </button>
+      {showCover ? (
+        <img
+          data-testid="hhpanda-search-cover"
+          src={src}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onError={() => {
+            if (baseSrc !== null) {
+              setFailedCover({
+                url: baseSrc,
+                attempts: failedAttempts + 1,
+              });
+            }
+          }}
+          className="w-12 h-12 rounded-lg object-cover bg-gray-200 dark:bg-[#121212]"
+        />
+      ) : (
+        <div
+          className="w-12 h-12 rounded-lg flex items-center justify-center bg-amber-100 dark:bg-amber-900/30 text-amber-500"
+          aria-hidden="true"
+        >
+          <Folder className="w-6 h-6" fill="currentColor" />
+        </div>
+      )}
+    </WebShowSearchRow>
   );
 }
 
@@ -106,6 +113,7 @@ export function HhpandaSearchSection({
   onSelect: (show: HhpandaShowSummary) => void;
 }) {
   const { t } = useTranslation();
+  const pinnedIds = usePinnedIds();
   // Idle or a settled zero-hit search renders nothing; the app's normal
   // empty-search state owns that frame instead of a HHPanda box.
   if (
@@ -121,9 +129,6 @@ export function HhpandaSearchSection({
       aria-label={t("hhpanda.search.heading")}
       className="pb-3"
     >
-      <div className="pb-2 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-        {t("hhpanda.search.heading")}
-      </div>
       {state.status === "loading" ? (
         <div
           data-testid="hhpanda-search-loading"
@@ -145,7 +150,12 @@ export function HhpandaSearchSection({
       ) : (
         <div className="flex flex-col gap-2">
           {state.items.map((show) => (
-            <HhpandaSearchRow key={show.slug} show={show} onSelect={onSelect} />
+            <HhpandaSearchRow
+              key={show.slug}
+              show={show}
+              onSelect={onSelect}
+              isPinned={pinnedIds.has(hhpandaShowFolderId(show.slug))}
+            />
           ))}
         </div>
       )}

@@ -2,19 +2,27 @@ import { useEffect, useState } from "react";
 import { CircleAlert, Link, LoaderCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { StpSearchState } from "../../../hooks/useSieutamphimSearch";
-import { coverRetrySrc, FOLDER_COVER_MAX_RETRIES } from "../../../utils/coverRetry";
+import { usePinnedIds } from "../../../hooks/usePinnedIds";
+import {
+  coverRetrySrc,
+  FOLDER_COVER_MAX_RETRIES,
+} from "../../../utils/coverRetry";
 import type { StpShowSummary } from "../../../utils/sieutamphimApi";
 import {
   ensureStpCoverCached,
   stpCoverUrl,
 } from "../../../utils/sieutamphimCovers";
+import { STP_ROOT_ID, stpShowFolderId } from "../../../utils/sieutamphimRoot";
+import { WebShowSearchRow } from "./WebShowSearchRow";
 
 function SieutamphimSearchRow({
   show,
   onSelect,
+  isPinned,
 }: {
   show: StpShowSummary;
   onSelect: (show: StpShowSummary) => void;
+  isPinned: boolean;
 }) {
   const initialCoverPath = show.coverPath?.trim() ?? "";
   const [coverPath, setCoverPath] = useState(initialCoverPath);
@@ -49,49 +57,45 @@ function SieutamphimSearchRow({
       : null;
 
   return (
-    <button
-      type="button"
-      data-testid="stp-search-row"
-      data-stp-slug={show.slug}
-      aria-label={show.title}
+    <WebShowSearchRow
+      folderId={stpShowFolderId(show.slug)}
       title={show.title}
-      onClick={() => {
+      sourceKind="sieutamphim"
+      parentId={STP_ROOT_ID}
+      isPinned={isPinned}
+      onSelect={() => {
         onSelect(coverPath !== "" ? { ...show, coverPath } : show);
       }}
-      className="group w-full cursor-pointer rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/50"
+      testId="stp-search-row"
+      dataAttributes={{ "data-stp-slug": show.slug }}
     >
-      <div className="relative w-full rounded-xl p-3 transition-all duration-300 flex items-center gap-4 bg-[#F8F9FA] dark:bg-[#202124] hover:bg-gray-100 dark:hover:bg-[#2a2b2f] hover:shadow-md active:scale-[0.98] motion-reduce:transition-none">
-        {src !== null ? (
-          <img
-            data-testid="stp-search-cover"
-            src={src}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            onError={() => {
-              if (localUrl !== null) {
-                setFailedCover({
-                  url: localUrl,
-                  attempts: failedAttempts + 1,
-                });
-              }
-            }}
-            className="w-12 h-12 rounded-lg object-cover shrink-0 bg-gray-200 dark:bg-[#121212]"
-          />
-        ) : (
-          <div
-            data-testid="stp-search-placeholder"
-            className="relative w-12 h-12 rounded-lg flex items-center justify-center shrink-0 bg-amber-100 dark:bg-amber-900/30 text-amber-500"
-            aria-hidden="true"
-          >
-            <Link className="w-6 h-6" />
-          </div>
-        )}
-        <span className="overflow-hidden flex-1 min-w-0 font-semibold text-[15px] transition-colors truncate leading-tight text-gray-800 dark:text-gray-200 group-hover:text-brand-text">
-          {show.title}
-        </span>
-      </div>
-    </button>
+      {src !== null ? (
+        <img
+          data-testid="stp-search-cover"
+          src={src}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onError={() => {
+            if (localUrl !== null) {
+              setFailedCover({
+                url: localUrl,
+                attempts: failedAttempts + 1,
+              });
+            }
+          }}
+          className="w-12 h-12 rounded-lg object-cover bg-gray-200 dark:bg-[#121212]"
+        />
+      ) : (
+        <div
+          data-testid="stp-search-placeholder"
+          className="w-12 h-12 rounded-lg flex items-center justify-center bg-amber-100 dark:bg-amber-900/30 text-amber-500"
+          aria-hidden="true"
+        >
+          <Link className="w-6 h-6" />
+        </div>
+      )}
+    </WebShowSearchRow>
   );
 }
 
@@ -109,6 +113,7 @@ export function SieutamphimSearchSection({
   onSelect: (show: StpShowSummary) => void;
 }) {
   const { t } = useTranslation();
+  const pinnedIds = usePinnedIds();
   // Idle or a settled zero-hit search renders nothing; the app's normal
   // empty-search state owns that frame instead of an STP box.
   if (
@@ -124,9 +129,6 @@ export function SieutamphimSearchSection({
       aria-label={t("stp.search.heading")}
       className="pb-3"
     >
-      <div className="pb-2 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-        {t("stp.search.heading")}
-      </div>
       {state.status === "loading" ? (
         <div
           data-testid="stp-search-loading"
@@ -148,7 +150,12 @@ export function SieutamphimSearchSection({
       ) : (
         <div className="flex flex-col gap-2">
           {state.items.map((show) => (
-            <SieutamphimSearchRow key={show.slug} show={show} onSelect={onSelect} />
+            <SieutamphimSearchRow
+              key={show.slug}
+              show={show}
+              onSelect={onSelect}
+              isPinned={pinnedIds.has(stpShowFolderId(show.slug))}
+            />
           ))}
         </div>
       )}

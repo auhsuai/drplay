@@ -1,4 +1,4 @@
-﻿// @vitest-environment jsdom
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { HhpandaSearchSection } from "./HhpandaSearchSection";
 import type { HhpandaShowSummary } from "../../../utils/hhpandaApi";
@@ -13,6 +14,15 @@ import {
   buildHhpandaCoverUrl,
   ensureHhpandaCoverCached,
 } from "../../../utils/hhpandaCovers";
+import { hhpandaShowFolderId } from "../../../utils/hhpandaRoot";
+
+const pinMocks = vi.hoisted(() => ({
+  pinItem: vi.fn(),
+  unpinItem: vi.fn(),
+}));
+const pinnedMocks = vi.hoisted(() => ({
+  pinnedIds: new Set<string>(),
+}));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -31,6 +41,11 @@ vi.mock("../../../utils/hhpandaCovers", async (importOriginal) => {
   };
 });
 
+vi.mock("../../../utils/pins", () => pinMocks);
+vi.mock("../../../hooks/usePinnedIds", () => ({
+  usePinnedIds: () => pinnedMocks.pinnedIds,
+}));
+
 const mockedEnsure = vi.mocked(ensureHhpandaCoverCached);
 
 const SHOW_REMOTE: HhpandaShowSummary = {
@@ -48,6 +63,9 @@ const SHOW_LOCAL: HhpandaShowSummary = {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  pinnedMocks.pinnedIds.clear();
+  pinMocks.pinItem.mockReset();
+  pinMocks.unpinItem.mockReset();
 });
 
 describe("HhpandaSearchSection covers", () => {
@@ -123,5 +141,67 @@ describe("HhpandaSearchSection covers", () => {
         coverPath: "C:\\data\\hhpanda-covers\\van-tuong-chi-vuong.jpg",
       }),
     );
+  });
+});
+
+describe("HhpandaSearchSection row menu and pin", () => {
+  it("omits the web heading while keeping the section aria-label", () => {
+    render(
+      <HhpandaSearchSection
+        state={{ status: "success", items: [SHOW_LOCAL] }}
+        onSelect={() => {}}
+      />,
+    );
+    const section = screen.getByTestId("hhpanda-search-section");
+    expect(section.getAttribute("aria-label")).toBe("hhpanda.search.heading");
+    expect(screen.queryByText("hhpanda.search.heading")).toBeNull();
+  });
+
+  it("opens Skip segments + Pin on right-click and pins the show folder id", async () => {
+    pinMocks.pinItem.mockResolvedValue(true);
+    render(
+      <HhpandaSearchSection
+        state={{ status: "success", items: [SHOW_LOCAL] }}
+        onSelect={() => {}}
+      />,
+    );
+    const row = screen.getByTestId("hhpanda-search-row");
+    fireEvent.contextMenu(row, { clientX: 12, clientY: 24 });
+
+    const menu = await screen.findByRole("menu", undefined, { timeout: 5000 });
+    expect(
+      within(menu).getByRole("menuitem", {
+        name: "skip_segments.menu_open",
+      }),
+    ).toBeTruthy();
+    expect(
+      within(menu).queryByRole("menuitem", { name: "menu.select_multiple" }),
+    ).toBeNull();
+
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "pin_to_top" }));
+    expect(pinMocks.pinItem).toHaveBeenCalledWith(
+      hhpandaShowFolderId(SHOW_LOCAL.slug),
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
+  });
+
+  it("shows the pin badge and Unpin when the show folder is pinned", async () => {
+    pinnedMocks.pinnedIds.add(hhpandaShowFolderId(SHOW_LOCAL.slug));
+    render(
+      <HhpandaSearchSection
+        state={{ status: "success", items: [SHOW_LOCAL] }}
+        onSelect={() => {}}
+      />,
+    );
+    const row = screen.getByTestId("hhpanda-search-row");
+    expect(within(row).getByTestId("pin-badge")).toBeTruthy();
+
+    fireEvent.contextMenu(row);
+    const menu = await screen.findByRole("menu", undefined, { timeout: 5000 });
+    expect(
+      within(menu).getByRole("menuitem", { name: "unpin_from_top" }),
+    ).toBeTruthy();
   });
 });

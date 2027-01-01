@@ -9,7 +9,6 @@ import {
   render,
   screen,
   waitFor,
-  within,
 } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import en from "../../../locales/en/translation.json";
@@ -112,7 +111,9 @@ function opaqueId(label: string): string {
     a = Math.imul(a ^ label.charCodeAt(i), 16777619) >>> 0;
     b = Math.imul(b ^ label.charCodeAt(i), 223092871) >>> 0;
   }
-  return "vs1_" + (a.toString(16) + b.toString(16)).padStart(24, "0").slice(-24);
+  return (
+    "vs1_" + (a.toString(16) + b.toString(16)).padStart(24, "0").slice(-24)
+  );
 }
 function show(slug: string, title = slug): HhpandaShowSummary {
   return {
@@ -267,7 +268,8 @@ describe("MainContent HHPanda online search", () => {
     expect(await screen.findByTestId("hhpanda-search-section")).toBeTruthy();
     expect(screen.getByTestId("hhpanda-search-loading")).toBeTruthy();
     const section = screen.getByTestId("hhpanda-search-section");
-    expect(within(section).getByText(en.hhpanda.search.heading)).toBeTruthy();
+    expect(section.getAttribute("aria-label")).toBe(en.hhpanda.search.heading);
+    expect(screen.queryByText(en.hhpanda.search.heading)).toBeNull();
 
     await waitFor(() => {
       expect(mockedInvoke).toHaveBeenCalledWith(HHPANDA_SEARCH_SHOWS_COMMAND, {
@@ -320,7 +322,10 @@ describe("MainContent HHPanda online search", () => {
     );
 
     await waitFor(async () => {
-      const stored = await db.hhpandaShows.get([ACCOUNT, opaqueId("tien-nghich")]);
+      const stored = await db.hhpandaShows.get([
+        ACCOUNT,
+        opaqueId("tien-nghich"),
+      ]);
       expect(stored).toMatchObject({
         slug: opaqueId("tien-nghich"),
         title: "Tiên Nghịch",
