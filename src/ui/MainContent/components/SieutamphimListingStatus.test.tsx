@@ -57,21 +57,25 @@ describe("SieutamphimListingStatus body status", () => {
     expect(screen.queryByTestId("stp-listing-status")).toBeNull();
   });
 
-  it("shows refreshing and loading states", () => {
+  it("renders nothing while refreshing or loading", () => {
     mockedHook.mockReturnValue(state({ refreshing: true }));
-    const view = render(<SieutamphimListingStatus currentFolderId="sieutamphim" />);
-    expect(screen.getByTestId("stp-listing-status").textContent).toContain(
-      "stp.refreshing",
+    const view = render(
+      <SieutamphimListingStatus currentFolderId="sieutamphim" />,
     );
-    view.rerender(<SieutamphimListingStatus refresh={state({ loading: true })} />);
-    expect(screen.getByTestId("stp-listing-status").textContent).toContain(
-      "stp.loading",
+    expect(screen.queryByTestId("stp-listing-status")).toBeNull();
+    expect(screen.queryByText("stp.refreshing")).toBeNull();
+    view.rerender(
+      <SieutamphimListingStatus refresh={state({ loading: true })} />,
     );
+    expect(screen.queryByTestId("stp-listing-status")).toBeNull();
+    expect(screen.queryByText("stp.loading")).toBeNull();
   });
 
   it("shows a retryable error", () => {
     const retry = vi.fn();
-    render(<SieutamphimListingStatus refresh={state({ error: true, retry })} />);
+    render(
+      <SieutamphimListingStatus refresh={state({ error: true, retry })} />,
+    );
     expect(screen.getByText("stp.load_failed")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "common.retry" }));
     expect(retry).toHaveBeenCalledTimes(1);
@@ -121,9 +125,11 @@ describe("SieutamphimHeaderRefresh header control", () => {
         refresh={state({ refreshing: true, refreshNow })}
       />,
     );
-    expect(screen.getByTestId("stp-refresh-button").hasAttribute("disabled")).toBe(
-      true,
-    );
-    expect(screen.getByTestId("stp-refresh-button").querySelector(".animate-spin")).not.toBeNull();
+    expect(
+      screen.getByTestId("stp-refresh-button").hasAttribute("disabled"),
+    ).toBe(true);
+    expect(
+      screen.getByTestId("stp-refresh-button").querySelector(".animate-spin"),
+    ).not.toBeNull();
   });
 });

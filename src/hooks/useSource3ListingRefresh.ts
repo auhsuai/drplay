@@ -63,13 +63,19 @@ export function useSource3ListingRefresh(
   useEffect(() => {
     if (target === null || targetKey === null) return;
     let alive = true;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- effect is the refresh trigger for root/show folders
-    setState({ key: targetKey, loading: true, error: false, reason: null });
+    const onFetchStart = () => {
+      if (!alive) return;
+      setState({ key: targetKey, loading: true, error: false, reason: null });
+    };
     const work =
       target.kind === "shows"
-        ? ensureSource3ShowsFresh(accountId, { force: attempt > 0 })
+        ? ensureSource3ShowsFresh(accountId, {
+            force: attempt > 0,
+            onFetchStart,
+          })
         : ensureSource3ShowFresh(accountId, target.showId, {
             force: attempt > 0,
+            onFetchStart,
           });
     void work.then((result) => {
       if (!alive) return;
@@ -131,14 +137,10 @@ export function useSource3ListingRefresh(
 
   const sameKey = state.key === targetKey;
   const manualSame = manual.key === targetKey;
-  const reason = manualSame
-    ? manual.reason
-    : sameKey
-      ? state.reason
-      : null;
+  const reason = manualSame ? manual.reason : sameKey ? state.reason : null;
   return {
     active: target !== null,
-    loading: target !== null && (!sameKey || state.loading),
+    loading: target !== null && sameKey && state.loading,
     error: manualSame ? manual.error : sameKey && state.error,
     unopenable: reason === "unopenable",
     openFailed: reason === "open_failed",

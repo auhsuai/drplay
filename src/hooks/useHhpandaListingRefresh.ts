@@ -62,13 +62,19 @@ export function useHhpandaListingRefresh(
   useEffect(() => {
     if (target === null || targetKey === null) return;
     let alive = true;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the effect is the refresh trigger (same skeleton contract as other listing hooks)
-    setState({ key: targetKey, loading: true, error: false });
+    const onFetchStart = () => {
+      if (!alive) return;
+      setState({ key: targetKey, loading: true, error: false });
+    };
     const work =
       target.kind === "shows"
-        ? ensureHhpandaShowsFresh(accountId, { force: attempt > 0 })
+        ? ensureHhpandaShowsFresh(accountId, {
+            force: attempt > 0,
+            onFetchStart,
+          })
         : ensureHhpandaShowFresh(accountId, target.slug, {
             force: attempt > 0,
+            onFetchStart,
           });
     void work.then((result) => {
       if (!alive) return;
@@ -121,7 +127,7 @@ export function useHhpandaListingRefresh(
   const manualSame = manual.key === targetKey;
   return {
     active: target !== null,
-    loading: target !== null && (!sameKey || state.loading),
+    loading: target !== null && sameKey && state.loading,
     error: manualSame ? manual.error : sameKey && state.error,
     refreshing: target !== null && manualSame && manual.refreshing,
     retry,

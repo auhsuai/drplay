@@ -20,6 +20,8 @@ export interface HhpandaRefreshResult {
 export interface HhpandaRefreshOptions {
   force?: boolean | undefined;
   now?: number | undefined;
+  /** Called only when freshness checks decide a real fetch should start. */
+  onFetchStart?: (() => void) | undefined;
 }
 
 // One in-flight refresh per account+scope: repeated mounts/renders join the
@@ -93,6 +95,7 @@ export function ensureHhpandaShowsFresh(
       return { ok: true, fetched: false };
     }
     try {
+      options.onFetchStart?.();
       const shows = await hhpandaListShows();
       if (!isHhpandaGateEnabled()) return { ok: true, fetched: false };
       await saveHhpandaShows(accountId, shows);
@@ -129,6 +132,7 @@ export function ensureHhpandaShowFresh(
       return { ok: true, fetched: false };
     }
     try {
+      options.onFetchStart?.();
       const detail = await hhpandaFetchShow(slug);
       if (!isHhpandaGateEnabled()) return { ok: true, fetched: false };
       await saveHhpandaShow(accountId, detail);

@@ -24,6 +24,8 @@ export interface StpRefreshResult {
 export interface StpRefreshOptions {
   force?: boolean | undefined;
   now?: number | undefined;
+  /** Called only when freshness checks decide a real fetch should start. */
+  onFetchStart?: (() => void) | undefined;
 }
 
 // One in-flight refresh per account+scope: repeated mounts/renders join the
@@ -97,6 +99,7 @@ export function ensureStpShowsFresh(
       return { ok: true, fetched: false };
     }
     try {
+      options.onFetchStart?.();
       const shows = await sieutamphimListShows();
       if (!isHhpandaGateEnabled()) return { ok: true, fetched: false };
       await saveStpShows(accountId, shows);
@@ -147,6 +150,7 @@ export function ensureStpShowFresh(
       return { ok: true, fetched: false };
     }
     try {
+      options.onFetchStart?.();
       let detail;
       try {
         detail = await sieutamphimFetchShow(slug);
@@ -171,7 +175,10 @@ export function ensureStpShowFresh(
           detail = await sieutamphimFetchShow(slug);
         } catch (retryErr: unknown) {
           const retryKind = classifyError(retryErr);
-          if (retryKind === "unknown_show" || retryKind === "invalid_id_format") {
+          if (
+            retryKind === "unknown_show" ||
+            retryKind === "invalid_id_format"
+          ) {
             await markStpShowUnopenable(accountId, slug).catch(() => undefined);
           }
           if (retryKind === "invalid_id_format") {

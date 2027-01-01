@@ -24,6 +24,8 @@ export interface Source3RefreshResult {
 export interface Source3RefreshOptions {
   force?: boolean | undefined;
   now?: number | undefined;
+  /** Called only when freshness checks decide a real fetch should start. */
+  onFetchStart?: (() => void) | undefined;
 }
 
 const inFlight = new Map<string, Promise<Source3RefreshResult>>();
@@ -95,6 +97,7 @@ export function ensureSource3ShowsFresh(
       return { ok: true, fetched: false };
     }
     try {
+      options.onFetchStart?.();
       const shows = await source3ListShows();
       if (!isHhpandaGateEnabled()) return { ok: true, fetched: false };
       await saveSource3Shows(accountId, shows);
@@ -145,6 +148,7 @@ export function ensureSource3ShowFresh(
       return { ok: true, fetched: false };
     }
     try {
+      options.onFetchStart?.();
       let detail;
       try {
         detail = await source3FetchShow(showId);

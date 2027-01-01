@@ -99,9 +99,9 @@ describe("useSieutamphimListingRefresh manual refresh", () => {
 
     const view = renderHook(() => useSieutamphimListingRefresh(STP_ROOT_ID));
     await waitFor(() => {
-      expect(view.result.current.loading).toBe(false);
+      expect(listCalls).toBe(1);
     });
-    expect(listCalls).toBe(1);
+    expect(view.result.current.loading).toBe(false);
 
     act(() => {
       view.result.current.refreshNow();
@@ -118,9 +118,9 @@ describe("useSieutamphimListingRefresh manual refresh", () => {
     });
     expect(view.result.current.error).toBe(false);
     expect(listCalls).toBe(2);
-    expect(
-      (await listStpShows(ACCOUNT)).map((row) => row.slug).sort(),
-    ).toEqual(["a", "b"]);
+    expect((await listStpShows(ACCOUNT)).map((row) => row.slug).sort()).toEqual(
+      ["a", "b"],
+    );
     expect(
       mockedInvoke.mock.calls.some(
         ([cmd]) => cmd === "video_source_2_fetch_updates",
@@ -190,9 +190,9 @@ describe("useSieutamphimListingRefresh manual refresh", () => {
       useSieutamphimListingRefresh(stpShowFolderId(SHOW_ID)),
     );
     await waitFor(() => {
-      expect(view.result.current.loading).toBe(false);
+      expect(showCalls).toBe(1);
     });
-    expect(showCalls).toBe(1);
+    expect(view.result.current.loading).toBe(false);
 
     act(() => {
       view.result.current.refreshNow();

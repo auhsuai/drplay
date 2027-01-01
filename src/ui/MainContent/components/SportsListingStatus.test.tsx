@@ -41,30 +41,23 @@ describe("SportsListingStatus", () => {
     expect(screen.queryByTestId("sports-listing-status")).toBeNull();
   });
 
-  it("shows loading and refreshing states with a spinner", () => {
+  it("renders nothing while loading or refreshing", () => {
     const { rerender } = render(
       <SportsListingStatus refresh={state({ loading: true })} />,
     );
-    expect(
-      screen.getByTestId("sports-listing-status").textContent,
-    ).toContain("sports.loading");
+    expect(screen.queryByTestId("sports-listing-status")).toBeNull();
+    expect(screen.queryByText("sports.loading")).toBeNull();
     rerender(<SportsListingStatus refresh={state({ refreshing: true })} />);
-    expect(
-      screen.getByTestId("sports-listing-status").textContent,
-    ).toContain("sports.refreshing");
-    expect(
-      screen
-        .getByTestId("sports-listing-status")
-        .querySelector(".animate-spin"),
-    ).not.toBeNull();
+    expect(screen.queryByTestId("sports-listing-status")).toBeNull();
+    expect(screen.queryByText("sports.refreshing")).toBeNull();
   });
 
   it("shows the error state with a retry button", () => {
     const retry = vi.fn();
     render(<SportsListingStatus refresh={state({ error: true, retry })} />);
-    expect(
-      screen.getByTestId("sports-listing-status").textContent,
-    ).toContain("sports.load_failed");
+    expect(screen.getByTestId("sports-listing-status").textContent).toContain(
+      "sports.load_failed",
+    );
     fireEvent.click(screen.getByText("common.retry"));
     expect(retry).toHaveBeenCalledTimes(1);
   });

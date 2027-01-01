@@ -1,10 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useActiveAccountId } from "../utils/activeAccount";
 import { useSieutamphimGateEnabled } from "./useSieutamphimGateEnabled";
-import {
-  STP_ROOT_ID,
-  parseStpShowFolderId,
-} from "../utils/sieutamphimRoot";
+import { STP_ROOT_ID, parseStpShowFolderId } from "../utils/sieutamphimRoot";
 import {
   ensureStpShowFresh,
   ensureStpShowsFresh,
@@ -67,13 +64,19 @@ export function useSieutamphimListingRefresh(
   useEffect(() => {
     if (target === null || targetKey === null) return;
     let alive = true;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the effect is the refresh trigger (same skeleton contract as other listing hooks)
-    setState({ key: targetKey, loading: true, error: false, reason: null });
+    const onFetchStart = () => {
+      if (!alive) return;
+      setState({ key: targetKey, loading: true, error: false, reason: null });
+    };
     const work =
       target.kind === "shows"
-        ? ensureStpShowsFresh(accountId, { force: attempt > 0 })
+        ? ensureStpShowsFresh(accountId, {
+            force: attempt > 0,
+            onFetchStart,
+          })
         : ensureStpShowFresh(accountId, target.slug, {
             force: attempt > 0,
+            onFetchStart,
           });
     void work.then((result) => {
       if (!alive) return;
@@ -145,14 +148,10 @@ export function useSieutamphimListingRefresh(
 
   const sameKey = state.key === targetKey;
   const manualSame = manual.key === targetKey;
-  const reason = manualSame
-    ? manual.reason
-    : sameKey
-      ? state.reason
-      : null;
+  const reason = manualSame ? manual.reason : sameKey ? state.reason : null;
   return {
     active: target !== null,
-    loading: target !== null && (!sameKey || state.loading),
+    loading: target !== null && sameKey && state.loading,
     error: manualSame ? manual.error : sameKey && state.error,
     unopenable: reason === "unopenable",
     openFailed: reason === "open_failed",

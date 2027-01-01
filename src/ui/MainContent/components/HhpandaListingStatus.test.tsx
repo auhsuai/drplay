@@ -60,20 +60,15 @@ describe("HhpandaListingStatus body status", () => {
     expect(screen.queryByText("hhpanda.refreshing")).toBeNull();
   });
 
-  it("shows the refreshing message and spinner but no body refresh button", () => {
+  it("renders nothing while loading or refreshing", () => {
     mockedHook.mockReturnValue(state({ refreshing: true }));
-    render(<HhpandaListingStatus currentFolderId="hhpanda" />);
+    const view = render(<HhpandaListingStatus currentFolderId="hhpanda" />);
+    expect(screen.queryByTestId("hhpanda-listing-status")).toBeNull();
+    expect(screen.queryByText("hhpanda.refreshing")).toBeNull();
     expect(screen.queryByTestId("hhpanda-refresh-button")).toBeNull();
-    const status = screen.getByTestId("hhpanda-listing-status");
-    expect(status.textContent).toContain("hhpanda.refreshing");
-    expect(status.querySelector(".animate-spin")).not.toBeNull();
-  });
-
-  it("keeps the loading indicator without a body refresh button", () => {
-    mockedHook.mockReturnValue(state({ loading: true }));
-    render(<HhpandaListingStatus currentFolderId="hhpanda" />);
-    expect(screen.queryByTestId("hhpanda-refresh-button")).toBeNull();
-    expect(screen.getByText("hhpanda.loading")).toBeTruthy();
+    view.rerender(<HhpandaListingStatus refresh={state({ loading: true })} />);
+    expect(screen.queryByTestId("hhpanda-listing-status")).toBeNull();
+    expect(screen.queryByText("hhpanda.loading")).toBeNull();
   });
 
   it("keeps the retryable error state without a body refresh button", () => {
@@ -87,9 +82,9 @@ describe("HhpandaListingStatus body status", () => {
   });
 
   it("renders the supplied shared refresh state without connecting a second hook", () => {
-    render(<HhpandaListingStatus refresh={state({ refreshing: true })} />);
+    render(<HhpandaListingStatus refresh={state({ error: true })} />);
     expect(screen.getByTestId("hhpanda-listing-status").textContent).toContain(
-      "hhpanda.refreshing",
+      "hhpanda.load_failed",
     );
     expect(mockedHook).not.toHaveBeenCalled();
   });
