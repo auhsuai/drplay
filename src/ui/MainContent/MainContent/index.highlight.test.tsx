@@ -8,19 +8,30 @@ import {
   afterEach,
   type Mock,
 } from "vitest";
-import { render, cleanup, act, fireEvent } from "@testing-library/react";
+import {
+  render,
+  cleanup,
+  act,
+  fireEvent,
+  screen,
+} from "@testing-library/react";
 import { MainContent } from "./index";
 import type { DriveItem, Track } from "../../../types";
+import {
+  HIGHLIGHT_DURATION_MS,
+  LOCATE_LIST_SETTLE_MS,
+  LOCATE_ROW_WAIT_TIMEOUT_MS,
+} from "../hooks/useHighlightScroll";
+import { FLASH_DURATION_MS } from "../hooks/useHighlightFlash";
 
-// Phase B fix (2026-08-23): the highlight-scroll effect had no consume-once
-// latch keyed by highlightedFileId.ts, so every new filteredItems identity
-// inside the highlight window (search refreshes, Dexie writes) re-ran the
-// effect and re-yanked scrollToIndex(center). These tests pin:
-//   B2 — data churn with the SAME ts scrolls exactly once;
-//   pagination path — switching to the target page still scrolls exactly once
-//   (the latch is written at the moment scrollToIndex executes, never at
-//   effect entry, or Run 2 after the page commit would skip and lose it);
-//   new locate (fresh ts) scrolls again; guards stay no-ops.
+// Locate lifecycle (slice 4.2):
+//   - the target row must actually appear in filteredItems before any scroll;
+//   - the list must stay still for LOCATE_LIST_SETTLE_MS (debounced against
+//     background refresh re-ordering) before scroll + flash fire;
+//   - one locate = one smooth scrollToIndex (behavior:"smooth", align:"center"),
+//     consume-once latch keyed by highlightedFileId.ts;
+//   - the 30s wait timeout ends waiting cleanly (clears the highlight, no scroll);
+//   - the 1s flash starts after the scroll settles.
 // ITEMS_PER_PAGE is pinned to 5 through the module mock so the pagination math
 // is deterministic (the real value differs per platform: mobile single-page).
 
@@ -77,15 +88,18 @@ vi.mock("../components/SongCard", async () => {
     function StubSongCard({
       item,
       onPlay,
+      isHighlighted,
     }: {
       item: DriveItem;
       onPlay: (track: Track) => void;
+      isHighlighted?: boolean;
     }) {
       return (
         <button
           type="button"
           data-testid="song-card"
           data-item-id={item.id}
+          data-flash={isHighlighted === true ? "on" : "off"}
           onClick={() => {
             if (!item.trackInfo) return;
             onPlay(item.trackInfo);
@@ -100,7 +114,8 @@ vi.mock("../components/SongCard", async () => {
       prev.item.parentId === next.item.parentId &&
       prev.item.trackInfo?.id === next.item.trackInfo?.id &&
       prev.item.trackInfo?.queueItemId === next.item.trackInfo?.queueItemId &&
-      prev.item.size === next.item.size,
+      prev.item.size === next.item.size &&
+      prev.isHighlighted === next.isHighlighted,
   );
   return { SongCard: StubSongCard };
 });
@@ -187,11 +202,19 @@ function simulateDataChurn(
   );
 }
 
-// Must exceed SCROLL_HIGHLIGHT_DELAY_MS (50ms) so the fallback timer fires.
-const FALLBACK_DELAY_PROBE_MS = 60;
+function advance(ms: number): void {
+  act(() => {
+    vi.advanceTimersByTime(ms);
+  });
+}
 
-describe("MainContent highlight-scroll consume-once latch (Phase B fix 2026-08-23)", () => {
+function settleList(): void {
+  advance(LOCATE_LIST_SETTLE_MS);
+}
+
+describe("MainContent locate lifecycle: wait row, settle, smooth scroll, flash", () => {
   beforeEach(() => {
+    vi.useFakeTimers();
     virtualizerMock.mockImplementation(({ count }: { count: number }) => ({
       getVirtualItems: () =>
         Array.from({ length: count }, (_, i) => ({
@@ -214,24 +237,30 @@ describe("MainContent highlight-scroll consume-once latch (Phase B fix 2026-08-2
     vi.clearAllMocks();
   });
 
-  it("B2: scrolls once for a locate, then ignores data churn carrying the same ts (new filteredItems identities)", () => {
+  it("B2: waits for the list settle beat, smooth-scrolls once, then ignores data churn with the same ts", () => {
     const highlight = { id: "id1", ts: 1000, folderId: "root" };
-    useDriveExplorerMock.mockReturnValue(makeExplorerState(makeItems(3)));
     const { rerender } = render(
       <MainContent {...baseProps} highlightedFileId={highlight} />,
     );
 
+    // No hard scroll on the navigation render — the list gets its settle beat.
+    expect(scrollToIndexSpy).not.toHaveBeenCalled();
+    settleList();
     expect(scrollToIndexSpy).toHaveBeenCalledTimes(1);
-    expect(scrollToIndexSpy).toHaveBeenCalledWith(1, { align: "center" });
+    expect(scrollToIndexSpy).toHaveBeenCalledWith(1, {
+      align: "center",
+      behavior: "smooth",
+    });
 
     // Search refresh / Dexie write: brand-new array identities, same ts.
     simulateDataChurn(rerender, highlight);
     simulateDataChurn(rerender, highlight);
+    settleList();
 
     expect(scrollToIndexSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("pagination path: switching to the target page scrolls exactly once after the commit (latch written at scroll time, not at effect entry)", () => {
+  it("pagination path: switches to the target page first, then smooth-scrolls once inside that page", () => {
     const items12 = makeItems(12);
     const explorerPage1 = makeExplorerState(items12);
     useDriveExplorerMock.mockReturnValue(explorerPage1);
@@ -241,15 +270,17 @@ describe("MainContent highlight-scroll consume-once latch (Phase B fix 2026-08-2
       <MainContent {...baseProps} highlightedFileId={highlight} />,
     );
 
-    // Run 1: targetPage = floor(11 / 5) + 1 = 3 ≠ 1 — switch pages, schedule
-    // the fallback timer, and DO NOT scroll yet.
+    // Target row settles on page 3 (floor(11 / 5) + 1 ≠ 1): switch pages and
+    // DO NOT scroll while the old page is still on screen.
+    expect(explorerPage1.setCurrentPage).not.toHaveBeenCalled();
+    settleList();
     expect(explorerPage1.setCurrentPage).toHaveBeenCalledTimes(1);
     expect(explorerPage1.setCurrentPage).toHaveBeenCalledWith(3);
     expect(scrollToIndexSpy).not.toHaveBeenCalled();
 
     // The page commit lands (real hook flips currentPage and slices
-    // currentItems; filteredItems stays the FULL list). Its rerun cancels the
-    // pending timer and takes the same-page branch.
+    // currentItems; filteredItems stays the FULL list). Its rerun takes the
+    // same-page branch and scrolls smoothly once, for row 11 % 5 = 1.
     useDriveExplorerMock.mockReturnValue({
       ...makeExplorerState(items12),
       currentPage: 3,
@@ -262,20 +293,21 @@ describe("MainContent highlight-scroll consume-once latch (Phase B fix 2026-08-2
         onRefresh={vi.fn()}
       />,
     );
-
-    // Exactly one scroll, for row 11 % 5 = 1 of the committed page.
+    expect(scrollToIndexSpy).not.toHaveBeenCalled();
+    settleList();
     expect(scrollToIndexSpy).toHaveBeenCalledTimes(1);
     expect(scrollToIndexSpy).toHaveBeenNthCalledWith(1, 1, {
       align: "center",
+      behavior: "smooth",
     });
   });
 
   it("a NEW locate (fresh ts) scrolls again after the previous one was consumed", () => {
     const firstLocate = { id: "id1", ts: 1000, folderId: "root" };
-    useDriveExplorerMock.mockReturnValue(makeExplorerState(makeItems(3)));
     const { rerender } = render(
       <MainContent {...baseProps} highlightedFileId={firstLocate} />,
     );
+    settleList();
     expect(scrollToIndexSpy).toHaveBeenCalledTimes(1);
 
     const secondLocate = { id: "id2", ts: 2000, folderId: "root" };
@@ -286,15 +318,16 @@ describe("MainContent highlight-scroll consume-once latch (Phase B fix 2026-08-2
         onRefresh={vi.fn()}
       />,
     );
+    settleList();
 
     expect(scrollToIndexSpy).toHaveBeenCalledTimes(2);
     expect(scrollToIndexSpy).toHaveBeenNthCalledWith(2, 2, {
       align: "center",
+      behavior: "smooth",
     });
   });
 
-  it("slow-commit fallback: the 50ms timer scrolls once and later churn with the same ts cannot scroll again", () => {
-    vi.useFakeTimers();
+  it("never hard-scrolls the old page when the target page commit is slow: zero scrolls until the commit lands", () => {
     const items12 = makeItems(12);
     const explorerPage1 = makeExplorerState(items12);
     useDriveExplorerMock.mockReturnValue(explorerPage1);
@@ -303,26 +336,205 @@ describe("MainContent highlight-scroll consume-once latch (Phase B fix 2026-08-2
     const { rerender } = render(
       <MainContent {...baseProps} highlightedFileId={highlight} />,
     );
+    settleList();
+    expect(explorerPage1.setCurrentPage).toHaveBeenCalledWith(3);
     expect(scrollToIndexSpy).not.toHaveBeenCalled();
 
-    // No page-commit rerender arrives before the delay elapses — the
-    // fallback timer performs the scroll (and consumes the latch).
-    act(() => {
-      vi.advanceTimersByTime(FALLBACK_DELAY_PROBE_MS);
-    });
+    // No page commit arrives yet: repeated settle windows and churn still
+    // never scroll against the old page and never re-issue setCurrentPage.
+    simulateDataChurn(rerender, highlight, 12);
+    settleList();
+    settleList();
+    expect(explorerPage1.setCurrentPage).toHaveBeenCalledTimes(1);
+    expect(scrollToIndexSpy).not.toHaveBeenCalled();
+  });
+
+  it("row arriving late (after >5s from navigation) still scrolls and flashes", () => {
+    const clearHighlightedFile = vi.fn();
+    const highlight = { id: "id1", ts: 4000, folderId: "root" };
+    useDriveExplorerMock.mockReturnValue(makeExplorerState([]));
+    const { container, rerender } = render(
+      <MainContent
+        {...baseProps}
+        highlightedFileId={highlight}
+        clearHighlightedFile={clearHighlightedFile}
+      />,
+    );
+
+    advance(6000);
+    expect(scrollToIndexSpy).not.toHaveBeenCalled();
+    expect(clearHighlightedFile).not.toHaveBeenCalled();
+
+    // The web listing finally answers with the target row.
+    useDriveExplorerMock.mockReturnValue(makeExplorerState(makeItems(3)));
+    rerender(
+      <MainContent
+        {...baseProps}
+        highlightedFileId={highlight}
+        clearHighlightedFile={clearHighlightedFile}
+        onRefresh={vi.fn()}
+      />,
+    );
+    expect(scrollToIndexSpy).not.toHaveBeenCalled();
+    settleList();
     expect(scrollToIndexSpy).toHaveBeenCalledTimes(1);
-    expect(scrollToIndexSpy).toHaveBeenNthCalledWith(1, 1, {
+    expect(scrollToIndexSpy).toHaveBeenCalledWith(1, {
       align: "center",
+      behavior: "smooth",
     });
 
-    // Data churn after the fired scroll, same ts, SAME listing shape (id11
-    // still resolvable): no further scroll even across another fallback-delay
-    // window — the fired timer consumed the latch.
-    simulateDataChurn(rerender, highlight, 12);
-    act(() => {
-      vi.advanceTimersByTime(FALLBACK_DELAY_PROBE_MS);
-    });
+    const card = container.querySelector('[data-item-id="id1"]');
+    expect(card?.getAttribute("data-flash")).toBe("on");
+  });
+
+  it("flash starts only after the scroll settles and lasts ~1s", () => {
+    const highlight = { id: "id1", ts: 5000, folderId: "root" };
+    const { container } = render(
+      <MainContent {...baseProps} highlightedFileId={highlight} />,
+    );
+    const cardBefore = container.querySelector('[data-item-id="id1"]');
+    expect(cardBefore?.getAttribute("data-flash")).toBe("off");
+
+    advance(LOCATE_LIST_SETTLE_MS - 1);
+    expect(scrollToIndexSpy).not.toHaveBeenCalled();
+    expect(
+      container
+        .querySelector('[data-item-id="id1"]')
+        ?.getAttribute("data-flash"),
+    ).toBe("off");
+
+    advance(1);
     expect(scrollToIndexSpy).toHaveBeenCalledTimes(1);
+    expect(
+      container
+        .querySelector('[data-item-id="id1"]')
+        ?.getAttribute("data-flash"),
+    ).toBe("on");
+
+    advance(FLASH_DURATION_MS - 1);
+    expect(
+      container
+        .querySelector('[data-item-id="id1"]')
+        ?.getAttribute("data-flash"),
+    ).toBe("on");
+
+    advance(1);
+    expect(
+      container
+        .querySelector('[data-item-id="id1"]')
+        ?.getAttribute("data-flash"),
+    ).toBe("off");
+  });
+
+  it("background refresh re-ordering the list while waiting resets the settle beat and scrolls to the final index", () => {
+    const highlight = { id: "id1", ts: 6000, folderId: "root" };
+    const initial = makeItems(3);
+    useDriveExplorerMock.mockReturnValue(makeExplorerState(initial));
+    const { rerender } = render(
+      <MainContent {...baseProps} highlightedFileId={highlight} />,
+    );
+
+    advance(LOCATE_LIST_SETTLE_MS - 50);
+    expect(scrollToIndexSpy).not.toHaveBeenCalled();
+
+    // Background refresh reorders the list: id1 moves from index 1 to index 0.
+    const reordered = [
+      initial[1] as DriveItem,
+      initial[0] as DriveItem,
+      initial[2] as DriveItem,
+    ];
+    useDriveExplorerMock.mockReturnValue(makeExplorerState(reordered));
+    rerender(
+      <MainContent
+        {...baseProps}
+        highlightedFileId={highlight}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    // The old beat would fire now, but the churn reset it.
+    advance(LOCATE_LIST_SETTLE_MS - 50);
+    expect(scrollToIndexSpy).not.toHaveBeenCalled();
+
+    advance(50);
+    expect(scrollToIndexSpy).toHaveBeenCalledTimes(1);
+    expect(scrollToIndexSpy).toHaveBeenCalledWith(0, {
+      align: "center",
+      behavior: "smooth",
+    });
+  });
+
+  it("after locate: focuses the grid on the target row, sets active row/aria-activedescendant, selects it without entering selection mode", () => {
+    const setSelectedIds = vi.fn();
+    const setIsSelectionMode = vi.fn();
+    useDriveExplorerMock.mockReturnValue({
+      ...makeExplorerState(makeItems(3)),
+      setSelectedIds,
+      setIsSelectionMode,
+    });
+    const highlight = { id: "id1", ts: 7000, folderId: "root" };
+
+    render(<MainContent {...baseProps} highlightedFileId={highlight} />);
+    settleList();
+
+    const grid = screen.getByRole("grid");
+    expect(document.activeElement).toBe(grid);
+    expect(grid.getAttribute("aria-activedescendant")).toBe("song-row-1");
+    expect(setSelectedIds).toHaveBeenCalledTimes(1);
+    const selected = setSelectedIds.mock.calls[0]?.[0] as Set<string>;
+    expect([...selected]).toEqual(["id1"]);
+    expect(setIsSelectionMode).not.toHaveBeenCalled();
+  });
+
+  it("clears the highlight 5s after it lands on the row, never 5s after navigation alone", () => {
+    const clearHighlightedFile = vi.fn();
+    const highlight = { id: "id1", ts: 8000, folderId: "root" };
+    render(
+      <MainContent
+        {...baseProps}
+        highlightedFileId={highlight}
+        clearHighlightedFile={clearHighlightedFile}
+      />,
+    );
+
+    // Row is present but the countdown only starts once the locate lands.
+    settleList();
+    expect(clearHighlightedFile).not.toHaveBeenCalled();
+    advance(HIGHLIGHT_DURATION_MS - 1);
+    expect(clearHighlightedFile).not.toHaveBeenCalled();
+    advance(1);
+    expect(clearHighlightedFile).toHaveBeenCalledTimes(1);
+  });
+
+  it("wait timeout (30s): ends waiting cleanly by clearing the highlight, with no late scroll when the row arrives afterwards", () => {
+    const clearHighlightedFile = vi.fn();
+    const highlight = { id: "id1", ts: 9000, folderId: "root" };
+    useDriveExplorerMock.mockReturnValue(makeExplorerState([]));
+    const { rerender } = render(
+      <MainContent
+        {...baseProps}
+        highlightedFileId={highlight}
+        clearHighlightedFile={clearHighlightedFile}
+      />,
+    );
+
+    advance(LOCATE_ROW_WAIT_TIMEOUT_MS - 1);
+    expect(clearHighlightedFile).not.toHaveBeenCalled();
+    advance(1);
+    expect(clearHighlightedFile).toHaveBeenCalledTimes(1);
+
+    // A row arriving after the wait already timed out must not yank the list.
+    useDriveExplorerMock.mockReturnValue(makeExplorerState(makeItems(3)));
+    rerender(
+      <MainContent
+        {...baseProps}
+        highlightedFileId={highlight}
+        clearHighlightedFile={clearHighlightedFile}
+        onRefresh={vi.fn()}
+      />,
+    );
+    settleList();
+    expect(scrollToIndexSpy).not.toHaveBeenCalled();
   });
 
   it("stays a no-op when there is nothing to scroll to: null highlight, unknown id, empty items", () => {
@@ -336,9 +548,10 @@ describe("MainContent highlight-scroll consume-once latch (Phase B fix 2026-08-2
     const missingId = render(
       <MainContent
         {...baseProps}
-        highlightedFileId={{ id: "missing", ts: 4000, folderId: "root" }}
+        highlightedFileId={{ id: "missing", ts: 9100, folderId: "root" }}
       />,
     );
+    settleList();
     expect(scrollToIndexSpy).not.toHaveBeenCalled();
     missingId.unmount();
 
@@ -347,9 +560,10 @@ describe("MainContent highlight-scroll consume-once latch (Phase B fix 2026-08-2
     render(
       <MainContent
         {...baseProps}
-        highlightedFileId={{ id: "id1", ts: 5000, folderId: "root" }}
+        highlightedFileId={{ id: "id1", ts: 9200, folderId: "root" }}
       />,
     );
+    settleList();
     expect(scrollToIndexSpy).not.toHaveBeenCalled();
   });
 });
@@ -370,6 +584,8 @@ describe("MainContent scroll-to-top folder-awareness (B3 fix 2026-08-23)", () =>
   });
 
   afterEach(() => {
+    cleanup();
+    if (vi.isFakeTimers()) vi.useRealTimers();
     const proto = HTMLElement.prototype as unknown as { scrollTo?: unknown };
     delete proto.scrollTo;
   });
@@ -442,6 +658,7 @@ describe("MainContent scroll-to-top folder-awareness (B3 fix 2026-08-23)", () =>
   });
 
   it("UHS-1 fix: re-entry into the destination folder inside the highlight window scrolls the row again (latch is per folder visit)", () => {
+    vi.useFakeTimers();
     scrollToIndexSpy.mockClear();
     const highlight = { id: "id1", ts: 1000, folderId: "folder-z" };
 
@@ -452,7 +669,8 @@ describe("MainContent scroll-to-top folder-awareness (B3 fix 2026-08-23)", () =>
         highlightedFileId={highlight}
       />,
     );
-    // Locate lands in folder-z: one scroll, latch consumed.
+    // Locate lands in folder-z: one smooth scroll after the settle beat.
+    settleList();
     expect(scrollToIndexSpy).toHaveBeenCalledTimes(1);
 
     // Leave folder-z within the 5s window: the highlight no longer matches
@@ -474,6 +692,8 @@ describe("MainContent scroll-to-top folder-awareness (B3 fix 2026-08-23)", () =>
     );
     expect(scrollTopSpy).toHaveBeenCalledTimes(1);
     expect(scrollToIndexSpy).toHaveBeenCalledTimes(1);
+    settleList();
+    expect(scrollToIndexSpy).toHaveBeenCalledTimes(1);
 
     // Come back: the live destination highlight keeps scroll-top suppressed
     // AND the folder-change latch reset lets the row scroll run again,
@@ -487,6 +707,7 @@ describe("MainContent scroll-to-top folder-awareness (B3 fix 2026-08-23)", () =>
         onRefresh={vi.fn()}
       />,
     );
+    settleList();
     expect(scrollTopSpy).toHaveBeenCalledTimes(1);
     expect(scrollToIndexSpy).toHaveBeenCalledTimes(2);
   });
@@ -504,6 +725,7 @@ describe("MainContent play-context freshness (P2-03-1 fix)", () => {
   const highlight = { id: "missing", ts: 9000, folderId: "root" };
 
   beforeEach(() => {
+    vi.useFakeTimers();
     virtualizerMock.mockImplementation(({ count }: { count: number }) => ({
       getVirtualItems: () =>
         Array.from({ length: count }, (_, i) => ({
@@ -522,6 +744,7 @@ describe("MainContent play-context freshness (P2-03-1 fix)", () => {
 
   afterEach(() => {
     cleanup();
+    if (vi.isFakeTimers()) vi.useRealTimers();
     vi.clearAllMocks();
   });
 

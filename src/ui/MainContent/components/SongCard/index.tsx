@@ -140,7 +140,6 @@ export const SongCard = React.memo(
     const isFlashOn = useHighlightFlash({
       isHighlighted,
       highlightTrigger,
-      cardRef,
     });
     const keyboardCardNavEnabled = useKeyboardCardActivationEnabled();
     const [isContextMenuOpen, setIsContextMenuOpen] = useState(false);
@@ -214,7 +213,7 @@ export const SongCard = React.memo(
             className={
               needsLogin
                 ? `relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} active:scale-[0.98] w-full hover:shadow-md bg-[#F8F9FA] dark:bg-[#202124]`
-                : `relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} active:scale-[0.98] w-full hover:shadow-md ${cardStateClass(isFlashOn, isSelected, isCurrent)}`
+                : `relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} active:scale-[0.98] w-full hover:shadow-md ${cardStateClass(isFlashOn, isSelected, isCurrent)} ${isFlashOn ? "flash-highlight" : ""}`
             }
           >
             {/* Watch bar: "where the user last was in this file".

@@ -1,9 +1,23 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type Mock,
+} from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import { useLocateFile } from "./useLocateFile";
 import type { DriveFile } from "../db/db";
-import { TOKEN, CURRENT, FAKE_TIMERS_TOFAKE, locateAndWait, apiResp } from "./useLocateFile.testUtils";
+import {
+  TOKEN,
+  CURRENT,
+  FAKE_TIMERS_TOFAKE,
+  locateAndWait,
+  apiResp,
+} from "./useLocateFile.testUtils";
 const fetchWithAuthMock = vi.hoisted(() => vi.fn());
 const filesGetMock = vi.hoisted(() => vi.fn());
 const telegramTrackGetMock = vi.hoisted(() => vi.fn());
@@ -204,20 +218,23 @@ describe("useLocateFile — behavior contract", () => {
     expect(history.some((entry) => entry.id === "d1")).toBe(false);
   });
 
-  it("auto-clears the highlight after exactly 5000ms", async () => {
+  it("keeps the highlight until the list reports it landed and clearHighlightedFile runs (no navigation-time timer)", async () => {
     mockedFetch.mockResolvedValue(apiResp({ parents: [CURRENT] }));
     const { result } = mountLocate(TOKEN, CURRENT);
 
     await locateAndWait({ fileId: "hl" });
     expect(result.current.highlightedFileId?.id).toBe("hl");
 
+    // Slice 4.2: the highlight countdown starts when the target row appears in
+    // the listing, not when locate navigates. The list owns that timer and
+    // clears through this callback; useLocateFile itself never clears on time.
     act(() => {
-      vi.advanceTimersByTime(4999);
+      vi.advanceTimersByTime(60_000);
     });
     expect(result.current.highlightedFileId?.id).toBe("hl");
 
     act(() => {
-      vi.advanceTimersByTime(1);
+      result.current.clearHighlightedFile();
     });
     expect(result.current.highlightedFileId).toBeNull();
   });

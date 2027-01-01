@@ -8,11 +8,14 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ComponentProps, RefObject } from "react";
+import { createRef, type ComponentProps, type RefObject } from "react";
 import type { DriveItem } from "../../../types";
 import en from "../../../locales/en/translation.json";
 import viLocale from "../../../locales/vi/translation.json";
-import { VirtualizedSongList } from "./VirtualizedSongList";
+import {
+  VirtualizedSongList,
+  type VirtualizedSongListHandle,
+} from "./VirtualizedSongList";
 import {
   DEFAULT_LIST_COLUMNS_CONFIG,
   assignOptionalColumn,
@@ -151,7 +154,7 @@ function renderList(overrides: Partial<ListProps> = {}) {
     currentFolderId: "root",
     currentFolderName: "Root",
     folderHistory: [],
-    highlightedFileId: null,
+    flashTarget: null,
     currentTrackId: undefined,
     onRefresh: vi.fn(),
     isSelectionMode: false,
@@ -208,6 +211,16 @@ describe("VirtualizedSongList grid semantics (P2-03-2)", () => {
     expect(rowAt(0).getAttribute("aria-selected")).toBe("false");
   });
 
+  it("không selection mode: row đang phát và row được locate chọn (selectedIds) aria-selected=true", () => {
+    renderList({ selectedIds: new Set(["id1"]) });
+
+    expect(
+      screen.getByRole("grid").getAttribute("aria-multiselectable"),
+    ).toBeNull();
+    expect(rowAt(1).getAttribute("aria-selected")).toBe("true");
+    expect(rowAt(0).getAttribute("aria-selected")).toBe("false");
+  });
+
   it("selection mode: aria-multiselectable=true + aria-selected theo selectedIds", () => {
     renderList({ isSelectionMode: true, selectedIds: new Set(["id1"]) });
 
@@ -216,6 +229,19 @@ describe("VirtualizedSongList grid semantics (P2-03-2)", () => {
     );
     expect(rowAt(1).getAttribute("aria-selected")).toBe("true");
     expect(rowAt(0).getAttribute("aria-selected")).toBe("false");
+  });
+
+  it("focusRow đặt active row, focus grid và aria-activedescendant trỏ đúng row", () => {
+    const listRef = createRef<VirtualizedSongListHandle>();
+    renderList({ ref: listRef, items: makeItems(5) });
+
+    act(() => {
+      listRef.current?.focusRow(3);
+    });
+
+    const grid = screen.getByRole("grid");
+    expect(document.activeElement).toBe(grid);
+    expect(grid.getAttribute("aria-activedescendant")).toBe("song-row-3");
   });
 
   it("focus vào grid → active bắt đầu từ row đang phát", () => {

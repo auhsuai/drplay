@@ -12,7 +12,7 @@ import {
 describe("songCardModel", () => {
   it("cardStateClass follows flash > selected > playing > idle precedence", () => {
     expect(cardStateClass(true, true, true)).toBe(
-      "bg-white dark:bg-[#383a40] shadow-lg shadow-black/5",
+      "bg-brand-primary/20 dark:bg-brand-primary/30 shadow-lg shadow-black/5",
     );
     expect(cardStateClass(false, true, true)).toBe(
       `${ACCENT_CARD_TINT} ${ACCENT_CARD_TINT_HOVER}`,

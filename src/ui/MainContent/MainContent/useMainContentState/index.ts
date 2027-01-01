@@ -60,6 +60,7 @@ export interface MainContentProps {
   token: string | null;
   currentFolderId: string;
   highlightedFileId?: { id: string; ts: number; folderId: string } | null;
+  clearHighlightedFile?: (() => void) | undefined;
   onRefresh: () => void;
   onRemoveItem?: (id: string) => void;
   currentTrack?: Track | null;
@@ -85,6 +86,7 @@ export function useMainContentState({
   currentFolderId,
   token,
   highlightedFileId,
+  clearHighlightedFile,
   onRefresh,
   onRemoveItem,
   sortOption = "name_natural",
@@ -262,7 +264,7 @@ export function useMainContentState({
   // Virtualizer is now isolated inside VirtualizedSongList
   const virtualizedListRef = useRef<VirtualizedSongListHandle>(null);
 
-  useHighlightScroll({
+  const locateFlashTarget = useHighlightScroll({
     mainRef,
     virtualizedListRef,
     currentFolderId,
@@ -270,6 +272,8 @@ export function useMainContentState({
     filteredItems: explorer.filteredItems,
     currentPage: explorer.currentPage,
     setCurrentPage: explorer.setCurrentPage,
+    setSelectedIds: explorer.setSelectedIds,
+    clearHighlightedFile,
   });
 
   const handleNewFolderClick = (): void => {
@@ -414,6 +418,7 @@ export function useMainContentState({
     mainRef,
     searchInputRef,
     virtualizedListRef,
+    locateFlashTarget,
     showNewFolderModal,
     showBulkMoveScreen,
     showBulkCopyScreen,

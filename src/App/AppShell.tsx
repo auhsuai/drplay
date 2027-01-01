@@ -57,6 +57,7 @@ export function AppShell({ app, player, onTabChange }: AppShellProps) {
     retryConfigSync,
     isLoadingTracks,
     highlightedFileId,
+    clearHighlightedFile,
     theme,
     setTheme,
     currentTrack,
@@ -217,6 +218,7 @@ export function AppShell({ app, player, onTabChange }: AppShellProps) {
               currentFolderId={currentFolderId}
               onBreadcrumbClick={handleBreadcrumbClick}
               highlightedFileId={highlightedFileId}
+              clearHighlightedFile={clearHighlightedFile}
               sortOption={sortOption}
               setSortOption={setSortOption}
               theme={theme}

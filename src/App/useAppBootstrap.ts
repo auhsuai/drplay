@@ -225,7 +225,7 @@ export function useAppBootstrap() {
     });
   }, [setIsLoadingTracks]);
   // Locate File Logic
-  const { highlightedFileId } = useLocateFile(
+  const { highlightedFileId, clearHighlightedFile } = useLocateFile(
     accessToken,
     currentFolderId,
     setCurrentFolderId,
@@ -340,6 +340,7 @@ export function useAppBootstrap() {
     retryConfigSync,
     isLoadingTracks,
     highlightedFileId,
+    clearHighlightedFile,
     currentTrack,
     isPlaying,
     isDownloading,

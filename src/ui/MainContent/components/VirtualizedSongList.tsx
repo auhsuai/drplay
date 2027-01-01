@@ -46,6 +46,8 @@ const rowId = (index: number): string => `song-row-${String(index)}`;
 
 export type VirtualizedSongListHandle = {
   scrollToIndex: (index: number, options?: ScrollToOptions) => void;
+  /** Make the row the grid's active descendant and focus the grid on it. */
+  focusRow: (index: number) => void;
 };
 
 /** The list position a parent needs to put the user back after a remount. */
@@ -65,7 +67,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   currentFolderId,
   currentFolderName,
   folderHistory,
-  highlightedFileId,
+  flashTarget,
   currentTrackId,
   isPlaying,
   onRefresh,
@@ -102,8 +104,8 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   currentFolderId: string;
   currentFolderName: string;
   folderHistory: { id: string; name: string }[];
-  highlightedFileId:
-    { id: string; ts: number; folderId: string } | null | undefined;
+  /** Locate flash cue, enabled by the controller only after scroll settles. */
+  flashTarget?: { id: string; ts: number } | null | undefined;
   /** Id of the current track (row highlight), if any. */
   currentTrackId: string | undefined;
   /** True while that track is actually playing (vs paused). */
@@ -240,9 +242,27 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
     },
   });
 
+  const gridRef = React.useRef<HTMLDivElement | null>(null);
+  const virtualizerContainerRef: unknown = rowVirtualizer.containerRef;
+  const setGridElement = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      gridRef.current = node;
+      if (typeof virtualizerContainerRef === "function") {
+        (virtualizerContainerRef as (node: HTMLElement | null) => void)(node);
+      }
+    },
+    [virtualizerContainerRef],
+  );
+  const [activeIndex, setActiveIndex] = React.useState(-1);
+  const [containerFocused, setContainerFocused] = React.useState(false);
+
   React.useImperativeHandle(ref, () => ({
     scrollToIndex: (index, options) => {
       rowVirtualizer.scrollToIndex(index, options);
+    },
+    focusRow: (index) => {
+      setActiveIndex(index);
+      gridRef.current?.focus({ preventScroll: true });
     },
   }));
 
@@ -267,9 +287,6 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   // render window have no DOM node, so arrow navigation goes through the
   // virtualizer (scrollToIndex) instead of real focus — this is what makes
   // every row keyboard-reachable without dropping virtualization.
-  const [activeIndex, setActiveIndex] = React.useState(-1);
-  const [containerFocused, setContainerFocused] = React.useState(false);
-
   // The ring is the keyboard-navigation indicator only (App.css removes the
   // native outline). A click on the non-focusable padding gap between rows
   // focuses this container as the nearest focusable ancestor — no keyboard
@@ -399,7 +416,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
 
   return (
     <div
-      ref={rowVirtualizer.containerRef}
+      ref={setGridElement}
       role="grid"
       aria-label={t("drive.song_list")}
       aria-busy={ariaBusy ? "true" : undefined}
@@ -463,7 +480,8 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
             aria-selected={
               isSelectionMode
                 ? selectedIds.has(item.id)
-                : !!currentTrackId && item.trackInfo?.id === currentTrackId
+                : selectedIds.has(item.id) ||
+                  (!!currentTrackId && item.trackInfo?.id === currentTrackId)
             }
             onFocus={() => {
               setActiveIndex(virtualRow.index);
@@ -523,11 +541,9 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
                   currentFolderId={currentFolderId}
                   currentFolderName={currentFolderName}
                   folderHistory={folderHistory}
-                  isHighlighted={item.id === highlightedFileId?.id}
+                  isHighlighted={item.id === flashTarget?.id}
                   highlightTrigger={
-                    item.id === highlightedFileId?.id
-                      ? highlightedFileId.ts
-                      : undefined
+                    item.id === flashTarget?.id ? flashTarget.ts : undefined
                   }
                   isCurrent={
                     !!currentTrackId && item.trackInfo?.id === currentTrackId

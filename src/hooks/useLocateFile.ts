@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { db } from "../db/db";
 import { classifyDriveError } from "../utils/driveApi";
@@ -183,7 +183,6 @@ async function readSource3EpisodeServerKey(
 }
 
 const HISTORY_LIMIT = 20;
-const HIGHLIGHT_DURATION_MS = 5000;
 const DRIVE_ID_PREFIX = "drive_";
 const EVENT_LOCATE_FILE = "locate-file";
 
@@ -214,7 +213,11 @@ export function useLocateFile(
     folderId: string;
   } | null>(null);
   const locateInFlightRef = useRef(false);
-  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The locate highlight stays live until the list reports the row landed
+  // (then it clears after its post-landing duration or on row-wait timeout).
+  const clearHighlightedFile = useCallback(() => {
+    setHighlightedFileId(null);
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -251,20 +254,6 @@ export function useLocateFile(
       // Sports owns no Drive folder to locate into: ignore its synthetic ids
       // silently by design (the menu entry is hidden at the call sites too).
       if (isSportsSyntheticId(fileId)) return;
-      const clearHighlightTimer = () => {
-        if (highlightTimerRef.current !== null) {
-          clearTimeout(highlightTimerRef.current);
-          highlightTimerRef.current = null;
-        }
-      };
-
-      const scheduleHighlightClear = () => {
-        clearHighlightTimer();
-        highlightTimerRef.current = setTimeout(() => {
-          highlightTimerRef.current = null;
-          setHighlightedFileId(null);
-        }, HIGHLIGHT_DURATION_MS);
-      };
 
       // HHPanda ids are synthetic: never send them to Drive from locate.
       // They resolve inside the virtual HHPanda tree instead.
@@ -300,7 +289,6 @@ export function useLocateFile(
               ts: Date.now(),
               folderId: SOURCE3_ROOT_ID,
             });
-            scheduleHighlightClear();
             return;
           }
 
@@ -339,7 +327,6 @@ export function useLocateFile(
               ts: Date.now(),
               folderId: showFolderId,
             });
-            scheduleHighlightClear();
             return;
           }
 
@@ -387,7 +374,6 @@ export function useLocateFile(
               ts: Date.now(),
               folderId: showFolderId,
             });
-            scheduleHighlightClear();
             showInfoToast(t("source3.locate_server_missing"));
             return;
           }
@@ -412,7 +398,6 @@ export function useLocateFile(
             ts: Date.now(),
             folderId: serverFolderId,
           });
-          scheduleHighlightClear();
           return;
         }
         if (isStpSyntheticId(fileId)) {
@@ -465,7 +450,6 @@ export function useLocateFile(
               ts: Date.now(),
               folderId: showFolderId,
             });
-            scheduleHighlightClear();
             return;
           }
           if (parseStpShowFolderId(fileId) !== null) {
@@ -490,7 +474,6 @@ export function useLocateFile(
               ts: Date.now(),
               folderId: STP_ROOT_ID,
             });
-            scheduleHighlightClear();
             return;
           }
           return;
@@ -544,7 +527,6 @@ export function useLocateFile(
             ts: Date.now(),
             folderId: showFolderId,
           });
-          scheduleHighlightClear();
           return;
         }
         if (parseHhpandaShowFolderId(fileId) !== null) {
@@ -569,7 +551,6 @@ export function useLocateFile(
             ts: Date.now(),
             folderId: HHPANDA_ROOT_ID,
           });
-          scheduleHighlightClear();
           return;
         }
         return;
@@ -665,7 +646,6 @@ export function useLocateFile(
             ts: Date.now(),
             folderId: targetFolderId,
           });
-          scheduleHighlightClear();
           return;
         }
 
@@ -684,7 +664,6 @@ export function useLocateFile(
           ts: Date.now(),
           folderId: root.id,
         });
-        scheduleHighlightClear();
         return;
       }
 
@@ -874,7 +853,6 @@ export function useLocateFile(
             ts: Date.now(),
             folderId: parentId,
           });
-          scheduleHighlightClear();
           return;
         }
 
@@ -889,7 +867,6 @@ export function useLocateFile(
           ts: Date.now(),
           folderId: parentId,
         });
-        scheduleHighlightClear();
       } catch (err: unknown) {
         if (isCallerAborted(err)) return;
         void captureError({
@@ -924,17 +901,5 @@ export function useLocateFile(
     t,
   ]);
 
-  // Unmount-only: the highlight auto-clear timer must survive the deps-change
-  // cleanup above (navigation commits a new currentFolderId right after
-  // scheduleHighlightClear, and clearing it there would strand the highlight).
-  useEffect(() => {
-    return () => {
-      if (highlightTimerRef.current !== null) {
-        clearTimeout(highlightTimerRef.current);
-        highlightTimerRef.current = null;
-      }
-    };
-  }, []);
-
-  return { highlightedFileId };
+  return { highlightedFileId, clearHighlightedFile };
 }

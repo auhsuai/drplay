@@ -1,9 +1,25 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type Mock,
+} from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import { useLocateFile } from "./useLocateFile";
 import type { DriveFile } from "../db/db";
-import { TOKEN, CURRENT, FAKE_TIMERS_TOFAKE, fireLocate, flushAsyncWork, locateAndWait, apiResp } from "./useLocateFile.testUtils";
+import {
+  TOKEN,
+  CURRENT,
+  FAKE_TIMERS_TOFAKE,
+  fireLocate,
+  flushAsyncWork,
+  locateAndWait,
+  apiResp,
+} from "./useLocateFile.testUtils";
 const fetchWithAuthMock = vi.hoisted(() => vi.fn());
 const filesGetMock = vi.hoisted(() => vi.fn());
 const telegramTrackGetMock = vi.hoisted(() => vi.fn());
@@ -122,7 +138,7 @@ describe("useLocateFile — regressions", () => {
     expect(result.current.highlightedFileId?.id).toBe("fa");
   });
 
-  it("F3: a newer highlight survives the older locate's pending timer", async () => {
+  it("F3: a newer locate replaces the older highlight and is only cleared by the list callback", async () => {
     mockedFetch.mockResolvedValue(apiResp({ parents: [CURRENT] }));
     const { result } = mountLocate(TOKEN, CURRENT);
 
@@ -135,18 +151,19 @@ describe("useLocateFile — regressions", () => {
     await locateAndWait({ fileId: "fb" });
     expect(result.current.highlightedFileId?.id).toBe("fb");
 
+    // Slice 4.2: no navigation-time timer can clear the newer locate.
     act(() => {
-      vi.advanceTimersByTime(200);
+      vi.advanceTimersByTime(60_000);
     });
     expect(result.current.highlightedFileId?.id).toBe("fb");
 
     act(() => {
-      vi.advanceTimersByTime(4800);
+      result.current.clearHighlightedFile();
     });
     expect(result.current.highlightedFileId).toBeNull();
   });
 
-  it("clears a pending highlight timer on unmount without throwing", async () => {
+  it("unmounts cleanly after a locate (no leftover highlight timers)", async () => {
     mockedFetch.mockResolvedValue(apiResp({ parents: [CURRENT] }));
     const { result, unmount } = mountLocate(TOKEN, CURRENT);
 
@@ -156,12 +173,12 @@ describe("useLocateFile — regressions", () => {
     expect(() => {
       act(() => {
         unmount();
-        vi.advanceTimersByTime(6000);
+        vi.advanceTimersByTime(60_000);
       });
     }).not.toThrow();
   });
 
-  it("B13-1: keeps the auto-clear timer when currentFolderId changes after locate navigation", async () => {
+  it("B13-1: highlight survives the folder-change rerender and clears through the list callback", async () => {
     seedDb({
       fna: { id: "fna", name: "File NA", parentId: "parent-na" },
       "parent-na": { id: "parent-na", name: "Parent NA", parentId: "root" },
@@ -190,7 +207,12 @@ describe("useLocateFile — regressions", () => {
     utils.rerender({ token: TOKEN, folder: "parent-na" });
 
     act(() => {
-      vi.advanceTimersByTime(5000);
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(utils.result.current.highlightedFileId?.id).toBe("fna");
+
+    act(() => {
+      utils.result.current.clearHighlightedFile();
     });
     expect(utils.result.current.highlightedFileId).toBeNull();
   });

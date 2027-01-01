@@ -6,10 +6,11 @@ import {
 } from "../../hooks/useHighlightFlash";
 
 // Card state precedence mirrors the old nested ternary: flash overrides
-// everything (transient 400ms cue), then bulk-selection accent, then
+// everything (transient ~1s accent cue), then bulk-selection accent, then
 // now-playing, then the idle hover palette.
 const CARD_STATE_CLASSES = {
-  flash: "bg-white dark:bg-[#383a40] shadow-lg shadow-black/5",
+  flash:
+    "bg-brand-primary/20 dark:bg-brand-primary/30 shadow-lg shadow-black/5",
   selected: `${ACCENT_CARD_TINT} ${ACCENT_CARD_TINT_HOVER}`,
   playing: "bg-gray-100 dark:bg-[#2a2b2f] shadow-sm",
   idle: "bg-[#F8F9FA] dark:bg-[#202124] hover:bg-gray-100 dark:hover:bg-[#2a2b2f]",

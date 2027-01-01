@@ -66,6 +66,7 @@ interface TabContentRouterProps {
   currentFolderId: string;
   onBreadcrumbClick: (id: string, name: string, index: number) => void;
   highlightedFileId: { id: string; ts: number; folderId: string } | null;
+  clearHighlightedFile?: (() => void) | undefined;
   sortOption: string;
   setSortOption: (val: string) => void;
   theme: ThemeType;
@@ -113,6 +114,7 @@ export function TabContentRouter({
   currentFolderId,
   onBreadcrumbClick,
   highlightedFileId,
+  clearHighlightedFile,
   sortOption,
   setSortOption,
   theme,
@@ -232,6 +234,7 @@ export function TabContentRouter({
                 currentTrack={currentTrack}
                 isPlaying={isPlaying}
                 highlightedFileId={highlightedFileId}
+                clearHighlightedFile={clearHighlightedFile}
                 onRefresh={() => {
                   /* No-op, sync runs in background */
                 }}

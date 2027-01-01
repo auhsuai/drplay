@@ -130,6 +130,7 @@ interface MainContentBodyProps {
   folderHistory: { id: string; name: string }[];
   highlightedFileId?:
     { id: string; ts: number; folderId: string } | null | undefined;
+  flashTarget?: { id: string; ts: number } | null | undefined;
   currentTrack?: Track | null | undefined;
   isPlaying: boolean;
   sortOption: string;
@@ -183,6 +184,7 @@ export function MainContentBody({
   currentFolderName,
   folderHistory,
   highlightedFileId,
+  flashTarget,
   currentTrack,
   isPlaying,
   sortOption,
@@ -836,7 +838,7 @@ export function MainContentBody({
                       currentFolderId={currentFolderId}
                       currentFolderName={currentFolderName}
                       folderHistory={folderHistory}
-                      highlightedFileId={highlightedFileId}
+                      flashTarget={flashTarget}
                       currentTrackId={currentTrack?.id}
                       isPlaying={isPlaying}
                       onRefresh={onRefresh}

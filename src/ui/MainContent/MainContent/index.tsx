@@ -50,6 +50,7 @@ export const MainContent = React.memo(function MainContent(
     mainRef,
     searchInputRef,
     virtualizedListRef,
+    locateFlashTarget,
     showNewFolderModal,
     showBulkMoveScreen,
     showBulkCopyScreen,
@@ -254,6 +255,7 @@ export const MainContent = React.memo(function MainContent(
           currentFolderName={currentFolderName}
           folderHistory={folderHistory}
           highlightedFileId={highlightedFileId}
+          flashTarget={locateFlashTarget}
           currentTrack={currentTrack}
           isPlaying={isPlaying}
           sortOption={sortOption}
