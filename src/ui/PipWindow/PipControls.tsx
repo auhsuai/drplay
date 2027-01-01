@@ -17,6 +17,7 @@ import type { PipPlayhead } from "./pipPlayhead";
 import { PipSeekBar } from "../PipSeekBar";
 import { PipTimeDisplay } from "../PipTimeDisplay";
 import { PipVolumeSlider } from "../PipVolumeSlider";
+import { SportsLiveBadge } from "../components/SportsLiveBadge";
 
 /** Data that mirrors the published `pip-state` payload. Grouped so the chrome
  *  does not take a dozen flat booleans that all come from one object. */
@@ -29,6 +30,9 @@ export interface PipControlsMedia {
   isPlaying: boolean;
   isBuffering: boolean;
   isDownloading: boolean;
+  isLive?: boolean;
+  liveClock?: string | null;
+  liveStatus?: string | null;
 }
 
 /** Position plumbing: seek bar + the single merged time read-out. */
@@ -129,7 +133,7 @@ export function PipControls({
 }: PipControlsProps) {
   const { t } = useTranslation();
   const { title, hasTrack, hasError, hasEnded, isPlaying, isBuffering } = media;
-  const { isDownloading } = media;
+  const { isDownloading, isLive = false } = media;
   const { playhead, duration, buffered } = timeline;
   const { value: volumeLevel, isMuted } = volume;
 
@@ -226,18 +230,20 @@ export function PipControls({
           onPointerEnter={onChromeEnter}
           onPointerLeave={onChromeLeave}
         >
-          <button
-            type="button"
-            onClick={() => {
-              onAction("prev");
-            }}
-            disabled={!hasTrack}
-            aria-label={t("player.prev")}
-            title={t("player.prev")}
-            className={iconButtonClass}
-          >
-            <SkipBack className="h-5 w-5" />
-          </button>
+          {!isLive ? (
+            <button
+              type="button"
+              onClick={() => {
+                onAction("prev");
+              }}
+              disabled={!hasTrack}
+              aria-label={t("player.prev")}
+              title={t("player.prev")}
+              className={iconButtonClass}
+            >
+              <SkipBack className="h-5 w-5" />
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => {
@@ -266,18 +272,20 @@ export function PipControls({
               <Play className="ml-0.5 h-6 w-6" />
             )}
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              onAction("next");
-            }}
-            disabled={!hasTrack}
-            aria-label={t("player.next")}
-            title={t("player.next")}
-            className={iconButtonClass}
-          >
-            <SkipForward className="h-5 w-5" />
-          </button>
+          {!isLive ? (
+            <button
+              type="button"
+              onClick={() => {
+                onAction("next");
+              }}
+              disabled={!hasTrack}
+              aria-label={t("player.next")}
+              title={t("player.next")}
+              className={iconButtonClass}
+            >
+              <SkipForward className="h-5 w-5" />
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -339,7 +347,7 @@ export function PipControls({
         onPointerEnter={onChromeEnter}
         onPointerLeave={onChromeLeave}
       >
-        {!compact && (
+        {!compact && !isLive && (
           /* The full-screen seek bar, verbatim: same rail, same hover
              tooltip, same buffer segments. Its clocks are OFF because the
              row below owns the single `current / total` read-out â€” the
@@ -364,10 +372,28 @@ export function PipControls({
         >
           {/* Leading cell, where the fullscreen bar puts its time display:
               the merged read-out stays visible in BOTH layouts, so the
-              compact row does not lose the clock along with the seek bar. */}
-          <PipTimeDisplay playhead={playhead} duration={duration} />
+              compact row does not lose the clock along with the seek bar.
+              Live streams replace it with LIVE + match clock. */}
+          {isLive ? (
+            <SportsLiveBadge
+              tone="dark"
+              clock={media.liveClock}
+              matchStatus={media.liveStatus}
+              playbackStatus={
+                hasError
+                  ? null
+                  : isDownloading
+                    ? "connecting"
+                    : isBuffering
+                      ? "buffering"
+                      : null
+              }
+            />
+          ) : (
+            <PipTimeDisplay playhead={playhead} duration={duration} />
+          )}
 
-          {compact && (
+          {compact && !isLive && (
             <PipSeekBar
               playhead={playhead}
               duration={duration}

@@ -76,6 +76,18 @@ export type TrackSource3Meta = {
   subtitle?: string | undefined;
 };
 
+/** Live sports match metadata carried onto the synthetic playback track. */
+export type TrackSportsMeta = {
+  matchId: string;
+  sourceId: string;
+  sourceName: string;
+  leagueName: string;
+  homeTeam: string;
+  awayTeam: string;
+  status: string;
+  clock?: string | undefined;
+};
+
 export type Track = {
   id: string;
   title: string;
@@ -137,6 +149,8 @@ export type Track = {
   stp?: TrackStpMeta | undefined;
   /** Present on virtual Video source 3 episode items (Slice M3). */
   source3?: TrackSource3Meta | undefined;
+  /** Present on live sports stream tracks (Sports-C2). */
+  sports?: TrackSportsMeta | undefined;
   /** Legacy record could not be mapped to a Rust registry ID. */
   sourceUnavailable?: boolean | undefined;
   restoreTime?: number;

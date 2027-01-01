@@ -33,10 +33,12 @@ import { emitPlayerUi } from "../../../player/playerUiBus";
 import { isTelegramTrack } from "../../../utils/telegram";
 import { isHhpandaGateEnabled } from "../../../utils/hhpandaGate";
 import { isHhpandaTrack } from "../../../utils/hhpandaRoot";
+import { isSportsTrack } from "../../../utils/sportsRoot";
 import { PLAYER_SESSION_MODULE } from "./constants";
 import { resolveSessionStreamUrl } from "./resolveSessionStreamUrl";
 
 function isTrackRestorable(track: Track): boolean {
+  if (isSportsTrack(track)) return false;
   return !isHhpandaTrack(track) || isHhpandaGateEnabled();
 }
 

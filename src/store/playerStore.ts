@@ -12,6 +12,8 @@ import type { Track, PlayMode } from "../types";
 export interface PlayerErrorInfo {
   code: string;
   message: string;
+  /** Sports match the failed live playback belongs to, when known. */
+  sportsMatchId?: string | undefined;
 }
 
 interface PlayerState {

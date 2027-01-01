@@ -30,6 +30,13 @@ import { isAbortError, resolveNextTrack } from "./utils";
 import { isHhpandaTrack } from "../../utils/hhpandaRoot";
 import { isStpTrack } from "../../utils/sieutamphimRoot";
 import { isSource3Track } from "../../utils/source3Root";
+import { isSportsTrack } from "../../utils/sportsRoot";
+import {
+  resolveSportsPlaybackSource,
+  sportsPlaybackErrorCode,
+  sportsPlaybackMessageKey,
+  type SportsPlaybackSource,
+} from "../../utils/sportsPlayback";
 import {
   releaseSource3Playback,
   resolveSource3PlaybackSource,
@@ -220,7 +227,9 @@ export function usePlayerTrackPlayback(
     ) => {
       const isSource3 = isSource3Track(track);
       const isStp = !isSource3 && isStpTrack(track);
-      const isHhpanda = !isSource3 && !isStp && isHhpandaTrack(track);
+      const isSports = !isSource3 && !isStp && isSportsTrack(track);
+      const isHhpanda =
+        !isSource3 && !isStp && !isSports && isHhpandaTrack(track);
       const manifest = track.telegramManifest;
       const manifestTarget =
         manifest === undefined ? null : telegramManifestPlaybackTarget(track);
@@ -245,7 +254,16 @@ export function usePlayerTrackPlayback(
         isTelegram && !isTelegramManifest
           ? parseTelegramTrackId(track.id)
           : null;
-      if (!accessToken && !isTelegram && !isHhpanda && !isStp && !isSource3) return;
+      if (
+        !accessToken &&
+        !isTelegram &&
+        !isHhpanda &&
+        !isStp &&
+        !isSource3 &&
+        !isSports
+      ) {
+        return;
+      }
       if (isTelegram && !isTelegramManifest && telegramTarget === null) {
         showErrorToast(t("player.playback_failed"));
         return;
@@ -258,7 +276,8 @@ export function usePlayerTrackPlayback(
         !isNavigation &&
         !(isHhpanda && currentTrack.streamUrl === "") &&
         !(isStp && currentTrack.streamUrl === "") &&
-        !(isSource3 && currentTrack.streamUrl === "")
+        !(isSource3 && currentTrack.streamUrl === "") &&
+        !(isSports && currentTrack.streamUrl === "")
       ) {
         if (!usePlayerStore.getState().isPlaying) {
           commitIsPlaying("intent", true);
@@ -320,7 +339,7 @@ export function usePlayerTrackPlayback(
       // the user left off. Auto next/prev stays a plain advance (start at 0),
       // and the same-track branch above is the engine's own resume lane, so it
       // never reads or seeks a stored playhead.
-      const wantsResume = !isNavigation || resumeFromWatch;
+      const wantsResume = !isSports && (!isNavigation || resumeFromWatch);
 
       const intent = beginPlayIntent();
       const signal = intent.abortSignal;
@@ -346,7 +365,7 @@ export function usePlayerTrackPlayback(
       // sw.js comment on Chromium bug #1026867 / PIPELINE_ERROR_READ).
 
       const prefetchedUrl =
-        isTelegram || isHhpanda || isStp || isSource3
+        isTelegram || isHhpanda || isStp || isSource3 || isSports
           ? undefined
           : getPrefetchedStreamUrl(targetTrack.id);
 
@@ -356,6 +375,7 @@ export function usePlayerTrackPlayback(
         let hhpandaSource: HhpandaPlaybackSource | null = null;
         let stpSource: StpPlaybackSource | null = null;
         let source3Source: Source3PlaybackSource | null = null;
+        let sportsSource: SportsPlaybackSource | null = null;
         if (isTelegram && telegramTarget !== null) {
           telegramMetadata = await prepareTelegramTransfer(
             telegramTarget.peerId,
@@ -378,6 +398,41 @@ export function usePlayerTrackPlayback(
           markPlayback("token", { trackId: targetTrack.id });
         } else if (isTelegramManifest) {
           markPlayback("token", { trackId: targetTrack.id });
+        } else if (isSports) {
+          usePlayerStore.getState().setErrorInfo(null);
+          try {
+            sportsSource = await resolveSportsPlaybackSource(targetTrack, {
+              signal,
+            });
+          } catch (e: unknown) {
+            if (isAbortError(e)) {
+              finishPlaybackTimeline("aborted");
+              if (isCurrentAttempt(signal)) setIsDownloading(false);
+              return;
+            }
+            finishPlaybackTimeline("error");
+            void logUsePlayer(
+              "warn",
+              `sports-play-fail: ${sportsPlaybackErrorCode(e)}`,
+            );
+            const message = t(sportsPlaybackMessageKey(e));
+            usePlayerStore.getState().setErrorInfo({
+              code: "sports_stream_error",
+              message,
+              ...(targetTrack.sports?.matchId !== undefined
+                ? { sportsMatchId: targetTrack.sports.matchId }
+                : {}),
+            });
+            showErrorToast(message);
+            if (isCurrentAttempt(signal)) setIsDownloading(false);
+            return;
+          }
+          if (isAborted(signal)) {
+            finishPlaybackTimeline("aborted");
+            if (isCurrentAttempt(signal)) setIsDownloading(false);
+            return;
+          }
+          markPlayback("token", { trackId: targetTrack.id });
         } else if (isSource3) {
           try {
             source3Source = await resolveSource3PlaybackSource(targetTrack, {
@@ -390,10 +445,7 @@ export function usePlayerTrackPlayback(
               return;
             }
             finishPlaybackTimeline("error");
-            void logUsePlayer(
-              "warn",
-              `video-source-3-play-fail: ${errMsg(e)}`,
-            );
+            void logUsePlayer("warn", `video-source-3-play-fail: ${errMsg(e)}`);
             showErrorToast(t(source3PlaybackMessageKey(e)));
             if (isCurrentAttempt(signal)) setIsDownloading(false);
             return;
@@ -416,10 +468,7 @@ export function usePlayerTrackPlayback(
               return;
             }
             finishPlaybackTimeline("error");
-            void logUsePlayer(
-              "warn",
-              `video-source-2-play-fail: ${errMsg(e)}`,
-            );
+            void logUsePlayer("warn", `video-source-2-play-fail: ${errMsg(e)}`);
             showErrorToast(t(stpPlaybackMessageKey(e)));
             if (isCurrentAttempt(signal)) setIsDownloading(false);
             return;
@@ -497,32 +546,34 @@ export function usePlayerTrackPlayback(
         }
 
         const streamUrl =
-          source3Source !== null
-            ? source3Source.url
-            : stpSource !== null
-              ? stpSource.url
-              : hhpandaSource !== null
-                ? hhpandaSource.url
-              : manifestTarget !== null
-                ? (getPrefetchedStreamUrl(targetTrack.id) ??
-                  buildTelegramStreamMarker({
-                    peerId: manifestTarget.peerId,
-                    messageId: manifestTarget.messageId,
-                  }))
-                : isTelegram && telegramTarget !== null
-                  ? (getPrefetchedStreamUrl(targetTrack.id) ??
-                    buildTelegramStreamMarker(telegramTarget))
-                  : prefetchedUrl ||
-                    (targetTrack.resourceKey !== undefined
-                      ? buildStreamUrl(
-                          targetTrack.id,
-                          targetTrack.originalName,
-                          targetTrack.resourceKey,
-                        )
-                      : buildStreamUrl(
-                          targetTrack.id,
-                          targetTrack.originalName,
-                        ));
+          sportsSource !== null
+            ? sportsSource.url
+            : source3Source !== null
+              ? source3Source.url
+              : stpSource !== null
+                ? stpSource.url
+                : hhpandaSource !== null
+                  ? hhpandaSource.url
+                  : manifestTarget !== null
+                    ? (getPrefetchedStreamUrl(targetTrack.id) ??
+                      buildTelegramStreamMarker({
+                        peerId: manifestTarget.peerId,
+                        messageId: manifestTarget.messageId,
+                      }))
+                    : isTelegram && telegramTarget !== null
+                      ? (getPrefetchedStreamUrl(targetTrack.id) ??
+                        buildTelegramStreamMarker(telegramTarget))
+                      : prefetchedUrl ||
+                        (targetTrack.resourceKey !== undefined
+                          ? buildStreamUrl(
+                              targetTrack.id,
+                              targetTrack.originalName,
+                              targetTrack.resourceKey,
+                            )
+                          : buildStreamUrl(
+                              targetTrack.id,
+                              targetTrack.originalName,
+                            ));
         // R3.1a: this is the play intent's commit point — a superseded attempt
         // (newer user intent) or an epoch-invalidated one (delete/logout) must
         // not touch store/engine/recordPlay even if its token resolves late.
@@ -569,8 +620,9 @@ export function usePlayerTrackPlayback(
           // Session restore is a ONE-SHOT hint and stays the priority lane (a
           // restored session resumes exactly where it was parked); the stored
           // watch position is the fallback for every other user-initiated play.
-          const startTime =
-            consumeRestoreResume(committedTrack.id) ?? watchResume;
+          const startTime = isSports
+            ? undefined
+            : (consumeRestoreResume(committedTrack.id) ?? watchResume);
           void AudioController.getInstance().playTrack(
             committedTrack,
             startTime,
@@ -578,9 +630,11 @@ export function usePlayerTrackPlayback(
         });
         if (!committed) return;
 
-        recordPlay(targetTrack).catch((e: unknown) => {
-          void logUsePlayer("warn", `recordPlay-fail: ${errMsg(e)}`);
-        });
+        if (!isSports) {
+          recordPlay(targetTrack).catch((e: unknown) => {
+            void logUsePlayer("warn", `recordPlay-fail: ${errMsg(e)}`);
+          });
+        }
 
         // Why: FLAC metadata (1.5MB head + 64KB chunks + next-track
         // prefetch) races mpv's first bytes for Drive quota right when its
@@ -598,7 +652,16 @@ export function usePlayerTrackPlayback(
             // URL-set time, so the spinner/disabled play button actually cover
             // the window where the new track has produced no audio yet.
             setIsDownloading(false);
-            if (isTelegram || isHhpanda || isStp || isSource3 || !freshToken) return;
+            if (
+              isTelegram ||
+              isHhpanda ||
+              isStp ||
+              isSource3 ||
+              isSports ||
+              !freshToken
+            ) {
+              return;
+            }
             void (async () => {
               try {
                 const metadata = await getTrackMetadata(
@@ -691,18 +754,20 @@ export function usePlayerTrackPlayback(
         finishPlaybackTimeline("error");
         void logUsePlayer("error", `network-playback-error: ${errMsg(e)}`);
         showErrorToast(
-          isSource3
-            ? t(source3PlaybackMessageKey(e))
-            : isStp
-              ? t(stpPlaybackMessageKey(e))
-              : isHhpanda
-                ? t(hhpandaPlaybackMessageKey(e))
-                : isTelegram
-                  ? t("player.playback_failed")
-                  : t(
-                      "player.exception_toast",
-                      "An exception occurred! Open Developer Tools (Ctrl+Shift+I) for details.",
-                    ),
+          isSports
+            ? t(sportsPlaybackMessageKey(e))
+            : isSource3
+              ? t(source3PlaybackMessageKey(e))
+              : isStp
+                ? t(stpPlaybackMessageKey(e))
+                : isHhpanda
+                  ? t(hhpandaPlaybackMessageKey(e))
+                  : isTelegram
+                    ? t("player.playback_failed")
+                    : t(
+                        "player.exception_toast",
+                        "An exception occurred! Open Developer Tools (Ctrl+Shift+I) for details.",
+                      ),
         );
         setIsDownloading(false);
       } finally {

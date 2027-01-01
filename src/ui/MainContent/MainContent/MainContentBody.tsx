@@ -657,6 +657,7 @@ export function MainContentBody({
           key={sportsMatchDetailId}
           matchId={sportsMatchDetailId}
           fallbackName={currentFolderName}
+          onPlay={onPlay}
         />
       ) : (
         <>

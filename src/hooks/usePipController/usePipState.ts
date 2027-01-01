@@ -29,6 +29,7 @@ import {
   type PipChapterCache,
 } from "../pipStateReaders";
 import type { Track } from "../../types";
+import { isSportsTrack } from "../../utils/sportsRoot";
 
 /** Engine timeupdate throttle is ~200-250ms; publishing any slower than that
  *  leaves the PiP buffer fill lagging visibly behind the playhead. */
@@ -220,6 +221,10 @@ export function usePipState({
       );
     }
     durationPolicyRef.current = durationState;
+    const sportsMeta =
+      currentTrack !== null && isSportsTrack(currentTrack)
+        ? currentTrack.sports
+        : undefined;
     const payload: PipStatePayload = {
       title: currentTrack?.title ?? "",
       isPlaying,
@@ -240,6 +245,9 @@ export function usePipState({
       skipPrompt: skip.skipPrompt,
       canSkip: skip.canSkip,
       chapters: skip.chapters,
+      isLive: sportsMeta !== undefined,
+      liveClock: sportsMeta?.clock ?? null,
+      liveStatus: sportsMeta?.status ?? null,
     };
     try {
       void emitTo(PIP_WINDOW_LABEL, PIP_EVENTS.state, payload).catch(

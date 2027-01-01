@@ -172,6 +172,9 @@ export function PipWindowView() {
   const isBuffering = state.isBuffering === true;
   const isMuted = state.isMuted === true;
   const isDownloading = state.isDownloading === true;
+  const isLive = state.isLive === true;
+  const liveClock = state.liveClock ?? null;
+  const liveStatus = state.liveStatus ?? null;
   const volume = safeVolume(state.volume);
   // NO `currentTime` here: the playhead is not React state (see `PipPlayhead`).
   // It reaches the two leaves that display it through the channel, so a publish
@@ -357,9 +360,21 @@ export function PipWindowView() {
 
       <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-4 text-center">
         {hasError && (
-          <p className="max-w-xs rounded-lg bg-black/70 px-3 py-2 text-sm text-white/90">
-            {t("player.pip.playback_error")}
-          </p>
+          <div className="flex max-w-xs flex-col items-center gap-2 rounded-lg bg-black/70 px-3 py-2 text-center text-sm text-white/90">
+            <p>{t("player.pip.playback_error")}</p>
+            {isLive ? (
+              <button
+                type="button"
+                data-testid="pip-change-source"
+                onClick={() => {
+                  sendAction("changeSource");
+                }}
+                className="rounded-lg bg-brand-primary px-3 py-1 text-xs font-medium text-white hover:bg-brand-hover"
+              >
+                {t("sports.playback.change_source")}
+              </button>
+            ) : null}
+          </div>
         )}
         {!hasError && hasEnded && (
           <p className="max-w-xs rounded-lg bg-black/70 px-3 py-2 text-sm text-white/90">
@@ -401,6 +416,9 @@ export function PipWindowView() {
           isPlaying,
           isBuffering,
           isDownloading,
+          isLive,
+          liveClock,
+          liveStatus,
         }}
         timeline={{ playhead, duration, buffered }}
         volume={{ value: volume, isMuted }}

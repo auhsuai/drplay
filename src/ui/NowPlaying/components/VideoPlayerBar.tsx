@@ -7,6 +7,8 @@ import { TransportControls } from "../../PlayerBar/TransportControls";
 import { VolumeSlider } from "../../PlayerBar/VolumeSlider";
 import type { VideoMenuAnchor } from "../../../player/useVideoMenu";
 import type { ChromeHoverHandlers } from "../../../player/useFullscreenChrome";
+import { isSportsTrack } from "../../../utils/sportsRoot";
+import { SportsLiveBadge } from "../../components/SportsLiveBadge";
 import { VideoTimeDisplay } from "./VideoTimeDisplay";
 
 /** The sections the bar's buttons can open (a subset of the right-click menu). */
@@ -90,6 +92,18 @@ export function VideoPlayerBar({
   chromeHoverHandlers,
 }: VideoPlayerBarProps) {
   const { t } = useTranslation();
+  const liveMeta =
+    isSportsTrack(currentTrack) && currentTrack.sports !== undefined
+      ? currentTrack.sports
+      : null;
+  const isLive = liveMeta !== null;
+  const liveStatus = hasError
+    ? null
+    : isDownloading
+      ? "connecting"
+      : isBuffering
+        ? "buffering"
+        : null;
 
   // Mirrors the back/fullscreen buttons' language in NowPlayingView.
   const iconButtonClass =
@@ -136,12 +150,21 @@ export function VideoPlayerBar({
         onTogglePlay={onTogglePlay}
         onPrevTrack={onPrev}
         onNextTrack={onNext}
+        showSkipControls={!isLive}
         leading={
-          <VideoTimeDisplay
-            currentTrack={currentTrack}
-            audio={audio}
-            active={active}
-          />
+          liveMeta !== null ? (
+            <SportsLiveBadge
+              clock={liveMeta.clock}
+              matchStatus={liveMeta.status}
+              playbackStatus={liveStatus}
+            />
+          ) : (
+            <VideoTimeDisplay
+              currentTrack={currentTrack}
+              audio={audio}
+              active={active}
+            />
+          )
         }
       />
 
@@ -165,13 +188,15 @@ export function VideoPlayerBar({
           `VideoTimeDisplay` prints `current / total` next to the transport, so
           the rail's own two labels would repeat the same pair either side of it
           (the reported duplicate). Same choice the PiP bar makes. */}
-      <SeekBar
-        currentTrack={currentTrack}
-        audio={audio}
-        active={active}
-        variant="top"
-        showClocks={false}
-      />
+      {!isLive ? (
+        <SeekBar
+          currentTrack={currentTrack}
+          audio={audio}
+          active={active}
+          variant="top"
+          showClocks={false}
+        />
+      ) : null}
 
       <div className="shrink-0 flex items-center gap-1">
         {/* Default form of the shared slider: rail from the xl breakpoint up
@@ -204,21 +229,24 @@ export function VideoPlayerBar({
         {/* The ONE menu affordance on this bar. Slice 2 made it open the same
             DrPlay menu the video area's right-click opens; the anchor is the
             measured trigger rect, so the owner needs no knowledge of this
-            component's DOM. */}
-        <button
-          type="button"
-          aria-label={t("player.more")}
-          onClick={(e) => {
-            onOpenMenu?.("full", {
-              kind: "button",
-              rect: e.currentTarget.getBoundingClientRect(),
-              trigger: e.currentTarget,
-            });
-          }}
-          className={iconButtonClass}
-        >
-          <MoreVertical className="w-5 h-5" />
-        </button>
+            component's DOM. Live streams omit the menu (seek/queue/speed are
+            not meaningful for a live relay). */}
+        {!isLive ? (
+          <button
+            type="button"
+            aria-label={t("player.more")}
+            onClick={(e) => {
+              onOpenMenu?.("full", {
+                kind: "button",
+                rect: e.currentTarget.getBoundingClientRect(),
+                trigger: e.currentTarget,
+              });
+            }}
+            className={iconButtonClass}
+          >
+            <MoreVertical className="w-5 h-5" />
+          </button>
+        ) : null}
       </div>
     </div>
   );

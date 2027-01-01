@@ -1,0 +1,118 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AudioController } from "../../../lib/AudioController";
+import type { Track } from "../../../types";
+import en from "../../../locales/en/translation.json";
+
+vi.mock("react-i18next", () => {
+  const resolveKey = (key: string): string | undefined => {
+    let acc: unknown = en;
+    for (const part of key.split(".")) {
+      acc =
+        typeof acc === "object" && acc !== null
+          ? (acc as Record<string, unknown>)[part]
+          : undefined;
+    }
+    return typeof acc === "string" ? acc : undefined;
+  };
+  return {
+    useTranslation: () => ({
+      t: (key: string, fallback?: string) => resolveKey(key) ?? fallback ?? key,
+    }),
+  };
+});
+
+const audioMock = vi.hoisted(() => ({
+  on: vi.fn(() => () => {}),
+  getCurrentTime: vi.fn(() => 0),
+  getDuration: vi.fn(() => 0),
+  getCurrentTrackId: vi.fn<() => string | null>(() => null),
+  getVolume: vi.fn(() => 0.5),
+  isMuted: vi.fn(() => false),
+  toggleMute: vi.fn(() => false),
+  setVolume: vi.fn(),
+}));
+vi.mock("../../../lib/AudioController", () => ({
+  AudioController: { getInstance: () => audioMock },
+}));
+
+vi.mock("../../components/SeekBar", () => ({
+  SeekBar: () => <div data-testid="seekbar-stub" />,
+}));
+
+import { VideoPlayerBar } from "./VideoPlayerBar";
+
+const LIVE_TRACK: Track = {
+  id: "sports-src:m1:ss_abc",
+  title: "Real Madrid vs Arsenal",
+  artist: "Premier League · Alpha",
+  streamUrl: "http://127.0.0.1:45678/stream/cap-1/sports/sid-1/entry.m3u8",
+  source: "sports",
+  originalName: "Real Madrid vs Arsenal.mp4",
+  sports: {
+    matchId: "m1",
+    sourceId: "ss_abc",
+    sourceName: "Alpha",
+    leagueName: "Premier League",
+    homeTeam: "Real Madrid",
+    awayTeam: "Arsenal",
+    status: "live",
+    clock: "34'",
+  },
+};
+
+function baseProps(overrides: Record<string, unknown> = {}) {
+  return {
+    currentTrack: LIVE_TRACK,
+    isPlaying: true,
+    isBuffering: false,
+    isDownloading: false,
+    hasError: false,
+    onRetry: vi.fn(),
+    onTogglePlay: vi.fn(),
+    onNext: vi.fn(),
+    onPrev: vi.fn(),
+    audio: audioMock as unknown as AudioController,
+    isFullscreen: false,
+    onToggleFullscreen: vi.fn(),
+    onOpenMenu: vi.fn(),
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("VideoPlayerBar — live sports", () => {
+  it("shows LIVE + match clock and hides seekbar, time display and prev/next", () => {
+    render(<VideoPlayerBar {...baseProps()} />);
+
+    expect(screen.getByTestId("sports-live-badge")).toBeTruthy();
+    expect(screen.getByTestId("sports-live-clock").textContent).toBe("34'");
+    expect(screen.queryByTestId("seekbar-stub")).toBeNull();
+    expect(screen.queryByTestId("video-time-display")).toBeNull();
+    expect(screen.queryByRole("button", { name: en.player.prev })).toBeNull();
+    expect(screen.queryByRole("button", { name: en.player.next })).toBeNull();
+    expect(screen.getByRole("button", { name: en.player.pause })).toBeTruthy();
+  });
+
+  it("shows a clear connecting status while loading the stream", () => {
+    render(
+      <VideoPlayerBar
+        {...baseProps({ isPlaying: false, isDownloading: true })}
+      />,
+    );
+    expect(screen.getByTestId("sports-live-status").textContent).toBe(
+      en.sports.playback.connecting,
+    );
+  });
+
+  it("shows a clear buffering status while mpv waits for cache", () => {
+    render(<VideoPlayerBar {...baseProps({ isBuffering: true })} />);
+    expect(screen.getByTestId("sports-live-status").textContent).toBe(
+      en.sports.playback.buffering,
+    );
+  });
+});

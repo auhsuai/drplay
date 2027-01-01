@@ -1475,8 +1475,17 @@
       "unavailable": "No stream sources are available for this match.",
       "empty": "No stream sources found.",
       "not_open_yet": "Stream links aren't open yet — they usually open about 60 minutes before kickoff.",
-      "finished": "This match has finished — there are no live stream sources.",
-      "play_next_step": "Live playback will be available in the next step."
+      "finished": "This match has finished — there are no live stream sources."
+    },
+    "playback": {
+      "live": "LIVE",
+      "connecting": "Connecting…",
+      "buffering": "Buffering…",
+      "change_source": "Change source",
+      "gate_disabled": "Sports is turned off.",
+      "source_unavailable": "This stream source isn't available right now. Try another source.",
+      "network_error": "Network error while opening the stream. Try another source.",
+      "open_failed": "Couldn't open this stream. Try another source."
     }
   },
   "hhpanda_gate": {

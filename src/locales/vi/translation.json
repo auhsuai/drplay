@@ -1475,8 +1475,17 @@
       "unavailable": "Không có nguồn phát khả dụng cho trận này.",
       "empty": "Không tìm thấy nguồn phát nào.",
       "not_open_yet": "Trận chưa mở nguồn phát — link thường mở trước giờ bóng lăn khoảng 60 phút.",
-      "finished": "Trận đã kết thúc — không có nguồn phát trực tiếp.",
-      "play_next_step": "Phát trực tiếp sẽ có ở bước tiếp theo."
+      "finished": "Trận đã kết thúc — không có nguồn phát trực tiếp."
+    },
+    "playback": {
+      "live": "TRỰC TIẾP",
+      "connecting": "Đang kết nối…",
+      "buffering": "Đang đệm…",
+      "change_source": "Đổi nguồn",
+      "gate_disabled": "Thể thao đang tắt.",
+      "source_unavailable": "Nguồn phát này hiện không khả dụng. Hãy thử nguồn khác.",
+      "network_error": "Lỗi mạng khi mở nguồn phát. Hãy thử nguồn khác.",
+      "open_failed": "Không mở được nguồn phát này. Hãy thử nguồn khác."
     }
   },
   "hhpanda_gate": {

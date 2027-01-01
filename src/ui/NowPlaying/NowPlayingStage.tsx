@@ -15,6 +15,8 @@ import type { VideoMenuAnchor } from "../../player/useVideoMenu";
 import type { ChromeHoverHandlers } from "../../player/useFullscreenChrome";
 import type { NowPlayingViewModel } from "./useNowPlayingViewModel";
 import { STAGE_HOLE_CLIP_PATH } from "./components/videoHostHole";
+import { isSportsTrack } from "../../utils/sportsRoot";
+import { requestSportsChangeSource } from "../../utils/sportsPlayback";
 
 /**
  * S4: clips the player background layer to everything EXCEPT the native host
@@ -107,6 +109,9 @@ export function NowPlayingStage({
     handleManualNext,
     handleManualPrev,
   } = vm;
+  const isLiveSports = isSportsTrack(currentTrack);
+  const sportsMatchId =
+    currentTrack.sports?.matchId ?? errorInfo?.sportsMatchId;
 
   return (
     <main
@@ -134,7 +139,18 @@ export function NowPlayingStage({
           #content-area at z-50, i.e. BEHIND this z-[9999] overlay — the
           full-screen view renders the same banner inline so the error state
           stays visible (and the center button below becomes the retry). */}
-      <ErrorToast errorInfo={errorInfo} inline />
+      <ErrorToast
+        errorInfo={errorInfo}
+        inline
+        onChangeSource={
+          isLiveSports || errorInfo?.sportsMatchId !== undefined
+            ? () => {
+                requestSportsChangeSource(sportsMatchId);
+                onBack();
+              }
+            : undefined
+        }
+      />
 
       {/* Collapse chevron — BOTH surfaces. In fullscreen it follows
           useFullscreenChrome exactly like the floating bar (opacity +
@@ -205,8 +221,9 @@ export function NowPlayingStage({
               e.preventDefault();
               e.stopPropagation();
               // While PiP owns the surface there is no picture in this window,
-              // so a video menu anchored here would act on nothing.
-              if (isPipActive) return;
+              // so a video menu anchored here would act on nothing. Live
+              // streams also omit the seek/queue video menu.
+              if (isPipActive || isLiveSports) return;
               onOpenVideoMenuAt?.(e.clientX, e.clientY);
             }}
           >

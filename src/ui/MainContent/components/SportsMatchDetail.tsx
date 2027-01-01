@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CircleAlert, RefreshCw } from "lucide-react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useTranslation } from "react-i18next";
@@ -14,13 +14,17 @@ import {
   SPORTS_LED_CLASS,
   SPORTS_LED_LABEL_KEY,
 } from "../../../utils/sportsFormat";
-import { sportsSourceId } from "../../../utils/sportsRoot";
+import { SPORTS_ROOT_SOURCE, sportsSourceId } from "../../../utils/sportsRoot";
+import { SPORTS_CHANGE_SOURCE_EVENT } from "../../../utils/sportsPlayback";
 import {
   isSportsSourcesFetchable,
   resolveSportsSourceLed,
   sortSportsSources,
   type SportsStreamSource,
 } from "../../../utils/sportsSources";
+import { usePlayerStore } from "../../../store/playerStore";
+import type { Track } from "../../../types";
+import { playerErrorText } from "../../PlayerBar/ErrorToast";
 
 const EMPTY_SHAPE = { status: "upcoming", kickoff: 0 };
 
@@ -122,17 +126,20 @@ function SourceRow({
 }
 
 /**
- * Match detail (Sports-B2): match header + all playable sources with per-source
- * health LEDs, sorted green -> orange -> red -> unknown then name A->Z, plus
- * pre-live/unavailable notices. Selecting a source only highlights it and
- * shows a next-step notice; live playback arrives in Sports-C.
+ * Match detail (Sports-B2/C2): match header + all playable sources with
+ * per-source health LEDs, sorted green -> orange -> red -> unknown then name
+ * A->Z, plus pre-live/unavailable notices. Selecting a source starts live
+ * playback through the shared player; failures show an inline change-source
+ * action.
  */
 export function SportsMatchDetail({
   matchId,
   fallbackName,
+  onPlay,
 }: {
   matchId: string;
   fallbackName: string;
+  onPlay?: ((track: Track) => void) | undefined;
 }) {
   const { t } = useTranslation();
   const gateEnabled = useHhpandaGateEnabled();
@@ -151,11 +158,36 @@ export function SportsMatchDetail({
     eligible,
   );
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
-  const [showNextStep, setShowNextStep] = useState(false);
+  const errorInfo = usePlayerStore((state) => state.errorInfo);
+  const setErrorInfo = usePlayerStore((state) => state.setErrorInfo);
+  const sourceListRef = useRef<HTMLUListElement | null>(null);
   const sortedSources = useMemo(
     () => sortSportsSources(sourcesState.data?.sources ?? []),
     [sourcesState.data],
   );
+
+  const focusSourceList = () => {
+    const list = sourceListRef.current;
+    if (list === null) return;
+    list
+      .querySelector<HTMLButtonElement>(
+        'button[data-testid="sports-source-item"]',
+      )
+      ?.focus();
+  };
+
+  useEffect(() => {
+    const onChangeSource = (event: Event) => {
+      const detail = (event as CustomEvent<{ matchId: string | null }>).detail;
+      if (detail.matchId !== null && detail.matchId !== matchId) return;
+      setErrorInfo(null);
+      focusSourceList();
+    };
+    window.addEventListener(SPORTS_CHANGE_SOURCE_EVENT, onChangeSource);
+    return () => {
+      window.removeEventListener(SPORTS_CHANGE_SOURCE_EVENT, onChangeSource);
+    };
+  }, [matchId, setErrorInfo]);
 
   if (!gateEnabled) return null;
 
@@ -195,6 +227,13 @@ export function SportsMatchDetail({
     : `${row.homeTeam} vs ${row.awayTeam}`;
 
   const data = sourcesState.data;
+  const playError =
+    errorInfo !== null &&
+    (errorInfo.sportsMatchId === matchId ||
+      (errorInfo.code === "sports_stream_error" &&
+        errorInfo.sportsMatchId === undefined))
+      ? errorInfo
+      : null;
   let noticeMessage: string | null = null;
   if (!eligible) {
     noticeMessage =
@@ -286,6 +325,28 @@ export function SportsMatchDetail({
             </p>
           ) : null}
 
+          {playError !== null ? (
+            <p
+              data-testid="sports-play-error"
+              role="alert"
+              className="flex flex-wrap items-center gap-2 text-sm text-red-500 pb-3"
+            >
+              <CircleAlert className="w-4 h-4 shrink-0" aria-hidden />
+              <span>{playerErrorText(playError, t)}</span>
+              <button
+                type="button"
+                data-testid="sports-play-change-source"
+                onClick={() => {
+                  setErrorInfo(null);
+                  focusSourceList();
+                }}
+                className="px-3 py-1 bg-brand-primary hover:bg-brand-hover text-white rounded-lg text-xs font-medium transition-colors"
+              >
+                {t("sports.playback.change_source")}
+              </button>
+            </p>
+          ) : null}
+
           {noticeMessage !== null ? (
             <p
               data-testid="sports-sources-message"
@@ -298,6 +359,7 @@ export function SportsMatchDetail({
 
           {eligible && sortedSources.length > 0 && noticeMessage === null ? (
             <ul
+              ref={sourceListRef}
               data-testid="sports-source-list"
               className="flex flex-col gap-2 list-none p-0 m-0"
             >
@@ -309,22 +371,33 @@ export function SportsMatchDetail({
                   selected={selectedSourceId === source.id}
                   onSelect={(id) => {
                     setSelectedSourceId(id);
-                    setShowNextStep(true);
+                    const picked = sortedSources.find((item) => item.id === id);
+                    if (picked === undefined || onPlay === undefined) return;
+                    if (errorInfo !== null) setErrorInfo(null);
+                    onPlay({
+                      id: sportsSourceId(matchId, picked.id),
+                      title: row.title || fallbackName,
+                      artist: `${row.leagueName} · ${picked.name}`,
+                      streamUrl: "",
+                      source: SPORTS_ROOT_SOURCE,
+                      originalName: `${row.title || fallbackName}.mp4`,
+                      sports: {
+                        matchId,
+                        sourceId: picked.id,
+                        sourceName: picked.name,
+                        leagueName: row.leagueName,
+                        homeTeam: row.homeTeam,
+                        awayTeam: row.awayTeam,
+                        status: row.status,
+                        ...(row.clock !== undefined
+                          ? { clock: row.clock }
+                          : {}),
+                      },
+                    });
                   }}
                 />
               ))}
             </ul>
-          ) : null}
-
-          {showNextStep && selectedSourceId !== null ? (
-            <p
-              data-testid="sports-source-notice"
-              role="status"
-              aria-live="polite"
-              className="mt-2 text-xs text-gray-500 dark:text-gray-400"
-            >
-              {t("sports.sources.play_next_step")}
-            </p>
           ) : null}
         </SkeletonTransition>
       </div>

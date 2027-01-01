@@ -12,6 +12,7 @@ import { telegramManifestPlaybackTarget } from "../../utils/telegramManifest";
 import { isHhpandaTrack } from "../../utils/hhpandaRoot";
 import { isStpTrack } from "../../utils/sieutamphimRoot";
 import { isSource3Track } from "../../utils/source3Root";
+import { isSportsTrack } from "../../utils/sportsRoot";
 import { PROXY_ORIGIN, STREAM_PATH } from "./constants";
 
 /** Single source of truth for a track's local stream-proxy URL.
@@ -78,11 +79,15 @@ export function buildTrackProxyStreamUrl(
     hhpanda?: Track["hhpanda"];
     stp?: Track["stp"];
     source3?: Track["source3"];
+    sports?: Track["sports"];
     streamUrl?: string | undefined;
   },
   port: number,
   capability: string,
 ): string {
+  // Live sports streams are relayed by the sports/ route session opened by
+  // `sports_open_stream`; its URL is already the final localhost URL.
+  if (isSportsTrack(track)) return track.streamUrl ?? "";
   // Video source 3 streams are relayed by the v3/ route session opened by
   // `video_source_3_open_stream`; its URL is already the final localhost URL.
   if (isSource3Track(track)) return track.streamUrl ?? "";

@@ -16,8 +16,10 @@ import { db } from "../../../db/db";
 import type { SportsFixtureRow } from "../../../db/types";
 import en from "../../../locales/en/translation.json";
 import { useAuthStore } from "../../../store/authStore";
+import { usePlayerStore } from "../../../store/playerStore";
 import { setHhpandaGateEnabled } from "../../../utils/hhpandaGate";
 import { __resetSportsMatchSourcesForTests } from "../../../hooks/useSportsMatchSources";
+import type { Track } from "../../../types";
 import { SportsMatchDetail } from "./SportsMatchDetail";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -99,6 +101,7 @@ beforeEach(async () => {
   await Dexie.delete(DB_NAME);
   localStorage.clear();
   __resetSportsMatchSourcesForTests();
+  usePlayerStore.setState({ errorInfo: null });
   setHhpandaGateEnabled(true);
   await putFixture(fixture());
   act(() => {
@@ -112,6 +115,7 @@ afterEach(async () => {
   await Dexie.delete(DB_NAME);
   localStorage.clear();
   __resetSportsMatchSourcesForTests();
+  usePlayerStore.setState({ errorInfo: null });
   setHhpandaGateEnabled(false);
   useAuthStore.setState({ activeAccountId: null });
 });
@@ -174,11 +178,18 @@ describe("SportsMatchDetail multi-source list", () => {
     expect(mockedInvoke).toHaveBeenCalledTimes(1);
   });
 
-  it("selects a source safely with highlight + next-step notice and no playback/Drive call", async () => {
+  it("clicking a source starts live playback with a sports track and no next-step notice", async () => {
     mockedInvoke.mockResolvedValue(
       sourcesPayload([source("g1", "Alpha", "green", { qualityHint: "HD" })]),
     );
-    render(<SportsMatchDetail matchId="live1" fallbackName="Fallback" />);
+    const onPlay = vi.fn<(track: Track) => void>();
+    render(
+      <SportsMatchDetail
+        matchId="live1"
+        fallbackName="Fallback"
+        onPlay={onPlay}
+      />,
+    );
     await waitFor(() => {
       expect(screen.getByTestId("sports-source-item")).toBeInTheDocument();
     });
@@ -186,11 +197,48 @@ describe("SportsMatchDetail multi-source list", () => {
     expect(item.getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(item);
     expect(item.getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByTestId("sports-source-notice").textContent).toBe(
-      en.sports.sources.play_next_step,
-    );
+    expect(screen.queryByTestId("sports-source-notice")).toBeNull();
     expect(item.className).toContain("ring-brand-primary");
     expect(mockedInvoke).toHaveBeenCalledTimes(1);
+    expect(onPlay).toHaveBeenCalledTimes(1);
+    expect(onPlay.mock.calls[0]?.[0]).toMatchObject({
+      id: "sports-src:live1:g1",
+      source: "sports",
+      title: "Real Madrid vs Arsenal",
+      originalName: "Real Madrid vs Arsenal.mp4",
+      sports: {
+        matchId: "live1",
+        sourceId: "g1",
+        sourceName: "Alpha",
+        leagueName: "Premier League",
+        homeTeam: "Real Madrid",
+        awayTeam: "Arsenal",
+        status: "live",
+        clock: "34'",
+      },
+    });
+  });
+
+  it("shows a play error for this match with a change-source action that clears the error", async () => {
+    mockedInvoke.mockResolvedValue(
+      sourcesPayload([source("g1", "Alpha", "green")]),
+    );
+    usePlayerStore.setState({
+      errorInfo: {
+        code: "sports_stream_error",
+        message: en.sports.playback.source_unavailable,
+        sportsMatchId: "live1",
+      },
+    });
+    render(<SportsMatchDetail matchId="live1" fallbackName="Fallback" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-play-error")).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("sports-play-error").textContent).toContain(
+      en.sports.playback.source_unavailable,
+    );
+    fireEvent.click(screen.getByTestId("sports-play-change-source"));
+    expect(usePlayerStore.getState().errorInfo).toBeNull();
   });
 
   it("renders pre_live and unavailable/empty states without fabricating sources", async () => {
