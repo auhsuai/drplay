@@ -98,6 +98,22 @@ export function rootSource(root: RootFolder): RootSource {
   return root.source ?? "google";
 }
 
+export type RootSourceCategory = "google" | "telegram" | "link" | "sports";
+
+const ROOT_SOURCE_CATEGORY: Record<RootSource, RootSourceCategory> = {
+  google: "google",
+  telegram: "telegram",
+  shared: "google",
+  hhpanda: "link",
+  sieutamphim: "link",
+  source3: "link",
+  sports: "sports",
+};
+
+export function rootSourceCategory(source: RootSource): RootSourceCategory {
+  return ROOT_SOURCE_CATEGORY[source];
+}
+
 // Runtime validation is mandatory here: the value comes from localStorage or
 // an untyped remote JSON payload, so the TypeScript type proves nothing.
 // Normalizes id/name by trimming, preserves valid optional source/resourceKey/

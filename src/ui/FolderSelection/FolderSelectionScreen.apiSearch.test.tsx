@@ -1,13 +1,26 @@
 // @vitest-environment jsdom
 import "fake-indexeddb/auto";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FolderSelectionScreen } from "./FolderSelectionScreen";
 import en from "../../locales/en/translation.json";
 import { ROOT_FOLDER_ID } from "../../utils/driveConstants";
 import { USER_EMAIL_KEY } from "../../utils/storageKeys";
 import { db } from "../../db/db";
-import { fixtureState, installListFolderChildrenMock, installSearchFoldersMock, deferredCallAt, renderScreen } from "./FolderSelectionScreen.testUtils";
+import {
+  fixtureState,
+  installListFolderChildrenMock,
+  installSearchFoldersMock,
+  deferredCallAt,
+  renderScreen,
+} from "./FolderSelectionScreen.testUtils";
 
 vi.mock("react-i18next", () => {
   // Resolve keys against the real en resources so assertions read the
@@ -115,7 +128,7 @@ describe("FolderSelectionScreen API search gating", () => {
 
     expect(screen.getByText("ABC Local")).not.toBeNull();
     expect(screen.getByText("Include subfolders")).not.toBeNull();
-    expect(screen.getByText("Searching subfolders…")).not.toBeNull();
+    expect(screen.getByText(en.drive.searching)).not.toBeNull();
 
     const apiCall = fixtureState.searchDeferredCalls[0];
     if (apiCall === undefined)
@@ -127,7 +140,7 @@ describe("FolderSelectionScreen API search gating", () => {
 
     expect(screen.getByText("ABC Local")).not.toBeNull();
     expect(screen.getByText("Deep Folder")).not.toBeNull();
-    expect(screen.queryByText("Searching subfolders…")).toBeNull();
+    expect(screen.queryByText(en.drive.searching)).toBeNull();
   });
 
   it("renders API folder hits as a parent/child tree inside the deeper section while local stays first", async () => {
@@ -395,7 +408,7 @@ describe("FolderSelectionScreen search spinner race (P2-10-3)", () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 350));
     });
-    expect(screen.getByText("Searching subfolders…")).not.toBeNull();
+    expect(screen.getByText(en.drive.searching)).not.toBeNull();
 
     // Query change aborts A while it still waits for the token; search B
     // ("abc") starts and waits for the SAME token promise.
@@ -405,7 +418,7 @@ describe("FolderSelectionScreen search spinner race (P2-10-3)", () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 350));
     });
-    expect(screen.getByText("Searching subfolders…")).not.toBeNull();
+    expect(screen.getByText(en.drive.searching)).not.toBeNull();
 
     // Token refresh resolves: the stale search must bail out on its aborted
     // signal instead of running to its finally and clearing the spinner.
@@ -428,7 +441,7 @@ describe("FolderSelectionScreen search spinner race (P2-10-3)", () => {
 
     // B is still in flight: the spinner must stay on, the stale search must
     // not have fired a Drive request and the abort path must not toast.
-    expect(screen.getByText("Searching subfolders…")).not.toBeNull();
+    expect(screen.getByText(en.drive.searching)).not.toBeNull();
     expect(mocks.driveApi.searchFolders).toHaveBeenCalledTimes(1);
     expect(mocks.driveApi.searchFolders.mock.calls[0]?.[1]).toContain(
       "name contains 'abc'",

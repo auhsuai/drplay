@@ -84,7 +84,7 @@ function baseProps(items: DriveItem[]) {
     currentFolderId: "root",
     currentFolderName: "Root",
     folderHistory: [] as { id: string; name: string }[],
-    highlightedFileId: null,
+    flashTarget: null,
     currentTrackId: undefined,
     onRefresh: vi.fn(),
     isSelectionMode: false,

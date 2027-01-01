@@ -259,6 +259,7 @@ describe("useDriveListing Video source 3", () => {
       trackInfo: {
         source: "source3",
         originalName: "Tập 1.mp4",
+        showTitle: "Dragon Ball",
         source3: {
           showId: SHOW_ID,
           episodeId: EPISODE_A,

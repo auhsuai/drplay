@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MainContent } from "./index";
 import type { DriveItem } from "../../../types";
 import {
@@ -160,13 +160,15 @@ describe("MainContent listing-pending vs genuinely-empty", () => {
     useDriveExplorerMock.mockReset();
   });
 
-  it("does NOT claim the folder is empty while the mirror has not answered yet", () => {
+  it("does NOT claim the folder is empty while the mirror has not answered yet", async () => {
     renderWith({ items: [], isListingPending: true });
 
     // The exact bug: this copy must never be reachable before the mirror
     // answered, whatever the stale isLoadingTracks flag says.
     expect(screen.queryByText("drive.no_audio")).toBeNull();
-    expect(screen.getByRole("status")).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toBeTruthy();
+    });
   });
 
   it("still shows the empty copy once the listing settled with zero rows", () => {

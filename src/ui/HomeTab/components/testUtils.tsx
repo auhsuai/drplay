@@ -64,7 +64,7 @@ vi.mock("../../MainContent/components/SongCard", () => ({
     item,
     columnsConfig,
   }: {
-    item: { id: string; modifiedTime?: string };
+    item: { id: string; modifiedTime?: string; sourceKind?: string };
     columnsConfig?: {
       metadataFields?: readonly string[];
       optionalColumns?: readonly {
@@ -88,6 +88,7 @@ vi.mock("../../MainContent/components/SongCard", () => ({
       <div
         data-testid="song-card"
         data-item-id={item.id}
+        data-source-kind={item.sourceKind ?? ""}
         data-metadata-fields={(columnsConfig?.metadataFields ?? []).join(",")}
         data-optional-columns={(columnsConfig?.optionalColumns ?? [])
           .filter((slot) => slot.visible && slot.field !== null)

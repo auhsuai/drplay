@@ -107,7 +107,7 @@ describe("TrashScreen debug skeleton trigger", () => {
     await waitFor(() => {
       expect(deferredCalls).toHaveLength(1);
     });
-    expect(screen.queryAllByTestId("skeleton-row")).not.toHaveLength(0);
+    expect(await screen.findAllByTestId("skeleton-row")).not.toHaveLength(0);
 
     dispatchSkeleton();
 
@@ -133,7 +133,9 @@ describe("TrashScreen debug skeleton trigger", () => {
     dispatchSkeleton();
 
     expect(screen.queryByText("Track 1")).toBeNull();
-    expect(screen.queryAllByTestId("skeleton-row")).not.toHaveLength(0);
+    await waitFor(() => {
+      expect(screen.queryAllByTestId("skeleton-row")).not.toHaveLength(0);
+    });
     expect(screen.getByRole("status", { name: "loading" })).not.toBeNull();
   });
 

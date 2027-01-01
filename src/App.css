@@ -146,16 +146,18 @@ html[data-keyboard-nav="off"] [class*="focus-within:border-"]:focus-within {
   scrollbar-width: none; /* Firefox */
 }
 @keyframes flash-highlight {
-  0%,
+  0% {
+    background-color: rgba(59, 130, 246, 0.35);
+  }
+  70% {
+    background-color: rgba(59, 130, 246, 0.35);
+  }
   100% {
     background-color: transparent;
   }
-  50% {
-    background-color: rgba(59, 130, 246, 0.4);
-  }
 }
 .flash-highlight {
-  animation: flash-highlight 1s ease-in-out 4;
+  animation: flash-highlight 1s ease-out 1;
 }
 
 @keyframes fallbackIndeterminate {

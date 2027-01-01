@@ -65,6 +65,8 @@ export interface UseDriveRemoteSearchOptions {
   foldersOnly?: boolean | undefined;
   /** App language for detecting structured filter syntax; defaults to "en". */
   filterLanguage?: FilterLanguage | undefined;
+  /** Slice 2.3b source gate at Root Folders; defaults to enabled. */
+  driveEnabled?: boolean | undefined;
 }
 
 export interface DriveRemoteSearchState {
@@ -149,8 +151,10 @@ function isRemoteSearchEnabled(
   rootIds: readonly string[],
   account: string,
   filterLanguage: FilterLanguage,
+  driveEnabled: boolean,
 ): boolean {
   return (
+    driveEnabled &&
     token !== null &&
     token !== "" &&
     // Drive server search only understands name tokens; any valid structured
@@ -221,7 +225,14 @@ export function useDriveRemoteSearch(
   query: string,
   options: UseDriveRemoteSearchOptions,
 ): DriveRemoteSearchState {
-  const { token, mode, rootIds, account, foldersOnly = false } = options;
+  const {
+    token,
+    mode,
+    rootIds,
+    account,
+    foldersOnly = false,
+    driveEnabled = true,
+  } = options;
   const filterLanguage = toFilterLanguage(options.filterLanguage);
   const trimmedQuery = query.trim();
 
@@ -238,10 +249,15 @@ export function useDriveRemoteSearch(
   );
   const identity = useMemo(
     () =>
-      [trimmedQuery, mode, rootsKey, account, filterLanguage].join(
-        IDENTITY_SEPARATOR,
-      ),
-    [trimmedQuery, mode, rootsKey, account, filterLanguage],
+      [
+        trimmedQuery,
+        mode,
+        rootsKey,
+        account,
+        filterLanguage,
+        String(driveEnabled),
+      ].join(IDENTITY_SEPARATOR),
+    [trimmedQuery, mode, rootsKey, account, filterLanguage, driveEnabled],
   );
 
   const [stored, setStored] = useState<StoredRemoteResult | null>(null);
@@ -281,6 +297,7 @@ export function useDriveRemoteSearch(
     rootIds,
     account,
     filterLanguage,
+    driveEnabled,
   );
 
   useEffect(() => {

@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 describe("PinBadge", () => {
-  it("renders a bare lucide Pin icon at top-right with pointer-events-none and an accessible label", () => {
+  it("renders a lucide Pin icon in a dark pill at top-right with pointer-events-none and an accessible label", () => {
     render(<PinBadge />);
 
     const badge = screen.getByTestId("pin-badge");
@@ -22,11 +22,10 @@ describe("PinBadge", () => {
     expect(badge.className).toContain("right-1");
     expect(badge.className).toContain("pointer-events-none");
     expect(badge.className).toContain("text-white");
-    expect(badge.className).toContain("drop-shadow-");
-    // Bare icon only: no background pill, round box, or padding around it.
-    expect(badge.className).not.toMatch(/\bbg-/);
-    expect(badge.className).not.toMatch(/\brounded/);
-    expect(badge.className).not.toMatch(/\bp-\d/);
+    // Dark pill matching the pause badge.
+    expect(badge.className).toContain("bg-black/60");
+    expect(badge.className).toContain("rounded-full");
+    expect(badge.className).toContain("p-0.5");
     expect(badge.className).not.toMatch(/\bpx-|\bpy-/);
     expect(badge.getAttribute("role")).toBe("img");
     expect(badge.getAttribute("aria-label")).toBe("pin_to_top");
@@ -38,14 +37,14 @@ describe("PinBadge", () => {
     expect(icon?.querySelector('path[d="M12 17v5"]')).not.toBeNull();
   });
 
-  it("supports xs and md sizes while keeping the overlay anchored top-right without a box", () => {
+  it("supports xs and md sizes while keeping the dark pill anchored top-right", () => {
     const { rerender } = render(<PinBadge size="xs" />);
     const xsBadge = screen.getByTestId("pin-badge");
     expect(xsBadge.className).toContain("top-0.5");
     expect(xsBadge.className).toContain("right-0.5");
-    expect(xsBadge.className).not.toMatch(/\bbg-/);
-    expect(xsBadge.className).not.toMatch(/\brounded/);
-    expect(xsBadge.className).not.toMatch(/\bp-\d/);
+    expect(xsBadge.className).toContain("bg-black/60");
+    expect(xsBadge.className).toContain("rounded-full");
+    expect(xsBadge.className).toContain("p-0.5");
     expect(xsBadge.querySelector("svg")?.getAttribute("class") ?? "").toContain(
       "h-2.5",
     );
@@ -54,9 +53,9 @@ describe("PinBadge", () => {
     const mdBadge = screen.getByTestId("pin-badge");
     expect(mdBadge.className).toContain("top-2");
     expect(mdBadge.className).toContain("right-2");
-    expect(mdBadge.className).not.toMatch(/\bbg-/);
-    expect(mdBadge.className).not.toMatch(/\brounded/);
-    expect(mdBadge.className).not.toMatch(/\bp-\d/);
+    expect(mdBadge.className).toContain("bg-black/60");
+    expect(mdBadge.className).toContain("rounded-full");
+    expect(mdBadge.className).toContain("p-0.5");
     expect(mdBadge.querySelector("svg")?.getAttribute("class") ?? "").toContain(
       "h-4",
     );

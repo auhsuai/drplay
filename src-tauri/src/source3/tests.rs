@@ -708,6 +708,67 @@ async fn cover_cache_writes_once_and_rejects_invalid_or_oversize() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+fn real_source3_jpeg_cover(width: u32, height: u32) -> Vec<u8> {
+    let img = image::RgbImage::from_fn(width, height, |x, y| {
+        image::Rgb([(x % 256) as u8, (y % 256) as u8, 120])
+    });
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90)
+        .encode_image(&image::DynamicImage::ImageRgb8(img))
+        .unwrap();
+    out
+}
+
+#[tokio::test]
+async fn source3_cover_cache_resizes_large_image_to_thumb_and_prefers_thumb() {
+    let root = temp_cover_root("resize-thumb");
+    let big = real_source3_jpeg_cover(1024, 512);
+    let id = "vs3_111111111111111111111111";
+    let fetcher = MockCoverFetcher::new(200, Some(big.len() as u64), big.clone());
+    let thumb = cache_cover_in(&root, &fetcher, id, "https://raw.invalid/big.jpg")
+        .await
+        .expect("large cover cached");
+    assert_eq!(thumb, root.join(format!("{id}.thumb.jpg")));
+    assert!(
+        !root.join(format!("{id}.jpg")).exists(),
+        "original must not be kept"
+    );
+    let bytes = std::fs::read(&thumb).expect("thumb written");
+    assert_ne!(bytes, big);
+    let img = image::load_from_memory(&bytes).expect("thumb is decodable");
+    assert_eq!((img.width(), img.height()), (256, 128));
+
+    let no_network = MockCoverFetcher::new(200, None, Vec::new());
+    let reused = cache_cover_in(&root, &no_network, id, "https://raw.invalid/big.jpg")
+        .await
+        .expect("thumb reused");
+    assert_eq!(reused, thumb);
+    assert_eq!(no_network.calls.load(Ordering::SeqCst), 0);
+
+    std::fs::write(root.join(format!("{id}.jpg")), &big).unwrap();
+    let still_thumb = cache_cover_in(&root, &no_network, id, "https://raw.invalid/big.jpg")
+        .await
+        .expect("thumb preferred");
+    assert_eq!(still_thumb, thumb);
+    assert_eq!(no_network.calls.load(Ordering::SeqCst), 0);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn source3_cover_cache_keeps_small_image_bytes_unchanged() {
+    let root = temp_cover_root("small-unchanged");
+    let small = real_source3_jpeg_cover(200, 100);
+    let id = "vs3_222222222222222222222222";
+    let fetcher = MockCoverFetcher::new(200, Some(small.len() as u64), small.clone());
+    let path = cache_cover_in(&root, &fetcher, id, "https://raw.invalid/small.jpg")
+        .await
+        .expect("small cover cached");
+    assert_eq!(path, root.join(format!("{id}.jpg")));
+    assert_eq!(std::fs::read(&path).unwrap(), small);
+    assert!(!root.join(format!("{id}.thumb.jpg")).exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 // ---------------------------------------------------------------------------
 // Live smoke (ignored; real endpoints, no raw output)
 // ---------------------------------------------------------------------------

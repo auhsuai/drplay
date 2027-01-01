@@ -96,6 +96,8 @@
     "cancel": "Cancel",
     "selected": "selected",
     "retry": "Retry",
+    "updated": "Updated",
+    "slow_loading": "Still loading…",
     "delete": "Delete",
     "unknown": "Unknown",
     "coming_soon": "Coming soon",
@@ -204,7 +206,6 @@
     "scanning": "Indexing… {{indexed}} tracks",
     "waiting": "Telegram rate limit — waiting {{seconds}}s",
     "paused": "Scan paused while playing",
-    "up_to_date": "Up to date",
     "error": "Couldn't scan this channel.",
     "empty": "No audio in this channel yet."
   },
@@ -229,6 +230,7 @@
     "no_audio": "No playable files in this folder.",
     "no_search_results": "No matching items found.",
     "searching": "Searching…",
+    "search_error": "Couldn't complete the search. Please try again.",
     "listing_error": "Couldn't load this folder. Please try again.",
     "search_result": "Search Result",
     "results_truncated": "Showing the first {{shown}} of {{total}} matching results.",
@@ -275,10 +277,12 @@
     "meta_yes": "Yes",
     "meta_no": "No",
     "source_google": "Google",
+    "source_google_drive": "Google Drive",
     "source_telegram": "Telegram",
-    "source_shared": "Shared with me",
+    "source_shared": "Shared",
     "source_hhpanda": "HHPanda",
     "source_sieutamphim": "SieuTamPhim",
+    "source_link": "Link",
     "source_sports": "Sports",
     "service_unavailable": "This service is unavailable",
     "needs_login": "Needs login",
@@ -871,8 +875,17 @@
     "switch_to_global": "Switch to library-wide search",
     "settings_title": "Search settings",
     "settings_mode": "Search mode",
+    "settings_sources": "Search sources",
     "settings_display": "Display",
     "settings_lookup": "Filter reference",
+    "source_web": "Web",
+    "source_drive": "Drive",
+    "source_telegram": "Telegram",
+    "source_drive_disabled": "Sign in to Google Drive to search Drive.",
+    "source_telegram_disabled": "Connect Telegram to search Telegram.",
+    "sources_empty": "No search sources are selected.",
+    "sources_empty_hint": "Open search settings to choose where to search.",
+    "open_settings": "Open search settings",
     "display_filter": "Display filter",
     "display_field": "Add condition field",
     "display_choose_field": "Choose field…",
@@ -1361,10 +1374,8 @@
     }
   },
   "hhpanda": {
-    "loading": "Loading HHPanda…",
     "load_failed": "Couldn't load HHPanda. Please try again.",
     "refresh": "Refresh HHPanda",
-    "refreshing": "Refreshing HHPanda…",
     "badge": {
       "new_episode": "New",
       "new_count": "{{count}} new",
@@ -1373,7 +1384,6 @@
     },
     "search": {
       "heading": "HHPanda",
-      "loading": "Searching HHPanda…",
       "empty": "No results on HHPanda.",
       "error": "Couldn't search HHPanda. Please try again."
     },
@@ -1396,12 +1406,10 @@
     }
   },
   "stp": {
-    "loading": "Loading SieuTamPhim…",
     "load_failed": "Couldn't load SieuTamPhim. Please try again.",
     "show_unopenable": "This show can't be opened because its saved source data is incomplete or unavailable.",
     "show_open_failed": "Couldn't open this show. Refresh SieuTamPhim and try again.",
     "refresh": "Refresh SieuTamPhim",
-    "refreshing": "Refreshing SieuTamPhim…",
     "badge": {
       "new_episode": "New",
       "new_count": "{{count}} new",
@@ -1410,7 +1418,6 @@
     },
     "search": {
       "heading": "SieuTamPhim",
-      "loading": "Searching SieuTamPhim…",
       "empty": "No results on SieuTamPhim.",
       "error": "Couldn't search SieuTamPhim. Please try again."
     },
@@ -1436,10 +1443,8 @@
   "sports": {
     "root_name": "Sports",
     "empty": "No matches to show right now.",
-    "loading": "Loading sports fixtures…",
     "load_failed": "Couldn't load sports fixtures. Please try again.",
     "refresh": "Refresh sports",
-    "refreshing": "Refreshing sports…",
     "countdown": "in {{time}}",
     "sort": {
       "name": "Name",
@@ -1465,7 +1470,6 @@
     "sources": {
       "title": "Stream sources",
       "refresh": "Refresh sources",
-      "loading": "Checking stream sources…",
       "load_failed": "Couldn't load stream sources. Please try again.",
       "pre_live": "Stream links aren't open yet — they usually open about 60 minutes before kickoff.",
       "unavailable": "No stream sources are available for this match.",
@@ -1488,13 +1492,29 @@
     "disable_confirm_ok": "Turn off",
     "disable_confirm_cancel": "Cancel"
   },
+  "locate": {
+    "invalid_id": "This item can't be located because its identifier is invalid.",
+    "source_gate_disabled": "This source is turned off, so this item can't be located.",
+    "episode_missing": "This episode is no longer in the list.",
+    "episode_check_failed": "Couldn't check the episode list. Opening the show instead.",
+    "telegram_root_missing": "Couldn't find the Telegram source for this track.",
+    "telegram_topic_missing": "Couldn't determine which topic this track belongs to.",
+    "drive_unavailable": "Sign in to Google Drive to locate this item.",
+    "parent_unknown": "Couldn't determine the folder that contains this item.",
+    "file_not_found": "This item is no longer in the list.",
+    "history_failed": "Located the file, but couldn't rebuild its folder path.",
+    "metadata_failed": "Couldn't read local item info. Trying another way.",
+    "title_unavailable": "Couldn't load the title for this item.",
+    "parent_name_failed": "Couldn't load the folder name.",
+    "failed": "Couldn't locate this item. Please try again.",
+    "row_timeout": "Couldn't find this item in the list (timed out)."
+  },
   "source3": {
-    "loading": "Loading Rophim…",
     "load_failed": "Couldn't load Rophim. Please try again.",
     "show_unopenable": "This show can't be opened because its saved source data is incomplete or unavailable.",
     "show_open_failed": "Couldn't open this show. Refresh Rophim and try again.",
+    "locate_server_missing": "Couldn't determine the server for this episode.",
     "refresh": "Refresh Rophim",
-    "refreshing": "Refreshing Rophim…",
     "badge": {
       "new_episode": "New",
       "new_count": "{{count}} new",
@@ -1503,8 +1523,6 @@
     },
     "search": {
       "heading": "Rophim",
-      "loading": "Searching Rophim…",
-      "empty": "No results on Rophim.",
       "error": "Couldn't search Rophim. Please try again."
     },
     "playback": {

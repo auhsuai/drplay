@@ -9,10 +9,7 @@ import { useAuthStore } from "../store/authStore";
 import { captureError } from "../utils/errorLog";
 import { setHhpandaGateEnabled } from "../utils/hhpandaGate";
 import { listStpShows } from "../utils/sieutamphimIndex";
-import {
-  STP_ROOT_ID,
-  stpShowFolderId,
-} from "../utils/sieutamphimRoot";
+import { STP_ROOT_ID, stpShowFolderId } from "../utils/sieutamphimRoot";
 import { useSieutamphimListingRefresh } from "./useSieutamphimListingRefresh";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -54,32 +51,69 @@ describe("useSieutamphimListingRefresh", () => {
     view.unmount();
   });
 
+  it("never enters loading when reopening a folder with a fresh cache", async () => {
+    setHhpandaGateEnabled(true);
+    const now = Date.now();
+    await db.stpShows.put({
+      accountId: ACCOUNT,
+      slug: "cached",
+      title: "Cached",
+      updatedAt: now,
+    });
+    await db.stpSync.put({
+      accountId: ACCOUNT,
+      scope: "shows",
+      lastSyncedAt: now,
+      cursor: null,
+      updatedAt: now,
+    });
+    let sawLoading = false;
+    const view = renderHook(() => {
+      const current = useSieutamphimListingRefresh(STP_ROOT_ID);
+      if (current.loading) sawLoading = true;
+      return current;
+    });
+    expect(view.result.current.active).toBe(true);
+    expect(view.result.current.loading).toBe(false);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(sawLoading).toBe(false);
+    expect(view.result.current.loading).toBe(false);
+    expect(view.result.current.error).toBe(false);
+    expect(mockedInvoke).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
   it("fetches shows for the root once, then honors the TTL on reopen", async () => {
     setHhpandaGateEnabled(true);
     mockedInvoke.mockResolvedValue([show("a", "A")]);
     const view = renderHook(() => useSieutamphimListingRefresh(STP_ROOT_ID));
     await waitFor(() => {
-      expect(view.result.current.loading).toBe(false);
+      expect(mockedInvoke).toHaveBeenCalledTimes(1);
     });
-    expect(mockedInvoke).toHaveBeenCalledTimes(1);
-    expect(mockedInvoke).toHaveBeenCalledWith("video_source_2_list_shows", {
+    await waitFor(async () => {
+      expect((await listStpShows(ACCOUNT)).map((row) => row.slug)).toEqual([
+        "a",
+      ]);
     });
+    expect(view.result.current.loading).toBe(false);
+    expect(mockedInvoke).toHaveBeenCalledWith("video_source_2_list_shows", {});
     expect(view.result.current.error).toBe(false);
-    expect((await listStpShows(ACCOUNT)).map((row) => row.slug)).toEqual(["a"]);
 
     view.rerender();
-    await waitFor(() => {
-      expect(view.result.current.loading).toBe(false);
-    });
+    act(() => {});
+    expect(view.result.current.loading).toBe(false);
     expect(mockedInvoke).toHaveBeenCalledTimes(1);
     view.unmount();
 
     const reopened = renderHook(() =>
       useSieutamphimListingRefresh(STP_ROOT_ID),
     );
-    await waitFor(() => {
-      expect(reopened.result.current.loading).toBe(false);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
     });
+    expect(reopened.result.current.loading).toBe(false);
     expect(mockedInvoke).toHaveBeenCalledTimes(1);
     reopened.unmount();
   });
@@ -140,9 +174,9 @@ describe("useSieutamphimListingRefresh", () => {
       useSieutamphimListingRefresh(stpShowFolderId(showId)),
     );
     await waitFor(() => {
-      expect(view.result.current.loading).toBe(false);
+      expect(view.result.current.unopenable).toBe(true);
     });
-    expect(view.result.current.unopenable).toBe(true);
+    expect(view.result.current.loading).toBe(false);
     expect(mockedInvoke).not.toHaveBeenCalled();
     expect(await db.stpShows.get([ACCOUNT, showId])).toMatchObject({
       title: "Show B",
@@ -157,8 +191,8 @@ describe("useSieutamphimListingRefresh", () => {
     mockedInvoke.mockImplementation((command: string) => {
       if (command === "video_source_2_fetch_show") {
         if (
-          mockedInvoke.mock.calls.filter(([name]) => name === command).length ===
-          1
+          mockedInvoke.mock.calls.filter(([name]) => name === command)
+            .length === 1
         ) {
           return Promise.reject(
             new Error("invalid_input [show_id]: unknown show id"),
@@ -185,21 +219,19 @@ describe("useSieutamphimListingRefresh", () => {
     const view = renderHook(() =>
       useSieutamphimListingRefresh(stpShowFolderId(showId)),
     );
-    await waitFor(() => {
-      expect(view.result.current.loading).toBe(false);
+    await waitFor(async () => {
+      expect(await db.stpShows.get([ACCOUNT, showId])).toMatchObject({
+        title: "Show B",
+      });
     });
+    expect(view.result.current.loading).toBe(false);
     expect(view.result.current.error).toBe(false);
     expect(view.result.current.openFailed).toBe(false);
-    expect(
-      mockedInvoke.mock.calls.map(([command]) => command),
-    ).toEqual([
+    expect(mockedInvoke.mock.calls.map(([command]) => command)).toEqual([
       "video_source_2_fetch_show",
       "video_source_2_list_shows",
       "video_source_2_fetch_show",
     ]);
-    expect(await db.stpShows.get([ACCOUNT, showId])).toMatchObject({
-      title: "Show B",
-    });
     view.unmount();
   });
 
@@ -221,10 +253,10 @@ describe("useSieutamphimListingRefresh", () => {
       useSieutamphimListingRefresh(stpShowFolderId(showId)),
     );
     await waitFor(() => {
-      expect(view.result.current.loading).toBe(false);
+      expect(view.result.current.error).toBe(true);
+      expect(view.result.current.openFailed).toBe(true);
     });
-    expect(view.result.current.error).toBe(true);
-    expect(view.result.current.openFailed).toBe(true);
+    expect(view.result.current.loading).toBe(false);
     expect(mockedInvoke).toHaveBeenCalledTimes(3);
     view.unmount();
   });
@@ -244,7 +276,7 @@ describe("useSieutamphimListingRefresh", () => {
       useSieutamphimListingRefresh(stpShowFolderId(showId)),
     );
     await waitFor(() => {
-      expect(view.result.current.loading).toBe(false);
+      expect(mockedInvoke).toHaveBeenCalledTimes(1);
     });
     expect(mockedInvoke).toHaveBeenCalledWith("video_source_2_fetch_show", {
       showId,
@@ -265,7 +297,12 @@ describe("useSieutamphimListingRefresh", () => {
       expect(view.result.current.refreshing).toBe(false);
     });
     expect(mockedInvoke).toHaveBeenCalledTimes(2);
-    expect(await db.stpEpisodes.where("[accountId+showSlug]").equals([ACCOUNT, showId]).toArray()).toHaveLength(1);
+    expect(
+      await db.stpEpisodes
+        .where("[accountId+showSlug]")
+        .equals([ACCOUNT, showId])
+        .toArray(),
+    ).toHaveLength(1);
     view.unmount();
   });
 });

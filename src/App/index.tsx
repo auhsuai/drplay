@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import { resolveMyDriveRelanding } from "./appTabNavigation";
 import { AppShell } from "./AppShell";
+import { clearLocateReturnContext } from "../utils/locateReturn";
 import { DisplayFilterProvider } from "../hooks/useDisplayFilteredItems";
 import { useAppBootstrap } from "./useAppBootstrap";
 import { useAppLifecycle } from "./useAppLifecycle";
@@ -28,6 +29,7 @@ function App() {
 
   const handleTabChange = useCallback(
     (tab: TabKey) => {
+      clearLocateReturnContext();
       const landing = resolveMyDriveRelanding({
         activeTab,
         nextTab: tab,

@@ -21,6 +21,11 @@ import {
   isTextEntryTarget,
 } from "../../utils/selectionShortcuts";
 import { isKeyboardCardNavigationEnabled } from "../../utils/keyboardCardNavigationSetting";
+import type { TabKey } from "../../utils/driveConstants";
+import {
+  consumeLocateTabScrollRestore,
+  registerLocateSourceScrollProvider,
+} from "../../utils/locateReturn";
 
 // Portalled overlays (row menus, modal dialogs) own the keyboard while open.
 // DOM-only mirror of the overlay half of keyboardOverlayGuard (QueuePanel
@@ -180,6 +185,30 @@ export function PlaylistView({
     estimateSize: () => PLAYLIST_ROW_HEIGHT,
     overscan: 3,
   });
+
+  const locateTabKey: TabKey = `playlist_${playlistId}`;
+  const pendingScrollRestoreRef = useRef<number | null>(null);
+  useEffect(() => {
+    return registerLocateSourceScrollProvider(
+      locateTabKey,
+      () => scrollRef.current?.scrollTop ?? 0,
+    );
+  }, [locateTabKey]);
+  useEffect(() => {
+    const offset = consumeLocateTabScrollRestore(locateTabKey);
+    if (offset !== null && offset > 0) {
+      pendingScrollRestoreRef.current = offset;
+    }
+  }, [locateTabKey]);
+  useEffect(() => {
+    if (pendingScrollRestoreRef.current === null) return;
+    if (tracks.length === 0) return;
+    const offset = pendingScrollRestoreRef.current;
+    pendingScrollRestoreRef.current = null;
+    if (scrollRef.current !== null) {
+      scrollRef.current.scrollTop = offset;
+    }
+  }, [tracks]);
 
   if (!playlist && isLoadSettled) {
     return (

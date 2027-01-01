@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { SieutamphimSearchSection } from "./SieutamphimSearchSection";
 import type { StpShowSummary } from "../../../utils/sieutamphimApi";
@@ -13,6 +14,15 @@ import {
   ensureStpCoverCached,
   stpCoverUrl,
 } from "../../../utils/sieutamphimCovers";
+import { stpShowFolderId } from "../../../utils/sieutamphimRoot";
+
+const pinMocks = vi.hoisted(() => ({
+  pinItem: vi.fn(),
+  unpinItem: vi.fn(),
+}));
+const pinnedMocks = vi.hoisted(() => ({
+  pinnedIds: new Set<string>(),
+}));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -30,6 +40,11 @@ vi.mock("../../../utils/sieutamphimCovers", async (importOriginal) => {
     ensureStpCoverCached: vi.fn(),
   };
 });
+
+vi.mock("../../../utils/pins", () => pinMocks);
+vi.mock("../../../hooks/usePinnedIds", () => ({
+  usePinnedIds: () => pinnedMocks.pinnedIds,
+}));
 
 const mockedEnsure = vi.mocked(ensureStpCoverCached);
 
@@ -49,6 +64,9 @@ const SHOW_LOCAL: StpShowSummary = {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  pinnedMocks.pinnedIds.clear();
+  pinMocks.pinItem.mockReset();
+  pinMocks.unpinItem.mockReset();
 });
 
 describe("SieutamphimSearchSection visibility", () => {
@@ -71,31 +89,33 @@ describe("SieutamphimSearchSection visibility", () => {
     expect(screen.queryByText("stp.search.empty")).toBeNull();
   });
 
-  it("renders the heading, loading and error states", () => {
+  it("renders nothing while loading and renders the aria-label, error and Retry after failure", () => {
+    const onRetry = vi.fn();
     const view = render(
       <SieutamphimSearchSection
         state={{ status: "loading", items: [] }}
         onSelect={() => {}}
+        onRetry={onRetry}
       />,
     );
-    const section = screen.getByTestId("stp-search-section");
-    expect(section.getAttribute("aria-label")).toBe("stp.search.heading");
-    expect(screen.getByText("stp.search.heading")).toBeTruthy();
-    expect(screen.getByTestId("stp-search-loading").getAttribute("role")).toBe(
-      "status",
-    );
-    expect(screen.getByText("stp.search.loading")).toBeTruthy();
+    expect(screen.queryByTestId("stp-search-section")).toBeNull();
 
     view.rerender(
       <SieutamphimSearchSection
         state={{ status: "error", items: [] }}
         onSelect={() => {}}
+        onRetry={onRetry}
       />,
     );
+    const section = screen.getByTestId("stp-search-section");
+    expect(section.getAttribute("aria-label")).toBe("stp.search.heading");
+    expect(screen.queryByText("stp.search.heading")).toBeNull();
     expect(screen.getByTestId("stp-search-error").getAttribute("role")).toBe(
       "status",
     );
     expect(screen.getByText("stp.search.error")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "common.retry" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -134,9 +154,9 @@ describe("SieutamphimSearchSection covers and selection", () => {
 
     resolveCover?.("C:\\data\\stp-covers\\conan.webp");
     await waitFor(() => {
-      expect(
-        screen.getByTestId("stp-search-cover").getAttribute("src"),
-      ).toBe(stpCoverUrl("C:\\data\\stp-covers\\conan.webp"));
+      expect(screen.getByTestId("stp-search-cover").getAttribute("src")).toBe(
+        stpCoverUrl("C:\\data\\stp-covers\\conan.webp"),
+      );
     });
     expect(screen.queryByTestId("stp-search-placeholder")).toBeNull();
   });
@@ -196,5 +216,79 @@ describe("SieutamphimSearchSection covers and selection", () => {
     );
     expect(mockedEnsure).not.toHaveBeenCalled();
     expect(screen.getByTestId("stp-search-placeholder")).toBeTruthy();
+  });
+});
+
+describe("SieutamphimSearchSection row menu and pin", () => {
+  it("opens Skip segments + Pin on right-click and pins the show folder id", async () => {
+    pinMocks.pinItem.mockResolvedValue(true);
+    render(
+      <SieutamphimSearchSection
+        state={{ status: "success", items: [SHOW_LOCAL] }}
+        onSelect={() => {}}
+      />,
+    );
+    const row = screen.getByTestId("stp-search-row");
+    fireEvent.contextMenu(row, { clientX: 12, clientY: 24 });
+
+    const menu = await screen.findByRole("menu", undefined, { timeout: 5000 });
+    expect(
+      within(menu).getByRole("menuitem", {
+        name: "skip_segments.menu_open",
+      }),
+    ).toBeTruthy();
+    expect(
+      within(menu).queryByRole("menuitem", { name: "menu.select_multiple" }),
+    ).toBeNull();
+
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "pin_to_top" }));
+    expect(pinMocks.pinItem).toHaveBeenCalledWith(
+      stpShowFolderId(SHOW_LOCAL.slug),
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
+  });
+
+  it("shows the red SieuTamPhim web badge only for global search rows", () => {
+    const view = render(
+      <SieutamphimSearchSection
+        state={{ status: "success", items: [SHOW_LOCAL] }}
+        onSelect={() => {}}
+        showSourceBadge
+      />,
+    );
+    const badge = screen.getByTestId("web-source-badge");
+    expect(badge.textContent).toBe("drive.source_sieutamphim");
+    expect(badge.getAttribute("data-web-source")).toBe("sieutamphim");
+    expect(badge.className).toContain("bg-red-500/10");
+    expect(badge.className).toContain("text-red-700");
+    expect(badge.className).toContain("dark:bg-red-400/20");
+
+    view.rerender(
+      <SieutamphimSearchSection
+        state={{ status: "success", items: [SHOW_LOCAL] }}
+        onSelect={() => {}}
+      />,
+    );
+    expect(screen.queryByTestId("web-source-badge")).toBeNull();
+  });
+
+  it("shows the pin badge and Unpin when the show folder is pinned", async () => {
+    pinnedMocks.pinnedIds.add(stpShowFolderId(SHOW_LOCAL.slug));
+    render(
+      <SieutamphimSearchSection
+        state={{ status: "success", items: [SHOW_LOCAL] }}
+        onSelect={() => {}}
+      />,
+    );
+    const row = screen.getByTestId("stp-search-row");
+    expect(within(row).getByTestId("pin-badge")).toBeTruthy();
+
+    fireEvent.contextMenu(row);
+    const menu = await screen.findByRole("menu", undefined, { timeout: 5000 });
+    expect(
+      within(menu).getByRole("menuitem", { name: "unpin_from_top" }),
+    ).toBeTruthy();
   });
 });

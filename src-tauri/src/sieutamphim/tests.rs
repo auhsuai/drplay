@@ -2318,6 +2318,73 @@ async fn stp_cover_read_serves_only_valid_files_under_root() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+fn real_stp_jpeg_cover(width: u32, height: u32) -> Vec<u8> {
+    let img = image::RgbImage::from_fn(width, height, |x, y| {
+        image::Rgb([(x % 256) as u8, (y % 256) as u8, 120])
+    });
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90)
+        .encode_image(&image::DynamicImage::ImageRgb8(img))
+        .unwrap();
+    out
+}
+
+#[tokio::test]
+async fn stp_cover_cache_resizes_large_image_to_thumb_and_prefers_thumb() {
+    let root = temp_stp_cover_root("resize-thumb");
+    let big = real_stp_jpeg_cover(1024, 512);
+    let fetcher = ScriptedCoverFetcher::new(vec![Ok(stp_cover_response(
+        200,
+        Some("image/jpeg"),
+        big.clone(),
+    ))]);
+    let thumb = cache_cover_in(&root, &fetcher, "show-lon", STP_POSTER, TEST_BASE)
+        .await
+        .expect("large cover cached");
+    assert_eq!(thumb, root.join("show-lon.thumb.jpg"));
+    assert!(
+        !root.join("show-lon.jpg").exists(),
+        "original must not be kept"
+    );
+    let bytes = std::fs::read(&thumb).expect("thumb written");
+    assert_ne!(bytes, big);
+    let img = image::load_from_memory(&bytes).expect("thumb is decodable");
+    assert_eq!((img.width(), img.height()), (256, 128));
+
+    let no_network = ScriptedCoverFetcher::new(Vec::new());
+    let reused = cache_cover_in(&root, &no_network, "show-lon", STP_POSTER, TEST_BASE)
+        .await
+        .expect("thumb reused");
+    assert_eq!(reused, thumb);
+    assert!(no_network.urls().is_empty());
+
+    std::fs::write(root.join("show-lon.jpg"), &big).unwrap();
+    let still_thumb = cache_cover_in(&root, &no_network, "show-lon", STP_POSTER, TEST_BASE)
+        .await
+        .expect("thumb preferred");
+    assert_eq!(still_thumb, thumb);
+    assert!(no_network.urls().is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn stp_cover_cache_keeps_small_image_bytes_unchanged() {
+    let root = temp_stp_cover_root("small-unchanged");
+    let small = real_stp_jpeg_cover(200, 100);
+    let fetcher = ScriptedCoverFetcher::new(vec![Ok(stp_cover_response(
+        200,
+        Some("image/jpeg"),
+        small.clone(),
+    ))]);
+    let path = cache_cover_in(&root, &fetcher, "show-nho", STP_POSTER, TEST_BASE)
+        .await
+        .expect("small cover cached");
+    assert_eq!(path, root.join("show-nho.jpg"));
+    assert_eq!(std::fs::read(&path).unwrap(), small);
+    assert!(!root.join("show-nho.thumb.jpg").exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn stp_cover_module_has_no_delete_directory_logic() {
     let source = include_str!("cover.rs");

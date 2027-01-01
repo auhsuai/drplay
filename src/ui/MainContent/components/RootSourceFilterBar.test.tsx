@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import en from "../../../locales/en/translation.json";
-import type { RootSource } from "../../../utils/rootFolders";
+import type { RootSourceCategory } from "../../../utils/rootFolders";
 import { RootSourceFilterBar } from "./RootSourceFilterBar";
 
 vi.mock("react-i18next", () => {
@@ -26,28 +26,42 @@ afterEach(() => {
   cleanup();
 });
 
-describe("RootSourceFilterBar labels", () => {
-  it("uses brand display names for hidden video sources", () => {
-    const availableSources: RootSource[] = [
-      "hhpanda",
-      "sieutamphim",
-      "source3",
-    ];
+const NO_COUNTS: Record<RootSourceCategory, number> = {
+  google: 0,
+  telegram: 0,
+  link: 0,
+  sports: 0,
+};
+
+describe("RootSourceFilterBar categories", () => {
+  it("renders one Link button with the link root count instead of brand buttons", () => {
     render(
       <RootSourceFilterBar
-        selectedSources={[]}
-        availableSources={availableSources}
-        onToggleSource={vi.fn()}
+        selectedCategories={[]}
+        availableCategories={["link"]}
+        categoryCounts={{ ...NO_COUNTS, link: 3 }}
+        onToggleCategory={vi.fn()}
       />,
     );
-    expect(
-      screen.getByRole("button", { name: "HHPanda" }).getAttribute("title"),
-    ).toBe("HHPanda");
-    expect(
-      screen.getByRole("button", { name: "SieuTamPhim" }).getAttribute("title"),
-    ).toBe("SieuTamPhim");
-    expect(
-      screen.getByRole("button", { name: "Rophim" }).getAttribute("title"),
-    ).toBe("Rophim");
+    const link = screen.getByRole("button", { name: "Link (3)" });
+    expect(link.getAttribute("title")).toBe("Link (3)");
+    expect(link.getAttribute("data-testid")).toBe("root-source-filter-link");
+    expect(screen.queryByTestId("root-source-filter-hhpanda")).toBeNull();
+    expect(screen.queryByTestId("root-source-filter-sieutamphim")).toBeNull();
+    expect(screen.queryByTestId("root-source-filter-source3")).toBeNull();
+  });
+
+  it("renders Google for a shared-only root list", () => {
+    render(
+      <RootSourceFilterBar
+        selectedCategories={[]}
+        availableCategories={["google"]}
+        categoryCounts={{ ...NO_COUNTS, google: 1 }}
+        onToggleCategory={vi.fn()}
+      />,
+    );
+    const google = screen.getByTestId("root-source-filter-google");
+    expect(google.getAttribute("aria-label")).toBe("Google");
+    expect(google.getAttribute("title")).toBe("Google");
   });
 });

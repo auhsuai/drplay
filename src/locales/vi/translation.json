@@ -96,6 +96,8 @@
     "cancel": "Hủy",
     "selected": "mục đã chọn",
     "retry": "Thử lại",
+    "updated": "Đã cập nhật",
+    "slow_loading": "Vẫn đang tải…",
     "delete": "Xóa",
     "unknown": "Không rõ",
     "coming_soon": "Sắp ra mắt",
@@ -204,7 +206,6 @@
     "scanning": "Đang quét… {{indexed}} bài hát",
     "waiting": "Telegram giới hạn tốc độ — chờ {{seconds}} giây",
     "paused": "Tạm dừng quét khi đang phát",
-    "up_to_date": "Đã cập nhật",
     "error": "Không quét được kênh này.",
     "empty": "Kênh này chưa có bài hát nào."
   },
@@ -229,6 +230,7 @@
     "no_audio": "Thư mục này chưa có tệp nào có thể phát.",
     "no_search_results": "Không tìm thấy mục phù hợp.",
     "searching": "Đang tìm…",
+    "search_error": "Không hoàn tất được tìm kiếm. Vui lòng thử lại.",
     "listing_error": "Không tải được thư mục này. Vui lòng thử lại.",
     "search_result": "Kết quả tìm kiếm",
     "results_truncated": "Chỉ hiển thị {{shown}} trong tổng số {{total}} kết quả phù hợp.",
@@ -275,10 +277,12 @@
     "meta_yes": "Có",
     "meta_no": "Không",
     "source_google": "Google",
+    "source_google_drive": "Google Drive",
     "source_telegram": "Telegram",
-    "source_shared": "Được chia sẻ với tôi",
+    "source_shared": "Shared",
     "source_hhpanda": "HHPanda",
     "source_sieutamphim": "SieuTamPhim",
+    "source_link": "Link",
     "source_sports": "Thể thao",
     "service_unavailable": "Dịch vụ này không khả dụng",
     "needs_login": "Cần đăng nhập",
@@ -871,8 +875,17 @@
     "switch_to_global": "Chuyển sang tìm trong toàn bộ thư viện",
     "settings_title": "Cài đặt tìm kiếm",
     "settings_mode": "Chế độ tìm kiếm",
+    "settings_sources": "Nguồn tìm kiếm",
     "settings_display": "Hiển thị",
     "settings_lookup": "Tra cứu bộ lọc",
+    "source_web": "Web",
+    "source_drive": "Drive",
+    "source_telegram": "Telegram",
+    "source_drive_disabled": "Đăng nhập Google Drive để tìm kiếm Drive.",
+    "source_telegram_disabled": "Kết nối Telegram để tìm kiếm Telegram.",
+    "sources_empty": "Chưa chọn nguồn tìm kiếm nào.",
+    "sources_empty_hint": "Mở cài đặt tìm kiếm để chọn nơi tìm kiếm.",
+    "open_settings": "Mở cài đặt tìm kiếm",
     "display_filter": "Bộ lọc hiển thị",
     "display_field": "Thêm trường điều kiện",
     "display_choose_field": "Chọn trường…",
@@ -1361,10 +1374,8 @@
     }
   },
   "hhpanda": {
-    "loading": "Đang tải HHPanda…",
     "load_failed": "Không thể tải HHPanda. Vui lòng thử lại.",
     "refresh": "Làm mới HHPanda",
-    "refreshing": "Đang làm mới HHPanda…",
     "badge": {
       "new_episode": "Mới",
       "new_count": "{{count}} mới",
@@ -1373,7 +1384,6 @@
     },
     "search": {
       "heading": "HHPanda",
-      "loading": "Đang tìm trên HHPanda…",
       "empty": "Không tìm thấy trên HHPanda.",
       "error": "Không thể tìm kiếm HHPanda. Vui lòng thử lại."
     },
@@ -1396,12 +1406,10 @@
     }
   },
   "stp": {
-    "loading": "Đang tải SieuTamPhim…",
     "load_failed": "Không thể tải SieuTamPhim. Vui lòng thử lại.",
     "show_unopenable": "Không thể mở chương trình này vì dữ liệu nguồn đã lưu chưa đầy đủ hoặc không còn khả dụng.",
     "show_open_failed": "Không thể mở chương trình này. Hãy làm mới SieuTamPhim rồi thử lại.",
     "refresh": "Làm mới SieuTamPhim",
-    "refreshing": "Đang làm mới SieuTamPhim…",
     "badge": {
       "new_episode": "Mới",
       "new_count": "{{count}} mới",
@@ -1410,7 +1418,6 @@
     },
     "search": {
       "heading": "SieuTamPhim",
-      "loading": "Đang tìm trên SieuTamPhim…",
       "empty": "Không tìm thấy trên SieuTamPhim.",
       "error": "Không thể tìm kiếm SieuTamPhim. Vui lòng thử lại."
     },
@@ -1436,10 +1443,8 @@
   "sports": {
     "root_name": "Thể thao",
     "empty": "Hiện chưa có trận đấu nào để hiển thị.",
-    "loading": "Đang tải bảng đấu thể thao…",
     "load_failed": "Không tải được danh sách trận đấu. Vui lòng thử lại.",
     "refresh": "Làm mới thể thao",
-    "refreshing": "Đang làm mới thể thao…",
     "countdown": "còn {{time}}",
     "sort": {
       "name": "Tên",
@@ -1465,7 +1470,6 @@
     "sources": {
       "title": "Nguồn phát",
       "refresh": "Làm mới nguồn phát",
-      "loading": "Đang kiểm tra nguồn phát…",
       "load_failed": "Không tải được nguồn phát. Vui lòng thử lại.",
       "pre_live": "Trận chưa mở nguồn phát — link thường mở trước giờ bóng lăn khoảng 60 phút.",
       "unavailable": "Không có nguồn phát khả dụng cho trận này.",
@@ -1488,13 +1492,29 @@
     "disable_confirm_ok": "Tắt",
     "disable_confirm_cancel": "Hủy"
   },
+  "locate": {
+    "invalid_id": "Không thể tìm vị trí mục này vì mã định danh không hợp lệ.",
+    "source_gate_disabled": "Nguồn này đang tắt nên không thể tìm vị trí mục này.",
+    "episode_missing": "Tập này không còn trong danh sách.",
+    "episode_check_failed": "Không kiểm tra được danh sách tập. Đang mở chương trình thay thế.",
+    "telegram_root_missing": "Không tìm thấy nguồn Telegram của bài hát này.",
+    "telegram_topic_missing": "Không xác định được chủ đề của bài hát này trong Telegram.",
+    "drive_unavailable": "Hãy đăng nhập Google Drive để tìm vị trí mục này.",
+    "parent_unknown": "Không xác định được thư mục chứa mục này.",
+    "file_not_found": "Mục này không còn trong danh sách.",
+    "history_failed": "Đã tìm thấy tệp nhưng không dựng lại được đường dẫn thư mục.",
+    "metadata_failed": "Không đọc được thông tin cục bộ của mục. Đang thử cách khác.",
+    "title_unavailable": "Không tải được tên của mục này.",
+    "parent_name_failed": "Không tải được tên thư mục.",
+    "failed": "Không thể tìm vị trí mục này. Vui lòng thử lại.",
+    "row_timeout": "Không tìm thấy mục này trong danh sách (đã hết thời gian chờ)."
+  },
   "source3": {
-    "loading": "Đang tải Rophim…",
     "load_failed": "Không thể tải Rophim. Vui lòng thử lại.",
     "show_unopenable": "Không thể mở chương trình này vì dữ liệu nguồn đã lưu chưa đầy đủ hoặc không còn khả dụng.",
     "show_open_failed": "Không thể mở chương trình này. Hãy làm mới Rophim rồi thử lại.",
+    "locate_server_missing": "Không xác định được server của tập này.",
     "refresh": "Làm mới Rophim",
-    "refreshing": "Đang làm mới Rophim…",
     "badge": {
       "new_episode": "Mới",
       "new_count": "{{count}} mới",
@@ -1503,8 +1523,6 @@
     },
     "search": {
       "heading": "Rophim",
-      "loading": "Đang tìm trên Rophim…",
-      "empty": "Không tìm thấy trên Rophim.",
       "error": "Không thể tìm kiếm Rophim. Vui lòng thử lại."
     },
     "playback": {

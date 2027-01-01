@@ -1,8 +1,15 @@
 // @vitest-environment jsdom
 import { mockedFetch, makeItem, baseProps } from "./songCardTestUtils";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, act, fireEvent } from "@testing-library/react";
+import {
+  render,
+  screen,
+  cleanup,
+  act,
+  fireEvent,
+} from "@testing-library/react";
 import { SongCard } from "./SongCard";
+import { FLASH_DURATION_MS } from "../hooks/useHighlightFlash";
 
 describe("SongCard keyboard accessibility (WCAG 2.1.1 Keyboard / WAI-ARIA APG button pattern)", () => {
   beforeEach(() => {
@@ -92,7 +99,6 @@ describe("SongCard keyboard accessibility (WCAG 2.1.1 Keyboard / WAI-ARIA APG bu
   });
 });
 
-
 describe("SongCard MoreMenu WAI-ARIA APG menu button pattern", () => {
   beforeEach(() => {
     mockedFetch.mockReset();
@@ -136,7 +142,6 @@ describe("SongCard MoreMenu WAI-ARIA APG menu button pattern", () => {
   });
 });
 
-
 describe("SongCard context menu closes after Download file (forceOpen path)", () => {
   beforeEach(() => {
     mockedFetch.mockReset();
@@ -168,17 +173,11 @@ describe("SongCard context menu closes after Download file (forceOpen path)", ()
   });
 });
 
-
-describe("SongCard navigate/locate highlight flash (single on→off cycle)", () => {
+describe("SongCard locate highlight flash (accent ~1s, no card scrollIntoView)", () => {
   const originalScrollIntoView = (
     Element.prototype.scrollIntoView as
       ((options?: ScrollIntoViewOptions) => void) | undefined
   )?.bind(Element.prototype);
-  // jsdom WebIDL brand-checks `this` on getBoundingClientRect — binding it
-  // (the lint-recommended fix) breaks every restore/instance call, so the
-  // raw prototype reference is kept on purpose.
-  // eslint-disable-next-line @typescript-eslint/unbound-method
-  const originalGetBoundingClientRect = Element.prototype.getBoundingClientRect;
 
   beforeEach(() => {
     mockedFetch.mockReset();
@@ -206,21 +205,16 @@ describe("SongCard navigate/locate highlight flash (single on→off cycle)", () 
       writable: true,
       value: originalScrollIntoView,
     });
-    Object.defineProperty(Element.prototype, "getBoundingClientRect", {
-      configurable: true,
-      writable: true,
-      value: originalGetBoundingClientRect,
-    });
     cleanup();
   });
 
   const flashCard = (container: HTMLElement): HTMLDivElement | null =>
     container.querySelector<HTMLDivElement>(".p-3");
 
-  const FLASH_ON_CLASS = "bg-white dark:bg-[#383a40]";
+  const FLASH_ON_CLASS = "bg-brand-primary/20 dark:bg-brand-primary/30";
   const FLASH_OFF_CLASS = "bg-[#F8F9FA] dark:bg-[#202124]";
 
-  it("flashes ON once on highlight, then OFF after one cycle, never re-toggling", async () => {
+  it("flashes the accent background ON for ~1s then OFF, never re-toggling", async () => {
     const { container } = render(
       <SongCard
         {...baseProps}
@@ -232,18 +226,28 @@ describe("SongCard navigate/locate highlight flash (single on→off cycle)", () 
 
     const card = flashCard(container);
     expect(card).not.toBeNull();
-    // (a) highlight color applied immediately after render
+    // (a) accent background + CSS animation applied immediately
     expect(card?.className).toContain(FLASH_ON_CLASS);
+    expect(card?.className).toContain("flash-highlight");
 
-    // (b) back to normal once the single flash duration elapses
+    // (b) still on just before 1s
     await act(async () => {
-      vi.advanceTimersByTime(400);
+      vi.advanceTimersByTime(FLASH_DURATION_MS - 1);
+      await Promise.resolve();
+    });
+    expect(card?.className).toContain(FLASH_ON_CLASS);
+    expect(card?.className).toContain("flash-highlight");
+
+    // (c) back to normal once the single 1s flash elapses
+    await act(async () => {
+      vi.advanceTimersByTime(1);
       await Promise.resolve();
     });
     expect(card?.className).not.toContain(FLASH_ON_CLASS);
+    expect(card?.className).not.toContain("flash-highlight");
     expect(card?.className).toContain(FLASH_OFF_CLASS);
 
-    // (c) stays off — no further toggle (the old 7×@300ms loop blinked again here)
+    // (d) stays off — no further toggle
     await act(async () => {
       vi.advanceTimersByTime(1000);
       await Promise.resolve();
@@ -252,7 +256,7 @@ describe("SongCard navigate/locate highlight flash (single on→off cycle)", () 
     expect(card?.className).toContain(FLASH_OFF_CLASS);
   });
 
-  it("bumping highlightTrigger re-runs a single flash", async () => {
+  it("bumping highlightTrigger re-runs a single 1s flash", async () => {
     const { container, rerender } = render(
       <SongCard
         {...baseProps}
@@ -264,7 +268,7 @@ describe("SongCard navigate/locate highlight flash (single on→off cycle)", () 
     const card = flashCard(container) as HTMLDivElement;
     expect(card.className).toContain(FLASH_ON_CLASS);
     await act(async () => {
-      vi.advanceTimersByTime(400);
+      vi.advanceTimersByTime(FLASH_DURATION_MS);
       await Promise.resolve();
     });
     expect(card.className).not.toContain(FLASH_ON_CLASS);
@@ -279,7 +283,7 @@ describe("SongCard navigate/locate highlight flash (single on→off cycle)", () 
     );
     expect(card.className).toContain(FLASH_ON_CLASS);
     await act(async () => {
-      vi.advanceTimersByTime(400);
+      vi.advanceTimersByTime(FLASH_DURATION_MS);
       await Promise.resolve();
     });
     expect(card.className).not.toContain(FLASH_ON_CLASS);
@@ -296,7 +300,7 @@ describe("SongCard navigate/locate highlight flash (single on→off cycle)", () 
     );
     const card = flashCard(container) as HTMLDivElement;
     await act(async () => {
-      vi.advanceTimersByTime(400);
+      vi.advanceTimersByTime(FLASH_DURATION_MS);
       await Promise.resolve();
     });
     expect(card.className).not.toContain(FLASH_ON_CLASS);
@@ -312,49 +316,13 @@ describe("SongCard navigate/locate highlight flash (single on→off cycle)", () 
     expect(card.className).not.toContain(FLASH_ON_CLASS);
   });
 
-  it("scrolls into view only when the card is off-screen", async () => {
+  it("never scrolls the card into view itself — the virtualizer owns locate scrolling", async () => {
     // Binding would strip the MockInstance API (.mock/.mockClear) — the
     // prototype reference is kept raw on purpose (the beforeEach stub owns it).
     // eslint-disable-next-line @typescript-eslint/unbound-method
     const scrollIntoView = Element.prototype.scrollIntoView as ReturnType<
       typeof vi.fn
     >;
-    // off-screen (jsdom default rect is 0,0 — above the header band) → scroll
-    render(
-      <SongCard
-        {...baseProps}
-        item={makeItem()}
-        isHighlighted
-        highlightTrigger={1}
-      />,
-    );
-    expect(scrollIntoView).toHaveBeenCalledWith({
-      behavior: "smooth",
-      block: "center",
-    });
-    await act(async () => {
-      vi.advanceTimersByTime(400);
-      await Promise.resolve();
-    });
-    cleanup();
-
-    // fully visible (inside header/player window band) → no scroll, still flashes
-    scrollIntoView.mockClear();
-    Object.defineProperty(Element.prototype, "getBoundingClientRect", {
-      configurable: true,
-      writable: true,
-      value: () => ({
-        x: 0,
-        y: 200,
-        top: 200,
-        bottom: 320,
-        left: 0,
-        right: 800,
-        width: 800,
-        height: 120,
-        toJSON: () => ({}),
-      }),
-    });
     const { container } = render(
       <SongCard
         {...baseProps}
@@ -366,10 +334,12 @@ describe("SongCard navigate/locate highlight flash (single on→off cycle)", () 
     expect(scrollIntoView).not.toHaveBeenCalled();
     const card = flashCard(container) as HTMLDivElement;
     expect(card.className).toContain(FLASH_ON_CLASS);
+    expect(card.className).toContain("flash-highlight");
     await act(async () => {
-      vi.advanceTimersByTime(400);
+      vi.advanceTimersByTime(FLASH_DURATION_MS);
       await Promise.resolve();
     });
+    expect(scrollIntoView).not.toHaveBeenCalled();
     expect(card.className).not.toContain(FLASH_ON_CLASS);
   });
 

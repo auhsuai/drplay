@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import type { SportsListingRefreshState } from "../../../hooks/useSportsListingRefresh";
 
 vi.mock("react-i18next", () => ({
@@ -58,9 +64,9 @@ describe("SportsListHeader", () => {
     ).toBe("none");
     expect(screen.getAllByTestId("sports-sort-indicator")).toHaveLength(1);
     expect(
-      screen.getByTestId("sports-col-time").contains(
-        screen.getByTestId("sports-sort-indicator"),
-      ),
+      screen
+        .getByTestId("sports-col-time")
+        .contains(screen.getByTestId("sports-sort-indicator")),
     ).toBe(true);
   });
 
@@ -110,9 +116,16 @@ describe("SportsListHeader", () => {
     // No leading icon track: the Name column is first and starts at pl-3.
     expect(root.firstElementChild).toBe(nameColumn);
     expect(nameColumn.contains(button)).toBe(true);
-    expect(nameColumn.className).toContain("min-w-[240px]");
-    expect(screen.getByTestId("sports-col-league").className).toContain("w-[160px]");
-    expect(screen.getByTestId("sports-col-time").className).toContain("w-[176px]");
+    expect(nameColumn.className).toContain("flex-1");
+    expect(nameColumn.className).toContain("min-w-0");
+    expect(nameColumn.className).not.toContain("min-w-[240px]");
+    const leagueColumn = screen.getByTestId("sports-col-league");
+    expect(leagueColumn.className).toContain("w-[160px]");
+    expect(leagueColumn.className).toContain("shrink-0");
+    expect(leagueColumn.className).not.toContain("hidden");
+    expect(screen.getByTestId("sports-col-time").className).toContain(
+      "w-[176px]",
+    );
     fireEvent.click(button);
     expect(refreshNow).toHaveBeenCalledTimes(1);
 

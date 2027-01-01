@@ -43,7 +43,7 @@ describe("searchStpShowsLocal", () => {
     },
   );
 
-  it("matches title and slug fields", () => {
+  it("matches title but never the slug", () => {
     const rows = [
       row({ slug: "phim-a", title: "Tuyệt A" }),
       row({
@@ -54,9 +54,7 @@ describe("searchStpShowsLocal", () => {
     expect(searchStpShowsLocal(rows, "tuyet").map((s) => s.slug)).toEqual([
       "phim-a",
     ]);
-    expect(searchStpShowsLocal(rows, "bi-mat").map((s) => s.slug)).toEqual([
-      "bi-mat",
-    ]);
+    expect(searchStpShowsLocal(rows, "bi-mat").map((s) => s.slug)).toEqual([]);
   });
 
   it("ranks startsWith before word-boundary before includes, with stable tie-break", () => {

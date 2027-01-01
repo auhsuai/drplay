@@ -159,9 +159,10 @@ describe("My Drive tab remount: skeleton, never the empty copy", () => {
 
     // The exact regression assertion: on the very first committed frame the
     // mirror has not answered yet, so the copy must not claim the folder is
-    // empty.
+    // empty (and the fast remount stays inside the skeleton delay, so no
+    // flicker frame is committed either).
     expect(emptyCopyShown()).toBe(false);
-    expect(skeletonShown()).toBe(true);
+    expect(screen.queryByText("song-a.mp3")).toBeNull();
 
     // ...and it must resolve to the rows, not stay a skeleton.
     await waitFor(() => {

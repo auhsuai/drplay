@@ -1,6 +1,10 @@
 import { captureError } from "./errorLog";
 import { isHhpandaGateEnabled } from "./hhpandaGate";
-import { sportsListMatches, sportsProbeHealth, type SportsMatch } from "./sportsApi";
+import {
+  sportsListMatches,
+  sportsProbeHealth,
+  type SportsMatch,
+} from "./sportsApi";
 import {
   hasOverdueUpcomingSportsMatch,
   SPORTS_HEALTH_PROBE_INTERVAL_MS,
@@ -33,6 +37,8 @@ export interface SportsRefreshResult {
 export interface SportsRefreshOptions {
   force?: boolean | undefined;
   now?: number | undefined;
+  /** Called only when freshness checks decide a real fetch should start. */
+  onFetchStart?: (() => void) | undefined;
 }
 
 export interface SportsProbeOptions {
@@ -150,6 +156,7 @@ export function ensureSportsFresh(
       }
     }
     try {
+      options.onFetchStart?.();
       const result = await sportsListMatches();
       if (!isHhpandaGateEnabled()) return EMPTY_SKIP;
       const merged = await applySportsListResult(accountId, result, now);
@@ -202,7 +209,11 @@ export async function probeSportsHealth(
     if (row.status !== "live" && row.status !== "halftime") continue;
     const key = `${accountId}|${row.id}`;
     const last = lastProbeAttempt.get(key);
-    if (!force && last !== undefined && now - last < SPORTS_HEALTH_PROBE_INTERVAL_MS) {
+    if (
+      !force &&
+      last !== undefined &&
+      now - last < SPORTS_HEALTH_PROBE_INTERVAL_MS
+    ) {
       continue;
     }
     if (

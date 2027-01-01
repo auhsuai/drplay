@@ -4,6 +4,7 @@ import {
   LOSSLESS_CODECS,
   LOSSLESS_EXTENSIONS,
 } from "../../../search/filters/fields";
+import { sourceLabelKey } from "../../../utils/sourceLabels";
 import { formatDuration } from "../utils/formatDuration";
 import {
   formatModifiedDateValue,
@@ -190,10 +191,7 @@ function qualityValue({
 }
 
 function sourceValue({ item, t }: ListFieldValueContext): string | undefined {
-  const source = item.sourceKind ?? item.trackInfo?.source ?? "google";
-  if (source === "telegram") return t("drive.source_telegram");
-  if (source === "shared") return t("drive.source_shared");
-  return t("drive.source_google");
+  return t(sourceLabelKey(item.sourceKind ?? item.trackInfo?.source));
 }
 
 function typeValue({ item }: ListFieldValueContext): string | undefined {
@@ -358,8 +356,8 @@ export function getListFieldValue(
 export type ListFieldSlot = "fixed" | 0 | 1;
 
 /**
- * Width + responsive classes for one column slot, shared by the header and
- * rows. Optional slots hide first as the window narrows, then Date at `sm`;
+ * Width classes for one column slot, shared by the header and rows. Every
+ * configured column stays visible at all widths (no responsive hiding);
  * toggling a column off keeps the exact same track (placeholder) so the
  * remaining columns never shift.
  */
@@ -368,9 +366,8 @@ export function listFieldTrackClass(
   slot: ListFieldSlot,
 ): string {
   if (slot === 0 || slot === 1) {
-    return `${LIST_OPTIONAL_RESPONSIVE[slot]} ${def.widthClass}`;
+    return `${LIST_OPTIONAL_RESPONSIVE[slot]} ${def.widthClass}`.trim();
   }
-  if (def.id === "modified") return `hidden sm:block ${def.widthClass}`;
   return def.widthClass;
 }
 

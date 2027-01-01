@@ -50,6 +50,8 @@ export const MainContent = React.memo(function MainContent(
     mainRef,
     searchInputRef,
     virtualizedListRef,
+    locateFlashTarget,
+    handleActiveItemChange,
     showNewFolderModal,
     showBulkMoveScreen,
     showBulkCopyScreen,
@@ -69,7 +71,8 @@ export const MainContent = React.memo(function MainContent(
     canBulkMoveSelection,
     canBulkDeleteSelection,
     canBulkDownloadSelection,
-    availableRootSources,
+    availableCategories,
+    categoryCounts,
     effectiveSourceFilter,
     setSourceFilter,
     bulkDownload,
@@ -135,6 +138,12 @@ export const MainContent = React.memo(function MainContent(
     hhpandaGateEnabled &&
     !hasSearchQuery &&
     parseSportsMatchFolderId(currentFolderId) !== null;
+  // Shared search-settings disclosure: the header gear and the empty-source
+  // hint both open this one panel.
+  const [searchSettingsOpen, setSearchSettingsOpen] = React.useState(false);
+  const openSearchSettings = React.useCallback(() => {
+    setSearchSettingsOpen(true);
+  }, []);
 
   return (
     // Non-scrolling column around the list. The floating surfaces are
@@ -221,8 +230,11 @@ export const MainContent = React.memo(function MainContent(
           sportsRootActive={sportsRootActive}
           sportsMatchActive={sportsMatchActive}
           effectiveSourceFilter={effectiveSourceFilter}
-          availableRootSources={availableRootSources}
+          availableCategories={availableCategories}
+          categoryCounts={categoryCounts}
           setSourceFilter={setSourceFilter}
+          searchSettingsOpen={searchSettingsOpen}
+          onSearchSettingsOpenChange={setSearchSettingsOpen}
         />
 
         <MainContentBody
@@ -244,6 +256,7 @@ export const MainContent = React.memo(function MainContent(
           currentFolderName={currentFolderName}
           folderHistory={folderHistory}
           highlightedFileId={highlightedFileId}
+          flashTarget={locateFlashTarget}
           currentTrack={currentTrack}
           isPlaying={isPlaying}
           sortOption={sortOption}
@@ -251,6 +264,7 @@ export const MainContent = React.memo(function MainContent(
           sharedContext={permissions.isSharedContext}
           mainRef={mainRef}
           virtualizedListRef={virtualizedListRef}
+          onActiveItemChange={handleActiveItemChange}
           omnibox={omnibox}
           onOmniboxActivate={handleOmniboxActivate}
           onOmniboxAddToRoot={handleOmniboxAddToRoot}
@@ -275,6 +289,7 @@ export const MainContent = React.memo(function MainContent(
           onBulkAddToPlaylist={handleBulkAddToPlaylist}
           onBulkCopyClick={handleBulkCopyClick}
           onBulkCopyToTelegramClick={handleBulkCopyToTelegramClick}
+          onOpenSearchSettings={openSearchSettings}
         />
 
         <BulkDeleteConfirmModal

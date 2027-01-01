@@ -1,9 +1,23 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type Mock,
+} from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import { useLocateFile } from "./useLocateFile";
 import type { DriveFile } from "../db/db";
-import { TOKEN, CURRENT, FAKE_TIMERS_TOFAKE, locateAndWait, apiResp } from "./useLocateFile.testUtils";
+import {
+  TOKEN,
+  CURRENT,
+  FAKE_TIMERS_TOFAKE,
+  locateAndWait,
+  apiResp,
+} from "./useLocateFile.testUtils";
 const fetchWithAuthMock = vi.hoisted(() => vi.fn());
 const filesGetMock = vi.hoisted(() => vi.fn());
 const telegramTrackGetMock = vi.hoisted(() => vi.fn());
@@ -34,7 +48,6 @@ vi.mock("react-i18next", () => {
 const mockedFetch = fetchWithAuthMock;
 const filesGet = filesGetMock;
 
-const DRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files";
 let setters: {
   setCurrentFolderId: Mock;
   setCurrentFolderName: Mock;
@@ -93,7 +106,7 @@ function seedDb(map: Record<string, Partial<DriveFile> | undefined>) {
 }
 
 describe("useLocateFile — behavior contract", () => {
-  it("locates a file via the Drive API, rebuilds history and navigates to the parent", async () => {
+  it("locates a file from Dexie, rebuilds history and navigates to the parent without calling the parents API", async () => {
     seedDb({
       fa: { id: "fa", name: "File A", parentId: "parent-a" },
       "parent-a": { id: "parent-a", name: "Parent A", parentId: "root" },
@@ -103,10 +116,8 @@ describe("useLocateFile — behavior contract", () => {
 
     await locateAndWait({ fileId: "fa" });
 
-    expect(mockedFetch).toHaveBeenCalledTimes(1);
-    expect(mockedFetch.mock.calls[0]?.[0]).toBe(
-      `${DRIVE_FILES_URL}/fa?fields=parents`,
-    );
+    // Slice 4.4: detail/Dexie metadata is used before any parents API call.
+    expect(mockedFetch).not.toHaveBeenCalled();
     expect(setters.setActiveTab).toHaveBeenCalledWith("My Drive");
     expect(setters.setCurrentFolderId).toHaveBeenCalledWith("parent-a");
     expect(setters.setCurrentFolderName).toHaveBeenCalledWith("Parent A");
@@ -121,7 +132,7 @@ describe("useLocateFile — behavior contract", () => {
     expect(setters.setIsLoadingTracks.mock.calls).toEqual([[true], [false]]);
   });
 
-  it("falls back to Dexie when the API responds !ok", async () => {
+  it("keeps using the Dexie parent even when the API would answer !ok", async () => {
     seedDb({
       fb: { id: "fb", name: "File B", parentId: "parent-b" },
       "parent-b": { id: "parent-b", name: "Parent B", parentId: "root" },
@@ -131,7 +142,7 @@ describe("useLocateFile — behavior contract", () => {
 
     await locateAndWait({ fileId: "fb" });
 
-    expect(mockedFetch).toHaveBeenCalledTimes(1);
+    expect(mockedFetch).not.toHaveBeenCalled();
     expect(setters.setCurrentFolderId).toHaveBeenCalledWith("parent-b");
     expect(setters.setCurrentFolderName).toHaveBeenCalledWith("Parent B");
     expect(setters.setFolderHistory).toHaveBeenCalledWith([
@@ -146,8 +157,8 @@ describe("useLocateFile — behavior contract", () => {
 
     await locateAndWait({ fileId: `drive_pf1` });
 
-    expect(mockedFetch.mock.calls[0]?.[0]).toBe(
-      `${DRIVE_FILES_URL}/pf1?fields=parents`,
+    expect(String(mockedFetch.mock.calls[0]?.[0])).toContain(
+      "/pf1?fields=parents",
     );
     expect(result.current.highlightedFileId?.id).toBe("pf1");
   });
@@ -204,20 +215,23 @@ describe("useLocateFile — behavior contract", () => {
     expect(history.some((entry) => entry.id === "d1")).toBe(false);
   });
 
-  it("auto-clears the highlight after exactly 5000ms", async () => {
+  it("keeps the highlight until the list reports it landed and clearHighlightedFile runs (no navigation-time timer)", async () => {
     mockedFetch.mockResolvedValue(apiResp({ parents: [CURRENT] }));
     const { result } = mountLocate(TOKEN, CURRENT);
 
     await locateAndWait({ fileId: "hl" });
     expect(result.current.highlightedFileId?.id).toBe("hl");
 
+    // Slice 4.2: the highlight countdown starts when the target row appears in
+    // the listing, not when locate navigates. The list owns that timer and
+    // clears through this callback; useLocateFile itself never clears on time.
     act(() => {
-      vi.advanceTimersByTime(4999);
+      vi.advanceTimersByTime(60_000);
     });
     expect(result.current.highlightedFileId?.id).toBe("hl");
 
     act(() => {
-      vi.advanceTimersByTime(1);
+      result.current.clearHighlightedFile();
     });
     expect(result.current.highlightedFileId).toBeNull();
   });

@@ -27,6 +27,12 @@ import { useDriveStore } from "../store/driveStore";
 import { usePlayerStore } from "../store/playerStore";
 import { readPlayerFullscreenState } from "../player/windowFullscreen";
 import { useLocateFile } from "../hooks/useLocateFile";
+import {
+  clearLocateReturnContext,
+  consumeLocateReturnContext,
+  requestLocateTabScrollRestore,
+  type LocateReturnContext,
+} from "../utils/locateReturn";
 import { classifyMediaKind, MEDIA_KIND_VIDEO } from "../utils/mediaKind";
 
 import type { TabKey } from "../types";
@@ -102,6 +108,7 @@ export function useAppBootstrap() {
         }),
     );
     clearSessionState();
+    clearLocateReturnContext();
     setAppRootFolderRef.current(null);
     useDriveStore.getState().setRootFolders([]);
   });
@@ -225,7 +232,7 @@ export function useAppBootstrap() {
     });
   }, [setIsLoadingTracks]);
   // Locate File Logic
-  const { highlightedFileId } = useLocateFile(
+  const { highlightedFileId, clearHighlightedFile } = useLocateFile(
     accessToken,
     currentFolderId,
     setCurrentFolderId,
@@ -233,7 +240,33 @@ export function useAppBootstrap() {
     setFolderHistory,
     setActiveTab,
     setIsLoadingTracks,
+    activeTab,
   );
+
+  // First Esc/Backspace after a locate: consume the saved origin once and
+  // apply the tab + folder/history back (My Drive view state is restored by
+  // MainContent from the returned context).
+  const restoreLocateOrigin = useCallback((): LocateReturnContext | null => {
+    const context = consumeLocateReturnContext();
+    if (context === null) return null;
+    clearHighlightedFile();
+    setCurrentFolderId(context.currentFolderId);
+    setCurrentFolderName(context.currentFolderName);
+    setFolderHistory(context.folderHistory);
+    setSortOption(context.sortOption);
+    if (context.sourceScrollTop !== null) {
+      requestLocateTabScrollRestore(context.activeTab, context.sourceScrollTop);
+    }
+    setActiveTab(context.activeTab);
+    return context;
+  }, [
+    clearHighlightedFile,
+    setActiveTab,
+    setCurrentFolderId,
+    setCurrentFolderName,
+    setFolderHistory,
+    setSortOption,
+  ]);
 
   const {
     currentTrack,
@@ -340,6 +373,8 @@ export function useAppBootstrap() {
     retryConfigSync,
     isLoadingTracks,
     highlightedFileId,
+    clearHighlightedFile,
+    restoreLocateOrigin,
     currentTrack,
     isPlaying,
     isDownloading,

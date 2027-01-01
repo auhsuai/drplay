@@ -28,7 +28,7 @@ describe("searchHhpandaShowsLocal", () => {
     },
   );
 
-  it("matches enName, slug and title fields", () => {
+  it("matches title and enName but never the slug", () => {
     const rows = [
       row({ slug: "tien-nghich", title: "Phim A", enName: "Jade Dynasty" }),
       row({
@@ -40,9 +40,13 @@ describe("searchHhpandaShowsLocal", () => {
     expect(searchHhpandaShowsLocal(rows, "jade").map((s) => s.slug)).toEqual([
       "tien-nghich",
     ]);
-    expect(searchHhpandaShowsLocal(rows, "nghich").map((s) => s.slug)).toEqual([
+    expect(searchHhpandaShowsLocal(rows, "phim").map((s) => s.slug)).toEqual([
       "tien-nghich",
     ]);
+    expect(searchHhpandaShowsLocal(rows, "nghich").map((s) => s.slug)).toEqual(
+      [],
+    );
+    expect(searchHhpandaShowsLocal(rows, "abc").map((s) => s.slug)).toEqual([]);
   });
 
   it("ranks startsWith before word-boundary before includes, with stable tie-break", () => {

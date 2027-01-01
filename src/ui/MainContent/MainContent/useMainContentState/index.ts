@@ -12,7 +12,13 @@ import { useMainContentKeyboard } from "../../hooks/useMainContentKeyboard";
 import { useLibraryCommandBridge } from "../../hooks/useLibraryCommandBridge";
 import { useCurrentFolderPermissions } from "../../../../hooks/useCurrentFolderPermissions";
 import { useTelegramRootScan } from "../../../../hooks/useTelegramRootScan";
+import {
+  registerLocateReturnViewProvider,
+  type LocateMyDriveSnapshot,
+  type LocateReturnContext,
+} from "../../../../utils/locateReturn";
 import { canApplySelectionAction } from "../../../../utils/rootPermissions";
+import { showErrorToast } from "../../../../utils/simpleToast";
 import type { RootFolder } from "../../../../utils/rootFolders";
 import { useAuthStore } from "../../../../store/authStore";
 import { isTelegramTrack } from "../../../../utils/telegram";
@@ -27,14 +33,23 @@ import { useBulkActions } from "./useBulkActions";
 import { useHhpandaSearch } from "../../../../hooks/useHhpandaSearch";
 import { useSieutamphimSearch } from "../../../../hooks/useSieutamphimSearch";
 import { getActiveAccountId } from "../../../../utils/activeAccount";
-import { HHPANDA_ROOT_ID, hhpandaShowFolderId } from "../../../../utils/hhpandaRoot";
+import {
+  HHPANDA_ROOT_ID,
+  hhpandaShowFolderId,
+} from "../../../../utils/hhpandaRoot";
 import { upsertHhpandaShowSummary } from "../../../../utils/hhpandaIndex";
 import type { HhpandaShowSummary } from "../../../../utils/hhpandaApi";
-import { STP_ROOT_ID, stpShowFolderId } from "../../../../utils/sieutamphimRoot";
+import {
+  STP_ROOT_ID,
+  stpShowFolderId,
+} from "../../../../utils/sieutamphimRoot";
 import { upsertStpShowSummary } from "../../../../utils/sieutamphimIndex";
 import type { StpShowSummary } from "../../../../utils/sieutamphimApi";
 import { useSource3Search } from "../../../../hooks/useSource3Search";
-import { SOURCE3_ROOT_ID, source3ShowFolderId } from "../../../../utils/source3Root";
+import {
+  SOURCE3_ROOT_ID,
+  source3ShowFolderId,
+} from "../../../../utils/source3Root";
 import { upsertSource3ShowSummary } from "../../../../utils/source3Index";
 import type { Source3ShowSummary } from "../../../../utils/source3Api";
 
@@ -51,6 +66,9 @@ export interface MainContentProps {
   token: string | null;
   currentFolderId: string;
   highlightedFileId?: { id: string; ts: number; folderId: string } | null;
+  clearHighlightedFile?: (() => void) | undefined;
+  /** Restores the pre-locate context on the first Esc/Backspace; null = none. */
+  onRestoreLocateOrigin?: (() => LocateReturnContext | null) | undefined;
   onRefresh: () => void;
   onRemoveItem?: (id: string) => void;
   currentTrack?: Track | null;
@@ -76,6 +94,8 @@ export function useMainContentState({
   currentFolderId,
   token,
   highlightedFileId,
+  clearHighlightedFile,
+  onRestoreLocateOrigin,
   onRefresh,
   onRemoveItem,
   sortOption = "name_natural",
@@ -102,6 +122,12 @@ export function useMainContentState({
   const [debugTotalPages, setDebugTotalPages] = React.useState<number | null>(
     null,
   );
+  const [pendingLocateRestore, setPendingLocateRestore] =
+    React.useState<LocateMyDriveSnapshot | null>(null);
+  const [scrollRestoreTarget, setScrollRestoreTarget] =
+    React.useState<LocateMyDriveSnapshot | null>(null);
+  const scrollRestoreAppliedRef = useRef<number | null>(null);
+  const locateActiveItemIdRef = useRef<string | null>(null);
 
   const skeletonRows = useSkeletonRows();
   // A failed folder listing is an error state, not an empty folder — the
@@ -115,8 +141,38 @@ export function useMainContentState({
     onRefresh,
     onRemoveItem,
     sortOption,
+    pendingLocateRestore,
   );
   const isVirtualRoot = explorer.isVirtualRoot;
+
+  // Publish the live My Drive view so a locate started from here captures the
+  // exact page/scroll/selection/focus to return to.
+  useEffect(() => {
+    return registerLocateReturnViewProvider(() => ({
+      folderId: currentFolderId,
+      page: explorer.currentPage,
+      searchQuery:
+        typeof explorer.searchQuery === "string" ? explorer.searchQuery : "",
+      sortOption,
+      selectedIds: Array.from(explorer.selectedIds),
+      isSelectionMode: explorer.isSelectionMode,
+      selectionAnchorId:
+        typeof explorer.selectionAnchorId === "string"
+          ? explorer.selectionAnchorId
+          : null,
+      focusedItemId: locateActiveItemIdRef.current,
+      scrollOffset: mainRef.current?.scrollTop ?? 0,
+    }));
+  }, [
+    currentFolderId,
+    explorer.currentPage,
+    explorer.searchQuery,
+    explorer.isSelectionMode,
+    explorer.selectedIds,
+    explorer.selectionAnchorId,
+    sortOption,
+  ]);
+
   // S-04: the empty-state label must use the SAME trimmed condition the data
   // selection uses — a whitespace-only query is not a search. The cast matches
   // the `searchSort` precedent below: typed always-present, sometimes absent
@@ -156,8 +212,12 @@ export function useMainContentState({
     explorer.filteredItems,
   );
 
-  const { availableRootSources, effectiveSourceFilter, setSourceFilter } =
-    useSourceFilter(isVirtualRoot);
+  const {
+    availableCategories,
+    categoryCounts,
+    effectiveSourceFilter,
+    setSourceFilter,
+  } = useSourceFilter(isVirtualRoot);
 
   useEffect(() => {
     isInitialMount.current = false;
@@ -182,9 +242,15 @@ export function useMainContentState({
 
   const searchQuery =
     typeof explorer.searchQuery === "string" ? explorer.searchQuery : "";
-  const hhpandaSearch = useHhpandaSearch(searchQuery, currentFolderId);
-  const stpSearch = useSieutamphimSearch(searchQuery, currentFolderId);
-  const source3Search = useSource3Search(searchQuery, currentFolderId);
+  const hhpandaSearch = useHhpandaSearch(searchQuery, currentFolderId, {
+    global: isVirtualRoot,
+  });
+  const stpSearch = useSieutamphimSearch(searchQuery, currentFolderId, {
+    global: isVirtualRoot,
+  });
+  const source3Search = useSource3Search(searchQuery, currentFolderId, {
+    global: isVirtualRoot,
+  });
   const explorerSetSearchQuery = explorer.setSearchQuery;
   const handleHhpandaShowSelect = useCallback(
     (show: HhpandaShowSummary): void => {
@@ -194,11 +260,7 @@ export function useMainContentState({
         // Already logged by hhpandaIndex; navigation still proceeds.
       });
       explorerSetSearchQuery("");
-      onOpenFolder(
-        hhpandaShowFolderId(show.slug),
-        show.title,
-        HHPANDA_ROOT_ID,
-      );
+      onOpenFolder(hhpandaShowFolderId(show.slug), show.title, HHPANDA_ROOT_ID);
     },
     [explorerSetSearchQuery, onOpenFolder],
   );
@@ -220,14 +282,21 @@ export function useMainContentState({
         // Already logged by source3Index; navigation still proceeds.
       });
       explorerSetSearchQuery("");
-      onOpenFolder(
-        source3ShowFolderId(show.slug),
-        show.title,
-        SOURCE3_ROOT_ID,
-      );
+      onOpenFolder(source3ShowFolderId(show.slug), show.title, SOURCE3_ROOT_ID);
     },
     [explorerSetSearchQuery, onOpenFolder],
   );
+
+  const handleRestoreLocateOrigin = useCallback((): boolean => {
+    if (onRestoreLocateOrigin === undefined) return false;
+    const context = onRestoreLocateOrigin();
+    if (context === null) return false;
+    if (context.myDrive !== null) {
+      setPendingLocateRestore(context.myDrive);
+      setScrollRestoreTarget(context.myDrive);
+    }
+    return true;
+  }, [onRestoreLocateOrigin]);
 
   useMainContentKeyboard({
     searchInputRef,
@@ -240,6 +309,7 @@ export function useMainContentState({
     setSelectionAnchorId: explorer.setSelectionAnchorId,
     onSelectAll: explorer.handleSelectAll,
     onSearchEnter: handleSearchEnter,
+    onRestoreLocateOrigin: handleRestoreLocateOrigin,
     showNewFolderModal,
     showBulkMoveScreen,
     showBulkDeleteConfirm,
@@ -250,8 +320,15 @@ export function useMainContentState({
 
   // Virtualizer is now isolated inside VirtualizedSongList
   const virtualizedListRef = useRef<VirtualizedSongListHandle>(null);
+  const handleActiveItemChange = useCallback((itemId: string | null) => {
+    locateActiveItemIdRef.current = itemId;
+  }, []);
 
-  useHighlightScroll({
+  const handleLocateTimeout = useCallback(() => {
+    showErrorToast(t("locate.row_timeout"));
+  }, [t]);
+
+  const locateFlashTarget = useHighlightScroll({
     mainRef,
     virtualizedListRef,
     currentFolderId,
@@ -259,7 +336,65 @@ export function useMainContentState({
     filteredItems: explorer.filteredItems,
     currentPage: explorer.currentPage,
     setCurrentPage: explorer.setCurrentPage,
+    setSelectedIds: explorer.setSelectedIds,
+    clearHighlightedFile,
+    onLocateTimeout: handleLocateTimeout,
+    locateRestore: scrollRestoreTarget,
   });
+
+  // Scroll + row focus run after useDriveExplorer has settled the restored
+  // page/search/selection for this render.
+  useEffect(() => {
+    if (scrollRestoreTarget === null) return;
+    if (scrollRestoreAppliedRef.current === scrollRestoreTarget.restoreId) {
+      return;
+    }
+    if (currentFolderId !== scrollRestoreTarget.folderId) return;
+    if (explorer.currentPage !== scrollRestoreTarget.page) return;
+    const currentSearch =
+      typeof explorer.searchQuery === "string" ? explorer.searchQuery : "";
+    if (currentSearch !== scrollRestoreTarget.searchQuery) return;
+    const focusId = scrollRestoreTarget.focusedItemId;
+    const rowIndex =
+      focusId === null
+        ? -1
+        : explorer.currentItems.findIndex((item) => item.id === focusId);
+    if (
+      focusId !== null &&
+      rowIndex === -1 &&
+      explorer.filteredItems.length === 0
+    ) {
+      return;
+    }
+    if (
+      scrollRestoreTarget.scrollOffset > 0 &&
+      explorer.currentItems.length === 0
+    ) {
+      return;
+    }
+    const list = virtualizedListRef.current;
+    scrollRestoreAppliedRef.current = scrollRestoreTarget.restoreId;
+    if (scrollRestoreTarget.scrollOffset > 0) {
+      if (list !== null && typeof list.scrollToOffset === "function") {
+        list.scrollToOffset(scrollRestoreTarget.scrollOffset);
+      } else {
+        mainRef.current?.scrollTo({
+          top: scrollRestoreTarget.scrollOffset,
+          behavior: "auto",
+        });
+      }
+    }
+    if (rowIndex >= 0) list?.focusRow(rowIndex);
+  }, [
+    scrollRestoreTarget,
+    currentFolderId,
+    explorer.currentPage,
+    explorer.searchQuery,
+    explorer.currentItems,
+    explorer.filteredItems,
+    mainRef,
+    virtualizedListRef,
+  ]);
 
   const handleNewFolderClick = (): void => {
     if (!permissions.canAddChildren) return;
@@ -403,6 +538,8 @@ export function useMainContentState({
     mainRef,
     searchInputRef,
     virtualizedListRef,
+    locateFlashTarget,
+    handleActiveItemChange,
     showNewFolderModal,
     showBulkMoveScreen,
     showBulkCopyScreen,
@@ -422,7 +559,8 @@ export function useMainContentState({
     canBulkMoveSelection,
     canBulkDeleteSelection,
     canBulkDownloadSelection,
-    availableRootSources,
+    availableCategories,
+    categoryCounts,
     effectiveSourceFilter,
     setSourceFilter,
     bulkDownload,

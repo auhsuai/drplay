@@ -55,14 +55,77 @@ describe("useHhpandaListingRefresh", () => {
     view.unmount();
   });
 
+  it("never enters loading when reopening a folder with a fresh cache", async () => {
+    setHhpandaGateEnabled(true);
+    const now = Date.now();
+    await db.hhpandaShows.put({
+      accountId: ACCOUNT,
+      slug: "cached",
+      title: "Cached",
+      updatedAt: now,
+    });
+    await db.hhpandaSync.put({
+      accountId: ACCOUNT,
+      scope: "shows",
+      lastSyncedAt: now,
+      cursor: null,
+      updatedAt: now,
+    });
+    let sawLoading = false;
+    const view = renderHook(() => {
+      const current = useHhpandaListingRefresh(HHPANDA_ROOT_ID);
+      if (current.loading) sawLoading = true;
+      return current;
+    });
+    expect(view.result.current.active).toBe(true);
+    expect(view.result.current.loading).toBe(false);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(sawLoading).toBe(false);
+    expect(view.result.current.loading).toBe(false);
+    expect(view.result.current.error).toBe(false);
+    expect(mockedInvoke).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("reports loading only once a stale fetch actually starts", async () => {
+    setHhpandaGateEnabled(true);
+    await db.hhpandaSync.put({
+      accountId: ACCOUNT,
+      scope: "shows",
+      lastSyncedAt: 1,
+      cursor: null,
+      updatedAt: 1,
+    });
+    let resolveInvoke: (value: unknown) => void = () => {};
+    mockedInvoke.mockReturnValue(
+      new Promise((resolve) => {
+        resolveInvoke = resolve;
+      }),
+    );
+    const view = renderHook(() => useHhpandaListingRefresh(HHPANDA_ROOT_ID));
+    await waitFor(() => {
+      expect(view.result.current.loading).toBe(true);
+    });
+    expect(mockedInvoke).toHaveBeenCalledTimes(1);
+    resolveInvoke([show("a")]);
+    await waitFor(() => {
+      expect(view.result.current.loading).toBe(false);
+    });
+    view.unmount();
+  });
+
   it("fetches shows for the root once, then honors the TTL on reopen", async () => {
     setHhpandaGateEnabled(true);
     mockedInvoke.mockResolvedValue([show("a", "A")]);
     const view = renderHook(() => useHhpandaListingRefresh(HHPANDA_ROOT_ID));
     await waitFor(() => {
+      expect(mockedInvoke).toHaveBeenCalledTimes(1);
+    });
+    await waitFor(() => {
       expect(view.result.current.loading).toBe(false);
     });
-    expect(mockedInvoke).toHaveBeenCalledTimes(1);
     expect(mockedInvoke).toHaveBeenCalledWith("video_source_1_list_shows");
     expect(view.result.current.error).toBe(false);
     expect((await listHhpandaShows(ACCOUNT)).map((row) => row.slug)).toEqual([
@@ -70,18 +133,18 @@ describe("useHhpandaListingRefresh", () => {
     ]);
 
     view.rerender();
-    await waitFor(() => {
-      expect(view.result.current.loading).toBe(false);
-    });
+    act(() => {});
+    expect(view.result.current.loading).toBe(false);
     expect(mockedInvoke).toHaveBeenCalledTimes(1);
     view.unmount();
 
     const reopened = renderHook(() =>
       useHhpandaListingRefresh(HHPANDA_ROOT_ID),
     );
-    await waitFor(() => {
-      expect(reopened.result.current.loading).toBe(false);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
     });
+    expect(reopened.result.current.loading).toBe(false);
     expect(mockedInvoke).toHaveBeenCalledTimes(1);
     reopened.unmount();
   });
@@ -145,14 +208,16 @@ describe("useHhpandaListingRefresh", () => {
       useHhpandaListingRefresh(hhpandaShowFolderId("tien-nghich")),
     );
     await waitFor(() => {
-      expect(view.result.current.loading).toBe(false);
+      expect(mockedInvoke).toHaveBeenCalledTimes(1);
     });
-    expect(mockedInvoke).toHaveBeenCalledTimes(1);
+    await waitFor(async () => {
+      expect(await db.hhpandaEpisodes.count()).toBe(1);
+    });
+    expect(view.result.current.loading).toBe(false);
     expect(mockedInvoke).toHaveBeenCalledWith("video_source_1_fetch_show", {
       showId: "tien-nghich",
     });
     expect(view.result.current.error).toBe(false);
-    expect(await db.hhpandaEpisodes.count()).toBe(1);
     view.unmount();
   });
 

@@ -214,9 +214,9 @@ describe("SongCard pin badge overlay", () => {
     expect(badge.className).toContain("top-1");
     expect(badge.className).toContain("right-1");
     expect(badge.className).toContain("pointer-events-none");
-    expect(badge.className).not.toMatch(/\bbg-/);
-    expect(badge.className).not.toMatch(/\brounded/);
-    expect(badge.className).not.toMatch(/\bp-\d/);
+    expect(badge.className).toContain("bg-black/60");
+    expect(badge.className).toContain("rounded-full");
+    expect(badge.className).toContain("p-0.5");
     expect(badge.parentElement?.className).toContain("h-12");
     expect(badge.parentElement?.className).toContain("relative");
     expect(badge.querySelector('path[d="M12 17v5"]')).not.toBeNull();

@@ -7,6 +7,7 @@ import { UnknownValue } from "../../../components/UnknownValue";
 import { formatDuration } from "../../utils/formatDuration";
 import { getListFieldValue } from "../listFieldRegistry";
 import { manifestErrorKey } from "../../../../utils/telegramManifest";
+import { sourceLabelKey } from "../../../../utils/sourceLabels";
 
 // The subtitle row under the filename (folder label, or a file's
 // "artist • duration"): one shared slot so the two branches cannot drift.
@@ -21,6 +22,7 @@ interface SongCardSubtitleProps {
   columnsConfig: ListColumnsConfig;
   filePath: string | undefined;
   needsLogin: boolean;
+  historyMetadata: boolean | undefined;
 }
 
 export function SongCardSubtitle({
@@ -29,8 +31,25 @@ export function SongCardSubtitle({
   columnsConfig,
   filePath,
   needsLogin,
+  historyMetadata,
 }: SongCardSubtitleProps) {
   const { t } = useTranslation();
+  const itemSource = item.sourceKind ?? item.trackInfo?.source;
+  const historySourceLabel = t(sourceLabelKey(itemSource));
+  const ownShowTitle = item.trackInfo?.showTitle?.trim() ?? "";
+  const historyTitle =
+    ownShowTitle !== ""
+      ? ownShowTitle
+      : itemSource === "source3" || item.trackInfo?.source3 !== undefined
+        ? undefined
+        : (item.trackInfo?.parentName?.trim() ?? "") || undefined;
+  const showHistoryMetadata = historyMetadata === true;
+  // Web sources store server/audio type labels in trackInfo.artist for the
+  // play path and default download name; the folder row shows duration only.
+  const isWebEpisodeSource =
+    itemSource === "hhpanda" ||
+    itemSource === "sieutamphim" ||
+    itemSource === "source3";
   // Subtitle for FILES: the artist next to the duration on one line. The
   // artist comes from the same source the play path uses (meta.artist, then
   // the listing's trackInfo.artist — see onPlay in handleCardActivate), so
@@ -38,8 +57,9 @@ export function SongCardSubtitle({
   // absent. A 0/estimated duration is UNKNOWN and is simply omitted instead
   // of rendering a fake "–". Both halves unknown → no subtitle line at all
   // (no gap, no placeholder).
-  const artistText =
-    item.sourceKind === "telegram"
+  const artistText = isWebEpisodeSource
+    ? ""
+    : item.sourceKind === "telegram"
       ? (item.trackInfo?.artist.trim() ?? "")
       : meta.loaded
         ? meta.artist?.trim() || item.trackInfo?.artist.trim() || ""
@@ -80,14 +100,11 @@ export function SongCardSubtitle({
           : t("telegram.manifest.status_ok", { parts: manifest.partCount });
   return item.isFolder ? (
     <div className={SUBTITLE_ROW_CLASS}>
-      <span className="truncate">
+      <span className="truncate min-w-0">
         {needsLogin ? t("drive.needs_login") : t("drive.folders")}
       </span>
       {hhpandaNewCount > 0 ? (
-        <span
-          data-testid="hhpanda-show-new-badge"
-          className={NEW_BADGE_CLASS}
-        >
+        <span data-testid="hhpanda-show-new-badge" className={NEW_BADGE_CLASS}>
           {t("hhpanda.badge.new_count", { count: hhpandaNewCount })}
         </span>
       ) : null}
@@ -97,7 +114,8 @@ export function SongCardSubtitle({
         </span>
       ) : null}
     </div>
-  ) : metadataEntries.length > 0 ||
+  ) : showHistoryMetadata ||
+    metadataEntries.length > 0 ||
     subtitle !== "" ||
     trimmedFilePath !== "" ||
     manifestText !== "" ||
@@ -135,7 +153,36 @@ export function SongCardSubtitle({
           {manifestText}
         </span>
       ) : null}
-      {metadataEntries.length > 0 ? (
+      {showHistoryMetadata ? (
+        // pr-2 (8px) + the row's LIST_GAP gap-4 (16px) = 24px clearance
+        // before the nearest info column. Only the title truncates; the
+        // source label and separator never shrink.
+        <span
+          data-testid="song-card-metadata"
+          className="flex min-w-0 items-center pr-2 text-[11px] font-medium tracking-wide"
+        >
+          {historyTitle !== undefined ? (
+            <>
+              <span
+                data-testid="song-card-history-title"
+                title={historyTitle}
+                className="truncate min-w-0"
+              >
+                {historyTitle}
+              </span>
+              <span aria-hidden="true" className="shrink-0">
+                {" · "}
+              </span>
+            </>
+          ) : null}
+          <span
+            data-testid="song-card-history-source"
+            className="shrink-0 whitespace-nowrap"
+          >
+            {historySourceLabel}
+          </span>
+        </span>
+      ) : metadataEntries.length > 0 ? (
         <span
           data-testid="song-card-metadata-line"
           className="truncate text-[11px] font-medium tracking-wide min-w-0"
@@ -150,7 +197,7 @@ export function SongCardSubtitle({
       ) : subtitle !== "" ? (
         <span
           data-testid="song-card-metadata"
-          className="truncate text-[11px] font-medium tracking-wide shrink-0"
+          className="truncate text-[11px] font-medium tracking-wide min-w-0"
         >
           {subtitle}
         </span>

@@ -6,7 +6,10 @@ import type {
 } from "../db/types";
 import type { DriveItem } from "../types";
 import { sortHhpandaEpisodeRows } from "./hhpandaMapping";
-import { isCanonicalSource3EpisodeId, isCanonicalSource3ShowId } from "./sourceIds";
+import {
+  isCanonicalSource3EpisodeId,
+  isCanonicalSource3ShowId,
+} from "./sourceIds";
 import { source3CoverUrl } from "./source3Covers";
 import {
   SOURCE3_CAPABILITIES,
@@ -32,9 +35,9 @@ export type Source3EpisodeDisplay = {
   unopenable?: boolean | undefined;
 };
 
-export function sortSource3EpisodeRows<
-  T extends { epKey: string },
->(rows: readonly T[]): T[] {
+export function sortSource3EpisodeRows<T extends { epKey: string }>(
+  rows: readonly T[],
+): T[] {
   return sortHhpandaEpisodeRows(
     rows.map((row) => ({ row, ep: row.epKey })),
   ).map((entry) => entry.row);
@@ -138,7 +141,9 @@ export function source3EpisodeToDriveItem(
   display: Source3EpisodeDisplay,
   parentId: string,
   parentName: string,
+  showTitle?: string,
 ): DriveItem {
+  const trimmedShowTitle = showTitle?.trim() ?? "";
   return {
     id: display.id,
     title: display.title,
@@ -157,6 +162,7 @@ export function source3EpisodeToDriveItem(
       originalName: display.originalName,
       parentId,
       parentName,
+      ...(trimmedShowTitle !== "" ? { showTitle: trimmedShowTitle } : {}),
       ...(display.unopenable === true ? { sourceUnavailable: true } : {}),
       source3: {
         showId: display.showId,

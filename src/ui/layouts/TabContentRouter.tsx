@@ -15,6 +15,7 @@ import {
 } from "./editorTabTransition";
 import type { AccountConnectionsSectionProps } from "../Settings/components/AccountConnectionsSection";
 import type { RootFolder } from "../../utils/rootFolders";
+import type { LocateReturnContext } from "../../utils/locateReturn";
 
 const MainContent = React.lazy(() =>
   import("../MainContent/MainContent").then((module) => ({
@@ -66,6 +67,8 @@ interface TabContentRouterProps {
   currentFolderId: string;
   onBreadcrumbClick: (id: string, name: string, index: number) => void;
   highlightedFileId: { id: string; ts: number; folderId: string } | null;
+  clearHighlightedFile?: (() => void) | undefined;
+  onRestoreLocateOrigin?: (() => LocateReturnContext | null) | undefined;
   sortOption: string;
   setSortOption: (val: string) => void;
   theme: ThemeType;
@@ -113,6 +116,8 @@ export function TabContentRouter({
   currentFolderId,
   onBreadcrumbClick,
   highlightedFileId,
+  clearHighlightedFile,
+  onRestoreLocateOrigin,
   sortOption,
   setSortOption,
   theme,
@@ -232,6 +237,8 @@ export function TabContentRouter({
                 currentTrack={currentTrack}
                 isPlaying={isPlaying}
                 highlightedFileId={highlightedFileId}
+                clearHighlightedFile={clearHighlightedFile}
+                onRestoreLocateOrigin={onRestoreLocateOrigin}
                 onRefresh={() => {
                   /* No-op, sync runs in background */
                 }}

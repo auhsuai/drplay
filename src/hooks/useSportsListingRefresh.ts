@@ -42,9 +42,14 @@ export function useSportsListingRefresh(
   useEffect(() => {
     if (!active || targetKey === null) return;
     let alive = true;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the effect is the refresh trigger (same skeleton contract as other listing hooks)
-    setState({ key: targetKey, loading: true, error: false });
-    void ensureSportsFresh(accountId, { force: attempt > 0 }).then((result) => {
+    const onFetchStart = () => {
+      if (!alive) return;
+      setState({ key: targetKey, loading: true, error: false });
+    };
+    void ensureSportsFresh(accountId, {
+      force: attempt > 0,
+      onFetchStart,
+    }).then((result) => {
       if (!alive) return;
       setState({ key: targetKey, loading: false, error: !result.ok });
     });
@@ -81,7 +86,7 @@ export function useSportsListingRefresh(
   const manualSame = manual.key === targetKey;
   return {
     active,
-    loading: active && (!sameKey || state.loading),
+    loading: active && sameKey && state.loading,
     error: manualSame ? manual.error : sameKey && state.error,
     refreshing: active && manualSame && manual.refreshing,
     retry,

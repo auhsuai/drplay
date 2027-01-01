@@ -1,9 +1,25 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type Mock,
+} from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import { useLocateFile } from "./useLocateFile";
 import type { DriveFile } from "../db/db";
-import { TOKEN, CURRENT, FAKE_TIMERS_TOFAKE, fireLocate, flushAsyncWork, locateAndWait, apiResp } from "./useLocateFile.testUtils";
+import {
+  TOKEN,
+  CURRENT,
+  FAKE_TIMERS_TOFAKE,
+  fireLocate,
+  flushAsyncWork,
+  locateAndWait,
+  apiResp,
+} from "./useLocateFile.testUtils";
 const fetchWithAuthMock = vi.hoisted(() => vi.fn());
 const filesGetMock = vi.hoisted(() => vi.fn());
 const telegramTrackGetMock = vi.hoisted(() => vi.fn());
@@ -92,7 +108,7 @@ function seedDb(map: Record<string, Partial<DriveFile> | undefined>) {
 }
 
 describe("useLocateFile — regressions", () => {
-  it("F1: drops a second locate-file while the first is still in flight", async () => {
+  it("F1 (slice 4.4): a newer locate supersedes an in-flight older one; the older result later is ignored", async () => {
     let releaseFirst!: (value: Response) => void;
     const firstCallGate = new Promise<Response>((resolve) => {
       releaseFirst = resolve;
@@ -108,21 +124,26 @@ describe("useLocateFile — regressions", () => {
     expect(mockedFetch).toHaveBeenCalledTimes(1);
 
     await act(async () => {
-      fireLocate({ fileId: "fb" });
+      fireLocate({
+        fileId: "fb",
+        parentId: CURRENT,
+        parentName: "Current",
+      });
       await flushAsyncWork();
     });
 
     expect(mockedFetch).toHaveBeenCalledTimes(1);
-    expect(setters.setIsLoadingTracks).toHaveBeenCalledTimes(1);
+    expect(setters.setIsLoadingTracks.mock.calls).toEqual([[true], [false]]);
+    expect(result.current.highlightedFileId?.id).toBe("fb");
 
     await act(async () => {
       releaseFirst(apiResp({ parents: [CURRENT] }));
       await flushAsyncWork();
     });
-    expect(result.current.highlightedFileId?.id).toBe("fa");
+    expect(result.current.highlightedFileId?.id).toBe("fb");
   });
 
-  it("F3: a newer highlight survives the older locate's pending timer", async () => {
+  it("F3: a newer locate replaces the older highlight and is only cleared by the list callback", async () => {
     mockedFetch.mockResolvedValue(apiResp({ parents: [CURRENT] }));
     const { result } = mountLocate(TOKEN, CURRENT);
 
@@ -135,18 +156,19 @@ describe("useLocateFile — regressions", () => {
     await locateAndWait({ fileId: "fb" });
     expect(result.current.highlightedFileId?.id).toBe("fb");
 
+    // Slice 4.2: no navigation-time timer can clear the newer locate.
     act(() => {
-      vi.advanceTimersByTime(200);
+      vi.advanceTimersByTime(60_000);
     });
     expect(result.current.highlightedFileId?.id).toBe("fb");
 
     act(() => {
-      vi.advanceTimersByTime(4800);
+      result.current.clearHighlightedFile();
     });
     expect(result.current.highlightedFileId).toBeNull();
   });
 
-  it("clears a pending highlight timer on unmount without throwing", async () => {
+  it("unmounts cleanly after a locate (no leftover highlight timers)", async () => {
     mockedFetch.mockResolvedValue(apiResp({ parents: [CURRENT] }));
     const { result, unmount } = mountLocate(TOKEN, CURRENT);
 
@@ -156,12 +178,12 @@ describe("useLocateFile — regressions", () => {
     expect(() => {
       act(() => {
         unmount();
-        vi.advanceTimersByTime(6000);
+        vi.advanceTimersByTime(60_000);
       });
     }).not.toThrow();
   });
 
-  it("B13-1: keeps the auto-clear timer when currentFolderId changes after locate navigation", async () => {
+  it("B13-1: highlight survives the folder-change rerender and clears through the list callback", async () => {
     seedDb({
       fna: { id: "fna", name: "File NA", parentId: "parent-na" },
       "parent-na": { id: "parent-na", name: "Parent NA", parentId: "root" },
@@ -190,7 +212,12 @@ describe("useLocateFile — regressions", () => {
     utils.rerender({ token: TOKEN, folder: "parent-na" });
 
     act(() => {
-      vi.advanceTimersByTime(5000);
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(utils.result.current.highlightedFileId?.id).toBe("fna");
+
+    act(() => {
+      utils.result.current.clearHighlightedFile();
     });
     expect(utils.result.current.highlightedFileId).toBeNull();
   });

@@ -68,6 +68,34 @@ describe("useSportsListingRefresh", () => {
     expect(mockedInvoke).not.toHaveBeenCalled();
   });
 
+  it("never enters loading when reopening with a fresh cache", async () => {
+    setHhpandaGateEnabled(true);
+    const now = Date.now();
+    await db.sportsSync.put({
+      accountId: ACCOUNT,
+      scope: "fixtures",
+      lastSyncedAt: now,
+      cursor: null,
+      updatedAt: now,
+    });
+    let sawLoading = false;
+    const view = renderHook(() => {
+      const current = useSportsListingRefresh(SPORTS_ROOT_ID);
+      if (current.loading) sawLoading = true;
+      return current;
+    });
+    expect(view.result.current.active).toBe(true);
+    expect(view.result.current.loading).toBe(false);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(sawLoading).toBe(false);
+    expect(view.result.current.loading).toBe(false);
+    expect(view.result.current.error).toBe(false);
+    expect(mockedInvoke).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
   it("fetches once, writes the cache, then honors the TTL", async () => {
     setHhpandaGateEnabled(true);
     mockedInvoke.mockResolvedValue({
@@ -78,18 +106,21 @@ describe("useSportsListingRefresh", () => {
     const view = renderHook(() => useSportsListingRefresh(SPORTS_ROOT_ID));
     expect(view.result.current.active).toBe(true);
     await waitFor(() => {
-      expect(view.result.current.loading).toBe(false);
+      expect(mockedInvoke).toHaveBeenCalledTimes(1);
     });
-    expect(mockedInvoke).toHaveBeenCalledTimes(1);
+    await waitFor(async () => {
+      expect(await db.sportsFixtures.count()).toBe(1);
+    });
+    expect(view.result.current.loading).toBe(false);
     expect(mockedInvoke).toHaveBeenCalledWith("sports_list_matches", {});
     expect(view.result.current.error).toBe(false);
-    expect(await db.sportsFixtures.count()).toBe(1);
     view.unmount();
 
     const reopened = renderHook(() => useSportsListingRefresh(SPORTS_ROOT_ID));
-    await waitFor(() => {
-      expect(reopened.result.current.loading).toBe(false);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
     });
+    expect(reopened.result.current.loading).toBe(false);
     expect(mockedInvoke).toHaveBeenCalledTimes(1);
     reopened.unmount();
   });
@@ -137,9 +168,11 @@ describe("useSportsListingRefresh", () => {
       sourcesFailed: [],
     });
     const view = renderHook(() => useSportsListingRefresh(SPORTS_ROOT_ID));
-    await waitFor(() => {
-      expect(view.result.current.loading).toBe(false);
+    await waitFor(async () => {
+      const row = await db.sportsFixtures.get([ACCOUNT, "overdue"]);
+      expect(row).toMatchObject({ status: "finished" });
     });
+    expect(view.result.current.loading).toBe(false);
     expect(mockedInvoke).toHaveBeenCalledTimes(1);
     const updated = await db.sportsFixtures.get([ACCOUNT, "overdue"]);
     expect(updated).toMatchObject({

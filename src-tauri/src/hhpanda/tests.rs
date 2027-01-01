@@ -2501,6 +2501,76 @@ async fn cover_read_serves_only_valid_files_under_root() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+fn real_jpeg_cover(width: u32, height: u32) -> Vec<u8> {
+    let img = image::RgbImage::from_fn(width, height, |x, y| {
+        image::Rgb([(x % 256) as u8, (y % 256) as u8, 120])
+    });
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90)
+        .encode_image(&image::DynamicImage::ImageRgb8(img))
+        .unwrap();
+    out
+}
+
+#[tokio::test]
+async fn cover_cache_resizes_large_image_to_thumb_and_prefers_thumb() {
+    let root = temp_cover_root("resize-thumb");
+    let big = real_jpeg_cover(1024, 512);
+    let fetcher = ScriptedCoverFetcher::new(vec![Ok(cover_response(
+        200,
+        Some("image/jpeg"),
+        big.clone(),
+    ))]);
+    let url = "https://hhpanda.st/wp-content/uploads/2026/12/big.jpg";
+    let thumb = cache_cover_in(&root, &fetcher, "phim-lon", url)
+        .await
+        .expect("large cover cached");
+    assert_eq!(thumb, root.join("phim-lon.thumb.jpg"));
+    assert!(
+        !root.join("phim-lon.jpg").exists(),
+        "original must not be kept"
+    );
+    let bytes = std::fs::read(&thumb).expect("thumb written");
+    assert_ne!(bytes, big);
+    let img = image::load_from_memory(&bytes).expect("thumb is decodable");
+    assert_eq!((img.width(), img.height()), (256, 128));
+
+    let no_network = ScriptedCoverFetcher::new(Vec::new());
+    let reused = cache_cover_in(&root, &no_network, "phim-lon", url)
+        .await
+        .expect("thumb reused");
+    assert_eq!(reused, thumb);
+    assert!(no_network.urls().is_empty());
+
+    // A legacy original next to a thumb never wins over the thumb.
+    std::fs::write(root.join("phim-lon.jpg"), &big).unwrap();
+    let still_thumb = cache_cover_in(&root, &no_network, "phim-lon", url)
+        .await
+        .expect("thumb preferred");
+    assert_eq!(still_thumb, thumb);
+    assert!(no_network.urls().is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn cover_cache_keeps_small_image_bytes_unchanged() {
+    let root = temp_cover_root("small-unchanged");
+    let small = real_jpeg_cover(200, 100);
+    let fetcher = ScriptedCoverFetcher::new(vec![Ok(cover_response(
+        200,
+        Some("image/jpeg"),
+        small.clone(),
+    ))]);
+    let url = "https://hhpanda.st/wp-content/uploads/2026/12/small.jpg";
+    let path = cache_cover_in(&root, &fetcher, "phim-nho", url)
+        .await
+        .expect("small cover cached");
+    assert_eq!(path, root.join("phim-nho.jpg"));
+    assert_eq!(std::fs::read(&path).unwrap(), small);
+    assert!(!root.join("phim-nho.thumb.jpg").exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 // ---------------------------------------------------------------------------
 // Live tests (network; run with `-- --ignored --nocapture`)
 // ---------------------------------------------------------------------------

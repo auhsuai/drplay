@@ -9,6 +9,7 @@ import {
 import type { Track } from "../../../types";
 import { emitPlayerUi } from "../../../player/playerUiBus";
 import { isTelegramTrack } from "../../../utils/telegram";
+import { isSportsSyntheticId, isSportsTrack } from "../../../utils/sportsRoot";
 import { MENU_ITEM_BASE_CLASS } from "./constants";
 import { CopyLinkMenuItem } from "./CopyLinkMenuItem";
 import { MoreMenuItem } from "./MoreMenuItem";
@@ -56,12 +57,14 @@ export function QueueMenuItems({
   if (!track && queueFolder) {
     return (
       <>
-        <MoreMenuItem
-          icon={MapPin}
-          label={t("menu.navigate")}
-          onClick={handleNavigateClick}
-          className={MENU_ITEM_BASE_CLASS}
-        />
+        {!isSportsSyntheticId(queueFolder.id) && (
+          <MoreMenuItem
+            icon={MapPin}
+            label={t("menu.navigate")}
+            onClick={handleNavigateClick}
+            className={MENU_ITEM_BASE_CLASS}
+          />
+        )}
 
         <CopyLinkMenuItem
           fileId={queueFolder.id}
@@ -109,12 +112,14 @@ export function QueueMenuItems({
             t={t}
           />
 
-          <MoreMenuItem
-            icon={MapPin}
-            label={t("menu.navigate")}
-            onClick={handleNavigateClick}
-            className={MENU_ITEM_BASE_CLASS}
-          />
+          {!isSportsTrack(track) && (
+            <MoreMenuItem
+              icon={MapPin}
+              label={t("menu.navigate")}
+              onClick={handleNavigateClick}
+              className={MENU_ITEM_BASE_CLASS}
+            />
+          )}
 
           {isTelegram && (
             <>

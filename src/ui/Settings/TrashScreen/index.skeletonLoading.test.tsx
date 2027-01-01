@@ -164,7 +164,7 @@ describe("TrashScreen skeleton loading", () => {
         <TrashScreen token="test-token" onClose={vi.fn()} />
       </Profiler>,
     );
-    await act(async () => {});
+    await screen.findAllByTestId("skeleton-row");
     unmount();
 
     expect(markers).toContain("skeleton");
@@ -176,7 +176,7 @@ describe("TrashScreen skeleton loading", () => {
     await waitFor(() => {
       expect(deferredCalls).toHaveLength(1);
     });
-    const placeholder = screen.getByTestId("trash-header-skeleton");
+    const placeholder = await screen.findByTestId("trash-header-skeleton");
     const tokens = placeholder.className.split(/\s+/);
     expect(tokens).toContain("h-9");
     expect(tokens).toContain("border-b");
@@ -190,7 +190,7 @@ describe("TrashScreen skeleton loading", () => {
       expect(deferredCalls).toHaveLength(1);
     });
 
-    const status = screen.getByRole("status", { name: "loading" });
+    const status = await screen.findByRole("status", { name: "loading" });
     // The list area is a definite-height flex child (overlay root is
     // fixed inset-0, dialog h-[70vh]) so h-full resolves here.
     expect(status.className).toContain("h-full");

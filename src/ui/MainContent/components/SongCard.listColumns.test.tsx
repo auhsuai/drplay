@@ -3,6 +3,8 @@ import { mockedFetch, makeItem, baseProps } from "./songCardTestUtils";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { SongCard } from "./SongCard";
+import { FileListHeader } from "./FileListHeader";
+import { LIST_NAME_TRACK } from "./listColumnLayout";
 import type { DriveItem } from "../../../types";
 import {
   DEFAULT_LIST_COLUMNS_CONFIG,
@@ -43,7 +45,7 @@ describe("SongCard list columns", () => {
     cleanup();
   });
 
-  it("default keeps Name (min 240px, ellipsis + full-name tooltip), Date and Size columns and existing subtitle", async () => {
+  it("default keeps Name (flexible min-w-0, ellipsis + full-name tooltip), Date and Size columns and existing subtitle", async () => {
     const { container } = render(
       <SongCard
         {...baseProps}
@@ -56,7 +58,11 @@ describe("SongCard list columns", () => {
     const title = container.querySelector("h3") as HTMLElement;
     expect(title.className).toContain("truncate");
     expect(title.getAttribute("title")).toBe("my song.mp3");
-    expect(title.parentElement?.className).toContain("min-w-[240px]");
+    const nameTrack = title.parentElement as HTMLElement;
+    expect(nameTrack.className).toContain("flex-1");
+    expect(nameTrack.className).toContain("min-w-0");
+    expect(nameTrack.className).not.toContain("min-w-[240px]");
+    expect(nameTrack.className.split(" ")).not.toContain("hidden");
     expect(container.querySelector('[data-column="modified"]')).not.toBeNull();
     const sizeCell = container.querySelector(
       '[data-column="size"]',
@@ -65,9 +71,11 @@ describe("SongCard list columns", () => {
     expect(sizeCell.className).toContain("text-right");
     expect(container.querySelector("[data-column-placeholder]")).toBeNull();
     expect(screen.queryByTestId("song-card-metadata-line")).toBeNull();
-    expect((await screen.findByTestId("song-card-metadata")).textContent).toBe(
-      "Artist A • 2:05",
-    );
+    const subtitle = await screen.findByTestId("song-card-metadata");
+    expect(subtitle.textContent).toBe("Artist A • 2:05");
+    expect(subtitle.className).toContain("truncate");
+    expect(subtitle.className).toContain("min-w-0");
+    expect(subtitle.className).not.toContain("shrink-0");
   });
 
   it("renders configured columns with values, right alignment and unknown dim dashes", async () => {
@@ -149,14 +157,98 @@ describe("SongCard list columns", () => {
       '[data-column-placeholder="size"]',
     ) as HTMLElement;
     expect(artist.className).toContain("w-[160px]");
-    expect(artist.className).toContain("hidden lg:block");
+    expect(artist.className).toContain("shrink-0");
+    expect(artist.className).not.toContain("hidden");
     expect(modified.className).toContain("w-[128px]");
-    expect(modified.className).toContain("hidden sm:block");
+    expect(modified.className).toContain("shrink-0");
+    expect(modified.className).not.toContain("hidden");
     expect(size.className).toContain("w-[96px]");
+    expect(size.className).toContain("shrink-0");
     expect(container.querySelector('[data-column="artist"]')).toBeNull();
-    expect(container.querySelector("h3")?.parentElement?.className).toContain(
-      "min-w-[240px]",
+    const nameTrack = container.querySelector("h3")?.parentElement;
+    expect(nameTrack?.className).toContain("flex-1");
+    expect(nameTrack?.className).toContain("min-w-0");
+    expect(nameTrack?.className).not.toContain("min-w-[240px]");
+  });
+
+  it("keeps every configured column and the trailing actions track with no responsive hiding", () => {
+    let config = assignOptionalColumn(DEFAULT_LIST_COLUMNS_CONFIG, 0, "artist");
+    config = assignOptionalColumn(config, 1, "album");
+    const { container } = render(
+      <SongCard {...baseProps} item={makeItem()} columnsConfig={config} />,
     );
+    const nameTrack = container.querySelector("h3")
+      ?.parentElement as HTMLElement;
+    expect(nameTrack.className).toContain("flex-1");
+    expect(nameTrack.className).toContain("min-w-0");
+    for (const column of ["artist", "album", "modified", "size"]) {
+      const cell = container.querySelector(
+        `[data-column="${column}"]`,
+      ) as HTMLElement;
+      expect(cell).not.toBeNull();
+      expect(cell.className).toContain("shrink-0");
+      expect(cell.className).not.toContain("hidden");
+    }
+    const actions = container.querySelector(".w-9");
+    expect(actions).not.toBeNull();
+    expect(actions?.className).toContain("shrink-0");
+    expect(actions?.className).toContain("justify-end");
+  });
+
+  it("header and row share the same Name/Date/Size/actions tracks so columns stay aligned", () => {
+    localStorage.clear();
+    const { container } = render(
+      <>
+        <FileListHeader sortOption="name" onSortChange={() => {}} />
+        <SongCard {...baseProps} item={makeItem()} />
+      </>,
+    );
+    const headers = screen.getAllByRole("columnheader");
+    const nameHeader = headers.find(
+      (el) => el.textContent === "drive.col_name",
+    );
+    const dateHeader = headers.find(
+      (el) => el.textContent === "drive.col_date_modified",
+    );
+    const sizeHeader = headers.find(
+      (el) => el.textContent === "drive.col_size",
+    );
+    expect(nameHeader?.className).toContain(LIST_NAME_TRACK);
+    const nameTrack = container.querySelector("h3")?.parentElement;
+    expect(nameTrack?.className).toContain(LIST_NAME_TRACK);
+    const dateCell = container.querySelector(
+      '[data-column="modified"]',
+    ) as HTMLElement;
+    const sizeCell = container.querySelector(
+      '[data-column="size"]',
+    ) as HTMLElement;
+    expect(dateHeader?.className).toBeTruthy();
+    expect(dateCell.className).toContain(dateHeader?.className ?? "");
+    expect(sizeHeader?.className).toBeTruthy();
+    expect(sizeCell.className).toContain(sizeHeader?.className ?? "");
+    const headerActions = screen.getByRole("button", {
+      name: "drive.columns_settings",
+    }).parentElement;
+    const rowActions = container.querySelector(".w-9");
+    expect(headerActions?.className).toContain("w-9");
+    expect(rowActions?.className).toContain("w-9");
+    expect(rowActions?.className).toContain("shrink-0");
+  });
+
+  it("folder subtitle truncates inside the shrinking Name track", () => {
+    render(
+      <SongCard
+        {...baseProps}
+        item={makeItem({
+          isFolder: true,
+          trackInfo: undefined,
+          title: "A very long folder name that should truncate",
+        })}
+      />,
+    );
+    const folderLabel = screen.getByText("drive.folders");
+    expect(folderLabel.className).toContain("truncate");
+    expect(folderLabel.className).toContain("min-w-0");
   });
 
   it("configured metadata line joins fields with · and renders unknown values as dim dashes", async () => {

@@ -16,6 +16,9 @@ import { filterLanguageFromI18n } from "../search/filterQuery";
 import { useHhpandaGateEnabled } from "./useHhpandaGateEnabled";
 import { isHhpandaItem } from "../utils/hhpandaRoot";
 import { isRootAllowedByHhpandaGate } from "../utils/hhpandaGate";
+import { VIRTUAL_ROOT_ID } from "../utils/driveConstants";
+import { isRootAllowedBySearchSources } from "../utils/searchSources";
+import { useSearchSources } from "./useSearchSources";
 
 const GLOBAL_SEARCH_LIMIT = 500;
 
@@ -121,6 +124,8 @@ export function useDriveSearch(
   setSearchMode: (mode: SearchMode) => void;
   searchSort: SearchSort;
   setSearchSort: (sort: SearchSort) => void;
+  /** Retry the primary (local worker) search for the current query. */
+  retrySearch: () => void;
 } {
   const translation = useTranslation();
   const t = translation.t;
@@ -137,6 +142,8 @@ export function useDriveSearch(
   // context below carries the fresh ids on the next query frame.
   const rootFolders = useDriveStore((state) => state.rootFolders);
   const hhpandaGateEnabled = useHhpandaGateEnabled();
+  const [searchSources] = useSearchSources();
+  const isVirtualRoot = currentFolderId === VIRTUAL_ROOT_ID;
   const visibleRoots = useMemo(
     () =>
       rootFolders.filter((root) =>
@@ -144,17 +151,29 @@ export function useDriveSearch(
       ),
     [rootFolders, hhpandaGateEnabled],
   );
-  const rootIds = useMemo(() => visibleRoots.map((r) => r.id), [visibleRoots]);
+  // Slice 2.3b: the source filter gates Root Folders search only. Internal
+  // search inside a concrete folder/tree always keeps every configured root.
+  const scopedRoots = useMemo(
+    () =>
+      isVirtualRoot
+        ? visibleRoots.filter((root) =>
+            isRootAllowedBySearchSources(rootSource(root), searchSources),
+          )
+        : visibleRoots,
+    [visibleRoots, isVirtualRoot, searchSources],
+  );
+  const rootIds = useMemo(() => scopedRoots.map((r) => r.id), [scopedRoots]);
   const rootNames = useMemo<Record<string, string>>(() => {
     const out: Record<string, string> = {};
-    for (const root of visibleRoots) out[root.id] = root.name;
+    for (const root of scopedRoots) out[root.id] = root.name;
     return out;
-  }, [visibleRoots]);
+  }, [scopedRoots]);
   const rootSources = useMemo<Record<string, RootSource>>(() => {
     const out: Record<string, RootSource> = {};
-    for (const root of visibleRoots) out[root.id] = rootSource(root);
+    for (const root of scopedRoots) out[root.id] = rootSource(root);
     return out;
-  }, [visibleRoots]);
+  }, [scopedRoots]);
+  const localSearchEnabled = !isVirtualRoot || scopedRoots.length > 0;
 
   // NO reset on query change (user feedback 2026-10-31, replaces the old I2
   // reset rule): clearing the query only clears the RESULTS — mode AND sort
@@ -198,8 +217,14 @@ export function useDriveSearch(
   // same render instead of keeping them visible while the next request runs.
   // Empty queries never reach the worker (return []), so the normal Drive
   // listing below wins.
-  const { hits, status, totalMatches, truncated } = useSearchWorker(
-    searchQuery,
+  const {
+    hits,
+    status,
+    totalMatches,
+    truncated,
+    retry: retrySearch,
+  } = useSearchWorker(
+    localSearchEnabled ? searchQuery : "",
     GLOBAL_SEARCH_LIMIT,
     context,
   );
@@ -207,13 +232,15 @@ export function useDriveSearch(
   // Remote (Drive server-side) half of hybrid search. It gates itself: only
   // global mode with a token, at least one configured root and a 2+ char query
   // may hit the network; otherwise it stays idle and this merge degrades to
-  // exactly the local-only list.
+  // exactly the local-only list. Slice 2.3b adds the drive source gate at Root
+  // Folders (shared roots count as Drive).
   const remote = useDriveRemoteSearch(searchQuery, {
     token: token ?? null,
     mode: searchMode,
     rootIds,
     account: account ?? "",
     filterLanguage,
+    driveEnabled: !isVirtualRoot || searchSources.drive,
   });
 
   // The ONLY loading signal the view consumes. Both halves feed the same
@@ -296,5 +323,6 @@ export function useDriveSearch(
     setSearchMode,
     searchSort,
     setSearchSort,
+    retrySearch,
   };
 }

@@ -70,6 +70,7 @@ function hhpandaTrack(overrides: Partial<Track> = {}): Track {
     artist: "Vietsub",
     originalName: "Tập 1.mp4",
     streamUrl: "",
+    parentName: "Tiên Nghịch",
     hhpanda: {
       slug: "tien-nghich",
       ep: "tap-1",
@@ -90,6 +91,7 @@ function stpTrack(overrides: Partial<Track> = {}): Track {
     artist: "hx",
     originalName: "Tập 5.mp4",
     streamUrl: "",
+    parentName: "Conan",
     stp: {
       slug: "conan",
       ep: "tap-5",
@@ -126,14 +128,14 @@ function mockMediaInvoke(
       return Promise.resolve(1_000_000_000);
     if (cmd === "video_source_1_download_media") {
       return Promise.resolve({
-        path: "C:\\Downloads\\Tập 1 - Vietsub.ts",
+        path: "C:\\Downloads\\Tập 1 - Tiên Nghịch - HHPanda.ts",
         size: 2048,
         resumed: false,
       });
     }
     if (cmd === "video_source_2_download_media") {
       return Promise.resolve({
-        path: "C:\\Downloads\\Tập 5 - hx.mp4",
+        path: "C:\\Downloads\\Tập 5 - Conan - SieuTamPhim.mp4",
         size: 4096,
         resumed: false,
       });
@@ -183,9 +185,11 @@ describe("useMenuDownload HHPanda episode flow", () => {
       mockedInvoke.mock.calls.some((c) => c[0] === "start_file_download"),
     ).toBe(false);
 
-    const { request, channel } = mediaStartCall("video_source_1_download_media");
+    const { request, channel } = mediaStartCall(
+      "video_source_1_download_media",
+    );
     expect(request).toMatchObject({
-      destPath: "C:\\Downloads\\Tập 1 - Vietsub",
+      destPath: "C:\\Downloads\\Tập 1 - Tiên Nghịch - HHPanda",
       candidates: [
         { episodeId: "p1", quality: "4k" },
         { episodeId: "p1", quality: "1080" },
@@ -200,10 +204,24 @@ describe("useMenuDownload HHPanda episode flow", () => {
     expect(channel).toBeInstanceOf(MockChannel);
 
     expect(result.current.downloadMessage).toBe(
-      "Saved to: C:\\Downloads\\Tập 1 - Vietsub.ts",
+      "Saved to: C:\\Downloads\\Tập 1 - Tiên Nghịch - HHPanda.ts",
     );
     expect(result.current.downloadMessageKind).toBe("success");
     expect(result.current.showDownloadDialog).toBe(false);
+  });
+
+  it("builds the default filename from episode, show and source", () => {
+    const { result } = renderHook(() => useMenuDownload(t));
+    act(() => {
+      result.current.handleDownloadClick(
+        { stopPropagation: () => {} } as unknown as MouseEvent,
+        hhpandaTrack(),
+        () => {},
+      );
+    });
+    expect(result.current.downloadFileName).toBe(
+      "Tập 1 - Tiên Nghịch - HHPanda",
+    );
   });
 
   it("sends candidates in stored source/quality preference order", async () => {
@@ -261,7 +279,9 @@ describe("useMenuDownload HHPanda episode flow", () => {
       await result.current.executeDownload();
     });
     expect(
-      mockedInvoke.mock.calls.some((c) => c[0] === "video_source_1_download_media"),
+      mockedInvoke.mock.calls.some(
+        (c) => c[0] === "video_source_1_download_media",
+      ),
     ).toBe(false);
   });
 
@@ -273,7 +293,9 @@ describe("useMenuDownload HHPanda episode flow", () => {
     });
     const result = await runDownload(broken);
     expect(
-      mockedInvoke.mock.calls.some((c) => c[0] === "video_source_1_download_media"),
+      mockedInvoke.mock.calls.some(
+        (c) => c[0] === "video_source_1_download_media",
+      ),
     ).toBe(false);
     expect(result.current.downloadMessageKind).toBe("error");
     expect(result.current.downloadMessage).toBeTruthy();
@@ -290,7 +312,9 @@ describe("useMenuDownload HHPanda episode flow", () => {
       "The destination folder can't be used. Choose another folder and try again.",
     );
     expect(
-      mockedInvoke.mock.calls.some((c) => c[0] === "video_source_1_download_media"),
+      mockedInvoke.mock.calls.some(
+        (c) => c[0] === "video_source_1_download_media",
+      ),
     ).toBe(false);
   });
 
@@ -332,11 +356,13 @@ describe("useMenuDownload SieuTamPhim episode flow", () => {
       mockedInvoke.mock.calls.some((c) => c[0] === "start_file_download"),
     ).toBe(false);
 
-    const { request, channel } = mediaStartCall("video_source_2_download_media");
+    const { request, channel } = mediaStartCall(
+      "video_source_2_download_media",
+    );
     expect(request).toMatchObject({
       showId: "conan",
       ep: "tap-5",
-      destPath: "C:\\Downloads\\Tập 5 - hx",
+      destPath: "C:\\Downloads\\Tập 5 - Conan - SieuTamPhim",
     });
     expect("server" in request).toBe(false);
     expect("quality" in request).toBe(false);
@@ -344,9 +370,21 @@ describe("useMenuDownload SieuTamPhim episode flow", () => {
     expect(channel).toBeInstanceOf(MockChannel);
 
     expect(result.current.downloadMessage).toBe(
-      "Saved to: C:\\Downloads\\Tập 5 - hx.mp4",
+      "Saved to: C:\\Downloads\\Tập 5 - Conan - SieuTamPhim.mp4",
     );
     expect(result.current.downloadMessageKind).toBe("success");
+  });
+
+  it("builds the default filename from episode, show and source", () => {
+    const { result } = renderHook(() => useMenuDownload(t));
+    act(() => {
+      result.current.handleDownloadClick(
+        { stopPropagation: () => {} } as unknown as MouseEvent,
+        stpTrack(),
+        () => {},
+      );
+    });
+    expect(result.current.downloadFileName).toBe("Tập 5 - Conan - SieuTamPhim");
   });
 
   it("routes pause/resume/cancel through the shared file_download commands with the same downloadId", async () => {
@@ -443,7 +481,9 @@ describe("useMenuDownload SieuTamPhim episode flow", () => {
 describe("useMenuDownload media download cooldown payload", () => {
   it("sends the explicit random 20–40s range by default for both sources", async () => {
     await runDownload(hhpandaTrack());
-    expect(mediaStartCall("video_source_1_download_media").request.cooldown).toEqual({
+    expect(
+      mediaStartCall("video_source_1_download_media").request.cooldown,
+    ).toEqual({
       minSecs: 20,
       maxSecs: 40,
     });
@@ -461,7 +501,9 @@ describe("useMenuDownload media download cooldown payload", () => {
       JSON.stringify({ mode: "custom", minSecs: 20.5, maxSecs: 20.5 }),
     );
     await runDownload(hhpandaTrack());
-    expect(mediaStartCall("video_source_1_download_media").request.cooldown).toEqual({
+    expect(
+      mediaStartCall("video_source_1_download_media").request.cooldown,
+    ).toEqual({
       minSecs: 20.5,
       maxSecs: 20.5,
     });
@@ -483,7 +525,9 @@ describe("useMenuDownload media download cooldown payload", () => {
       JSON.stringify({ mode: "off" }),
     );
     await runDownload(hhpandaTrack());
-    expect(mediaStartCall("video_source_1_download_media").request.cooldown).toEqual({
+    expect(
+      mediaStartCall("video_source_1_download_media").request.cooldown,
+    ).toEqual({
       minSecs: 0,
       maxSecs: 0,
     });
@@ -505,7 +549,9 @@ describe("useMenuDownload media download cooldown payload", () => {
     };
 
     await start();
-    expect(mediaStartCall("video_source_1_download_media").request.cooldown).toEqual({
+    expect(
+      mediaStartCall("video_source_1_download_media").request.cooldown,
+    ).toEqual({
       minSecs: 20,
       maxSecs: 40,
     });
@@ -519,10 +565,42 @@ describe("useMenuDownload media download cooldown payload", () => {
       });
     });
     await start();
-    expect(mediaStartCall("video_source_1_download_media").request.cooldown).toEqual({
+    expect(
+      mediaStartCall("video_source_1_download_media").request.cooldown,
+    ).toEqual({
       minSecs: 12.5,
       maxSecs: 30.5,
     });
+  });
+});
+
+describe("useMenuDownload web video filename", () => {
+  it("sanitizes Windows-forbidden characters in the show title", async () => {
+    await runDownload(hhpandaTrack({ parentName: "Tiên/Nghịch: Phần 2?" }));
+
+    expect(
+      mediaStartCall("video_source_1_download_media").request.destPath,
+    ).toBe("C:\\Downloads\\Tập 1 - Tiên_Nghịch_ Phần 2_ - HHPanda");
+  });
+
+  it("falls back to showTitle when parentName is absent", async () => {
+    const track = hhpandaTrack({ showTitle: "Thanh Gươm Diệt Quỷ" });
+    delete track.parentName;
+    await runDownload(track);
+
+    expect(
+      mediaStartCall("video_source_1_download_media").request.destPath,
+    ).toBe("C:\\Downloads\\Tập 1 - Thanh Gươm Diệt Quỷ - HHPanda");
+  });
+
+  it("omits the show segment when neither parentName nor showTitle is present", async () => {
+    const track = hhpandaTrack();
+    delete track.parentName;
+    await runDownload(track);
+
+    expect(
+      mediaStartCall("video_source_1_download_media").request.destPath,
+    ).toBe("C:\\Downloads\\Tập 1 - HHPanda");
   });
 });
 

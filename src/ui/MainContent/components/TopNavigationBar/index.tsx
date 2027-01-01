@@ -45,6 +45,10 @@ interface TopNavigationBarProps {
   // Optional header-leading slot rendered immediately left of the Search box
   // (virtual-root source filter icons).
   sourceFilterBar?: React.ReactNode;
+  // Optional controlled search-settings disclosure state so the empty-source
+  // hint in MainContentBody can open the same panel the gear opens.
+  searchSettingsOpen?: boolean | undefined;
+  onSearchSettingsOpenChange?: ((open: boolean) => void) | undefined;
 }
 
 export function TopNavigationBar({
@@ -66,13 +70,27 @@ export function TopNavigationBar({
   showNewFolderButton = true,
   searchInputRef,
   sourceFilterBar,
+  searchSettingsOpen,
+  onSearchSettingsOpenChange,
 }: TopNavigationBarProps) {
   const translation = useTranslation();
   const { t } = translation;
   const filterLanguage = filterLanguageFromI18n(translation);
   const filterFieldRef = React.useRef<HTMLDivElement>(null);
   const filterMirrorRef = React.useRef<HTMLDivElement>(null);
-  const [isSettingsOpen, setIsSettingsOpen] = React.useState(false);
+  const [uncontrolledSettingsOpen, setUncontrolledSettingsOpen] =
+    React.useState(false);
+  const isSettingsOpen = searchSettingsOpen ?? uncontrolledSettingsOpen;
+  const setSettingsOpen = React.useCallback(
+    (open: boolean) => {
+      if (onSearchSettingsOpenChange !== undefined) {
+        onSearchSettingsOpenChange(open);
+      } else {
+        setUncontrolledSettingsOpen(open);
+      }
+    },
+    [onSearchSettingsOpenChange],
+  );
   // One shared DB snapshot for the main box, advanced panel input and display
   // filter input (loaded async once; local suggestions filter it in memory).
   const availableValues = useLibraryFilterValues(
@@ -91,8 +109,8 @@ export function TopNavigationBar({
   });
   const settingsTriggerRef = React.useRef<HTMLButtonElement>(null);
   const closeSettings = React.useCallback(() => {
-    setIsSettingsOpen(false);
-  }, []);
+    setSettingsOpen(false);
+  }, [setSettingsOpen]);
   const tempMode = useTempSearchMode(searchMode);
 
   return (
@@ -127,7 +145,7 @@ export function TopNavigationBar({
             isSettingsOpen={isSettingsOpen}
             onToggleSettings={() => {
               if (!isSettingsOpen) filterInput.dismissSuggestions();
-              setIsSettingsOpen((open) => !open);
+              setSettingsOpen(!isSettingsOpen);
             }}
             settingsTriggerRef={settingsTriggerRef}
             tempMode={tempMode}

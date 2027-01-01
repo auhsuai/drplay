@@ -224,7 +224,6 @@ export function MoreMenuContent({
           onCopyToGoogleClick={onCopyToGoogleClick}
           onCopyToTelegramClick={onCopyToTelegramClick}
           onDeleteManifestClick={onDeleteManifestClick}
-          handleNavigateClick={handleNavigateClick}
           setShowMoveScreen={setShowMoveScreen}
           t={t}
         />

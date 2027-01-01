@@ -1,9 +1,10 @@
-import { CircleAlert, LoaderCircle, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   useSource3ListingRefresh,
   type Source3ListingRefreshState,
 } from "../../../hooks/useSource3ListingRefresh";
+import { ListingStatus } from "./ListingStatus";
 
 function Source3HeaderRefreshView({
   refresh,
@@ -49,9 +50,7 @@ export function Source3HeaderRefresh({
 }) {
   if (refresh) return <Source3HeaderRefreshView refresh={refresh} />;
   return (
-    <Source3HeaderRefreshConnected
-      currentFolderId={currentFolderId ?? ""}
-    />
+    <Source3HeaderRefreshConnected currentFolderId={currentFolderId ?? ""} />
   );
 }
 
@@ -60,65 +59,14 @@ function Source3ListingStatusView({
 }: {
   refresh: Source3ListingRefreshState;
 }) {
-  const { t } = useTranslation();
-  if (!refresh.active) return null;
-  if (
-    !refresh.unopenable &&
-    !refresh.openFailed &&
-    !refresh.error &&
-    !refresh.refreshing &&
-    !refresh.loading
-  ) {
-    return null;
-  }
   return (
-    <div
-      data-testid="source3-listing-status"
-      role="status"
-      aria-live="polite"
-      className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-3 text-sm text-gray-500 dark:text-gray-400 animate-in fade-in duration-200"
-    >
-      {refresh.unopenable ? (
-        <span className="flex items-center gap-2 text-red-500">
-          <CircleAlert className="w-4 h-4 shrink-0" aria-hidden />
-          {t("source3.show_unopenable")}
-        </span>
-      ) : refresh.openFailed ? (
-        <span className="flex items-center gap-2 text-red-500">
-          <CircleAlert className="w-4 h-4 shrink-0" aria-hidden />
-          {t("source3.show_open_failed")}
-          <button
-            type="button"
-            onClick={refresh.retry}
-            className="px-3 py-1 bg-brand-primary hover:bg-brand-hover text-white rounded-lg text-xs font-medium transition-colors"
-          >
-            {t("common.retry")}
-          </button>
-        </span>
-      ) : refresh.error ? (
-        <span className="flex items-center gap-2 text-red-500">
-          <CircleAlert className="w-4 h-4 shrink-0" aria-hidden />
-          {t("source3.load_failed")}
-          <button
-            type="button"
-            onClick={refresh.retry}
-            className="px-3 py-1 bg-brand-primary hover:bg-brand-hover text-white rounded-lg text-xs font-medium transition-colors"
-          >
-            {t("common.retry")}
-          </button>
-        </span>
-      ) : refresh.refreshing ? (
-        <span className="flex items-center gap-2">
-          <LoaderCircle className="w-4 h-4 animate-spin" aria-hidden />
-          {t("source3.refreshing")}
-        </span>
-      ) : (
-        <span className="flex items-center gap-2">
-          <LoaderCircle className="w-4 h-4 animate-spin" aria-hidden />
-          {t("source3.loading")}
-        </span>
-      )}
-    </div>
+    <ListingStatus
+      refresh={refresh}
+      testId="source3-listing-status"
+      loadFailedKey="source3.load_failed"
+      unopenableKey="source3.show_unopenable"
+      openFailedKey="source3.show_open_failed"
+    />
   );
 }
 
@@ -140,8 +88,6 @@ export function Source3ListingStatus({
 }) {
   if (refresh) return <Source3ListingStatusView refresh={refresh} />;
   return (
-    <Source3ListingStatusConnected
-      currentFolderId={currentFolderId ?? ""}
-    />
+    <Source3ListingStatusConnected currentFolderId={currentFolderId ?? ""} />
   );
 }

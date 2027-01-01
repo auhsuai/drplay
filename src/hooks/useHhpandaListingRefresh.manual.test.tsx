@@ -94,9 +94,9 @@ describe("useHhpandaListingRefresh manual refresh", () => {
 
     const view = renderHook(() => useHhpandaListingRefresh(HHPANDA_ROOT_ID));
     await waitFor(() => {
-      expect(view.result.current.loading).toBe(false);
+      expect(listCalls).toBe(1);
     });
-    expect(listCalls).toBe(1);
+    expect(view.result.current.loading).toBe(false);
 
     act(() => {
       view.result.current.refreshNow();
@@ -117,7 +117,9 @@ describe("useHhpandaListingRefresh manual refresh", () => {
       (await listHhpandaShows(ACCOUNT)).map((row) => row.slug).sort(),
     ).toEqual(["a", "b"]);
     expect(
-      mockedInvoke.mock.calls.some(([cmd]) => cmd === "video_source_1_fetch_updates"),
+      mockedInvoke.mock.calls.some(
+        ([cmd]) => cmd === "video_source_1_fetch_updates",
+      ),
     ).toBe(true);
     view.unmount();
   });
@@ -155,7 +157,9 @@ describe("useHhpandaListingRefresh manual refresh", () => {
     ]);
     // List failed, so the incremental step was skipped.
     expect(
-      mockedInvoke.mock.calls.some(([cmd]) => cmd === "video_source_1_fetch_updates"),
+      mockedInvoke.mock.calls.some(
+        ([cmd]) => cmd === "video_source_1_fetch_updates",
+      ),
     ).toBe(false);
     view.unmount();
   });
@@ -181,9 +185,9 @@ describe("useHhpandaListingRefresh manual refresh", () => {
       useHhpandaListingRefresh(hhpandaShowFolderId("tien-nghich")),
     );
     await waitFor(() => {
-      expect(view.result.current.loading).toBe(false);
+      expect(showCalls).toBe(1);
     });
-    expect(showCalls).toBe(1);
+    expect(view.result.current.loading).toBe(false);
 
     act(() => {
       view.result.current.refreshNow();

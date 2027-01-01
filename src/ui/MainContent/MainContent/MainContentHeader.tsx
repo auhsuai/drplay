@@ -6,7 +6,7 @@ import type { HhpandaListingRefreshState } from "../../../hooks/useHhpandaListin
 import type { StpListingRefreshState } from "../../../hooks/useSieutamphimListingRefresh";
 import type { Source3ListingRefreshState } from "../../../hooks/useSource3ListingRefresh";
 import type { SportsListingRefreshState } from "../../../hooks/useSportsListingRefresh";
-import type { RootSource } from "../../../utils/rootFolders";
+import type { RootSourceCategory } from "../../../utils/rootFolders";
 import { MainHeaderChrome } from "../components/MainHeaderChrome";
 import { RootSourceFilterBar } from "../components/RootSourceFilterBar";
 import {
@@ -49,9 +49,12 @@ interface MainContentHeaderProps {
   sportsRefresh?: SportsListingRefreshState | undefined;
   sportsRootActive?: boolean | undefined;
   sportsMatchActive?: boolean | undefined;
-  effectiveSourceFilter: RootSource[];
-  availableRootSources: RootSource[];
-  setSourceFilter: Dispatch<SetStateAction<RootSource[]>>;
+  effectiveSourceFilter: RootSourceCategory[];
+  availableCategories: RootSourceCategory[];
+  categoryCounts: Record<RootSourceCategory, number>;
+  setSourceFilter: Dispatch<SetStateAction<RootSourceCategory[]>>;
+  searchSettingsOpen: boolean;
+  onSearchSettingsOpenChange: (open: boolean) => void;
 }
 
 export function MainContentHeader({
@@ -90,8 +93,11 @@ export function MainContentHeader({
   sportsRootActive = false,
   sportsMatchActive = false,
   effectiveSourceFilter,
-  availableRootSources,
+  availableCategories,
+  categoryCounts,
   setSourceFilter,
+  searchSettingsOpen,
+  onSearchSettingsOpenChange,
 }: MainContentHeaderProps) {
   // Search sort wiring (Phase B2): while a search is active the header's
   // sortOption/onSortChange route through the SEARCH sort model, never the
@@ -156,26 +162,29 @@ export function MainContentHeader({
       sportsRefresh={isSearchActive ? undefined : sportsRefresh}
       sportsRootActive={isSearchActive ? false : sportsRootActive}
       sportsMatchActive={isSearchActive ? false : sportsMatchActive}
+      searchSettingsOpen={searchSettingsOpen}
+      onSearchSettingsOpenChange={onSearchSettingsOpenChange}
       sourceFilterBar={
         isVirtualRoot ? (
           <RootSourceFilterBar
-            selectedSources={effectiveSourceFilter}
-            availableSources={availableRootSources}
-            onToggleSource={(source, additive) => {
+            selectedCategories={effectiveSourceFilter}
+            availableCategories={availableCategories}
+            categoryCounts={categoryCounts}
+            onToggleCategory={(category, additive) => {
               setSourceFilter(() => {
                 const prev = effectiveSourceFilter;
                 if (!additive) {
-                  return prev.length === 1 && prev[0] === source
+                  return prev.length === 1 && prev[0] === category
                     ? []
-                    : [source];
+                    : [category];
                 }
-                if (prev.includes(source)) {
+                if (prev.includes(category)) {
                   // Last-one guard: keep the last selected source instead
                   // of allowing an empty selection.
                   if (prev.length === 1) return prev;
-                  return prev.filter((item) => item !== source);
+                  return prev.filter((item) => item !== category);
                 }
-                return [...prev, source];
+                return [...prev, category];
               });
             }}
           />

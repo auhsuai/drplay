@@ -12,6 +12,8 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { LikedSongs } from "./LikedSongs";
 import { DEBUG_EVENTS } from "../debug/debugEvents";
 import en from "../../locales/en/translation.json";
+import { TABS } from "../../utils/driveConstants";
+import { requestLocateTabScrollRestore } from "../../utils/locateReturn";
 
 // Resolve keys against the real en resources so assertions read the shipped
 // copy instead of hard-coded fallbacks (HomeTab.test convention). The second
@@ -431,9 +433,9 @@ describe("LikedSongs pin badge", () => {
     expect(badge.className).toContain("top-0.5");
     expect(badge.className).toContain("right-0.5");
     expect(badge.className).toContain("pointer-events-none");
-    expect(badge.className).not.toMatch(/\bbg-/);
-    expect(badge.className).not.toMatch(/\brounded/);
-    expect(badge.className).not.toMatch(/\bp-\d/);
+    expect(badge.className).toContain("bg-black/60");
+    expect(badge.className).toContain("rounded-full");
+    expect(badge.className).toContain("p-0.5");
     expect(badge.parentElement?.className).toContain("w-10");
     expect(badge.parentElement?.className).toContain("h-10");
     expect(badge.parentElement?.className).toContain("relative");
@@ -449,5 +451,71 @@ describe("LikedSongs pin badge", () => {
     await screen.findByText("Liked Track 1");
 
     expect(screen.queryByTestId("pin-badge")).toBeNull();
+  });
+});
+
+describe("LikedSongs right-click locate skips Sports", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("does not dispatch locate-file when right-clicking a Sports liked track", async () => {
+    localStorage.setItem("drplay_hhpanda_gate_enabled", "true");
+    const sportsTrack = {
+      ...TRACK,
+      id: "sports-match:abc123",
+      title: "Home vs Away",
+      source: "sports",
+    };
+    mocks.getFavorites.mockResolvedValue([sportsTrack]);
+    const locateSpy = vi.fn();
+    window.addEventListener("locate-file", locateSpy);
+    try {
+      renderView();
+      await screen.findByText("Home vs Away");
+
+      fireEvent.contextMenu(screen.getByText("Home vs Away"));
+
+      expect(locateSpy).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("locate-file", locateSpy);
+    }
+  });
+
+  it("still dispatches locate-file for a non-Sports liked track", async () => {
+    mocks.getFavorites.mockResolvedValue([TRACK]);
+    const locateSpy = vi.fn();
+    window.addEventListener("locate-file", locateSpy);
+    try {
+      renderView();
+      await screen.findByText("Liked Track 1");
+
+      fireEvent.contextMenu(screen.getByText("Liked Track 1"));
+
+      expect(locateSpy).toHaveBeenCalledTimes(1);
+      expect(
+        (locateSpy.mock.calls[0]?.[0] as CustomEvent).detail,
+      ).toMatchObject({ fileId: TRACK.id });
+    } finally {
+      window.removeEventListener("locate-file", locateSpy);
+    }
+  });
+});
+
+describe("LikedSongs locate return scroll restore (slice 4.3)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("re-applies the saved scroll offset once favorites render after remount", async () => {
+    mocks.getFavorites.mockResolvedValue([TRACK]);
+    requestLocateTabScrollRestore(TABS.likedSongs, 180);
+    const { container } = renderView();
+    await screen.findByText("Liked Track 1");
+
+    const main = container.querySelector("main");
+    expect(main?.scrollTop).toBe(180);
   });
 });

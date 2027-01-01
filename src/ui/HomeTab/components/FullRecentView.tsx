@@ -18,6 +18,7 @@ import {
   toPlaybackTrack,
   type RecentItem,
 } from "../recentView";
+import { useRecentSource3ShowTitles } from "../recentShowTitles";
 
 // Date column follows the My Drive convention (FileListHeader): desc =
 // newest-first, so the default "recent" order opens the Date column active.
@@ -157,6 +158,8 @@ export function FullRecentView({
   const { t } = useTranslation();
   const [columnsConfig] = useListColumnsConfig();
   const visibleRecent = useDisplayFilteredTracks(recent, "");
+  // One bulk Dexie read for old Rophim rows that lack Track.showTitle.
+  const source3ShowTitles = useRecentSource3ShowTitles(recent);
   // One live pins read for the whole Recent/Recently Added list; rows receive
   // only the boolean, never a liveQuery subscription of their own.
   const pinnedIds = usePinnedIds();
@@ -354,12 +357,22 @@ export function FullRecentView({
             {rowVirtualizer.getVirtualItems().map((virtualRow) => {
               const track = filteredItems[virtualRow.index];
               if (track === undefined) return null;
+              const showId = track.source3?.showId.trim() ?? "";
+              const resolvedShowTitle =
+                track.showTitle?.trim() ||
+                (showId !== "" ? source3ShowTitles.get(showId) : undefined);
+              const trackInfo =
+                resolvedShowTitle !== undefined &&
+                resolvedShowTitle !== track.showTitle
+                  ? { ...track, showTitle: resolvedShowTitle }
+                  : track;
               const driveItem: DriveItem = {
                 id: track.id,
                 title: track.title,
                 isFolder: false,
                 size: track.size,
-                trackInfo: track,
+                trackInfo,
+                sourceKind: track.source,
                 // Internal transport only: SongCard's Date cell renders
                 // formatModifiedDate(item.modifiedTime), so the viewDate
                 // (last-played for Recent Files, file mtime for Recently
@@ -389,6 +402,7 @@ export function FullRecentView({
                     onRefresh={() => {}}
                     onRemoveItem={handleRemoveTrack}
                     menuVariant="recent"
+                    historyMetadata={!isRecentlyAdded}
                     isCurrent={!!currentTrack && track.id === currentTrack.id}
                     isPlaying={isPlaying}
                     isPinned={pinnedIds.has(track.id)}

@@ -232,7 +232,7 @@ describe("FullRecentView search file path", () => {
       expect(
         alphaSubtitle.querySelector('[data-testid="song-card-metadata"]')
           ?.textContent,
-      ).toBe("Artist A • 2:05");
+      ).toBe("Google Drive");
     });
     expect(alphaSubtitle.children[0]).toBe(
       alphaSubtitle.querySelector('[data-testid="song-card-metadata"]'),

@@ -6,7 +6,13 @@ import { db } from "../db/db";
 import { useDriveSearch } from "./useDriveSearch";
 import { useDriveStore } from "../store/driveStore";
 import { resetSearchWorkerState } from "../search/search.worker";
-import { ROOT_ID, FOLDER_A, makeFile, settle } from "./useDriveSearch.testUtils";
+import {
+  ROOT_ID,
+  FOLDER_A,
+  makeFile,
+  settle,
+} from "./useDriveSearch.testUtils";
+import { writeSearchSources } from "../utils/searchSources";
 // Phase A hook-state tests (I2): mode/sort state machine + root wiring.
 // Inline search path (jsdom has no Worker) with the REAL engine over
 // fake-indexeddb tables; debounce + rebuild settle inside act (350ms > 150ms
@@ -101,6 +107,7 @@ describe("useDriveSearch phase A (mode/sort/roots)", () => {
   });
 
   it("H5. recursive at VIRTUAL_ROOT behaves like global (all roots scope)", async () => {
+    writeSearchSources({ web: true, drive: true, telegram: false });
     await db.files.bulkPut([
       makeFile(FOLDER_A, "Root A", { isFolder: true, mimeType: FOLDER_MIME }),
       makeFile("a1", "Song inside.mp3", { parentId: FOLDER_A }),
@@ -354,6 +361,7 @@ describe("useDriveSearch phase A (mode/sort/roots)", () => {
   });
 
   it("H14. folder mode at VIRTUAL_ROOT matches the configured roots only", async () => {
+    writeSearchSources({ web: true, drive: true, telegram: false });
     act(() => {
       useDriveStore.setState({
         rootFolders: [

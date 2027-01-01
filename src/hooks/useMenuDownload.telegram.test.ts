@@ -111,6 +111,7 @@ function telegramTrack(overrides: Partial<Track> = {}): Track {
     originalName: "tg-song.flac",
     streamUrl: "tg-stream://-1001/42",
     size: 12345,
+    parentName: "TG Folder",
     ...overrides,
   });
 }

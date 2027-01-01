@@ -9,7 +9,6 @@ import {
   render,
   screen,
   waitFor,
-  within,
 } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import en from "../../../locales/en/translation.json";
@@ -193,7 +192,8 @@ describe("MainContent Video source 3 online search", () => {
     const props = makeProps();
     render(<MainContent {...props} />);
     const section = await screen.findByTestId("source3-search-section");
-    expect(within(section).getByText(en.source3.search.heading)).toBeTruthy();
+    expect(section.getAttribute("aria-label")).toBe(en.source3.search.heading);
+    expect(screen.queryByText(en.source3.search.heading)).toBeNull();
     const row = await screen.findByTestId("source3-search-row");
     expect(row.getAttribute("data-source3-slug")).toBe(SHOW_ID);
     expect(mockedInvoke).toHaveBeenCalledWith(SOURCE3_SEARCH_SHOWS_COMMAND, {

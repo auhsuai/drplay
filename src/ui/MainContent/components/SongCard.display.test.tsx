@@ -3,7 +3,7 @@ import { mockedFetch, makeItem, baseProps } from "./songCardTestUtils";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, waitFor, act } from "@testing-library/react";
 import { SongCard } from "./SongCard";
-import { LIST_DATE_TRACK, LIST_SIZE_TRACK } from "./listColumnLayout";
+import { LIST_DATE_WIDTH, LIST_SIZE_TRACK } from "./listColumnLayout";
 import type { DriveItem } from "../../../types";
 
 describe("SongCard now-playing visual distinction (hover-like gray, no lift)", () => {
@@ -329,7 +329,7 @@ describe("SongCard hideColumns (virtual root rows)", () => {
     );
 
     // Both column tracks are gone.
-    const dateWidth = LIST_DATE_TRACK.split(" ")[1] ?? "";
+    const dateWidth = LIST_DATE_WIDTH;
     const sizeWidth = LIST_SIZE_TRACK.split(" ")[0] ?? "";
     const cells = Array.from(container.querySelectorAll("span"));
     expect(cells.filter((el) => el.className.includes(dateWidth))).toHaveLength(
@@ -354,7 +354,7 @@ describe("SongCard hideColumns (virtual root rows)", () => {
     const { container } = render(
       <SongCard {...baseProps} item={makeItem({ modifiedTime: undefined })} />,
     );
-    const dateWidth = LIST_DATE_TRACK.split(" ")[1] ?? "";
+    const dateWidth = LIST_DATE_WIDTH;
     expect(
       Array.from(container.querySelectorAll("span")).filter((el) =>
         el.className.includes(dateWidth),

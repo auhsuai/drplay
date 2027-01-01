@@ -36,6 +36,7 @@ import { isHhpandaTrack } from "../utils/hhpandaRoot";
 import { isHhpandaGateEnabled } from "../utils/hhpandaGate";
 import { isStpTrack } from "../utils/sieutamphimRoot";
 import { isSource3Track } from "../utils/source3Root";
+import { sourceLabelKey } from "../utils/sourceLabels";
 import { buildHhpandaDownloadCandidates } from "../utils/hhpandaPlayback";
 import { toMediaDownloadCooldownPayload } from "../utils/mediaDownloadCooldown";
 import { useMediaDownloadCooldownConfig } from "./useMediaDownloadCooldown";
@@ -76,6 +77,19 @@ async function assertEnoughFreeSpace(
       "insufficient_space: not enough free space on the destination drive",
     );
   }
+}
+
+// Web video episodes default to "Tập N - Show - Site" so two shows with the
+// same episode number never collide in the download folder.
+function isWebVideoSource(track: Track): boolean {
+  return track.source === "hhpanda" || track.source === "sieutamphim";
+}
+
+function webVideoDownloadName(track: Track, t: TFunction): string {
+  const showTitle = (track.parentName ?? track.showTitle ?? "").trim();
+  return [track.title.trim(), showTitle, t(sourceLabelKey(track.source))]
+    .filter((part) => part !== "")
+    .join(" - ");
 }
 
 export function useMenuDownload(t: TFunction) {
@@ -171,7 +185,9 @@ export function useMenuDownload(t: TFunction) {
     setDownloadFileName(
       manifestTarget !== null
         ? stripAudioExtension(track.originalName?.trim() || track.title)
-        : `${track.title} - ${track.artist || t("common.unknown")}`,
+        : isWebVideoSource(track)
+          ? webVideoDownloadName(track, t)
+          : `${track.title} - ${track.artist || t("common.unknown")}`,
     );
     setDownloadProgress(null);
     setDownloadPaused(false);
@@ -255,7 +271,9 @@ export function useMenuDownload(t: TFunction) {
 
     const track = downloadTrack;
     if (isSource3Track(track)) {
-      throw new Error("media_unavailable: Video source 3 download is not supported");
+      throw new Error(
+        "media_unavailable: Video source 3 download is not supported",
+      );
     }
     const manifestTarget = parseTelegramManifestTrackId(track.id);
     const telegram = isTelegramTrack(track) || manifestTarget !== null;
@@ -331,10 +349,13 @@ export function useMenuDownload(t: TFunction) {
           if (candidates.length === 0) {
             throw new Error("media_unavailable: missing episode metadata");
           }
-          result = await invoke<FileDownloadResult>("video_source_1_download_media", {
-            request: { downloadId, destPath, candidates, cooldown },
-            onProgress: channel,
-          });
+          result = await invoke<FileDownloadResult>(
+            "video_source_1_download_media",
+            {
+              request: { downloadId, destPath, candidates, cooldown },
+              onProgress: channel,
+            },
+          );
         }
         setDownloadMessage(`${t("menu.saved_at")} ${result.path}`);
         setDownloadMessageKind("success");

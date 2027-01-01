@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { CircleAlert, Link, LoaderCircle } from "lucide-react";
+import { Link } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { Source3SearchState } from "../../../hooks/useSource3Search";
+import { usePinnedIds } from "../../../hooks/usePinnedIds";
 import {
   coverRetrySrc,
   FOLDER_COVER_MAX_RETRIES,
@@ -11,13 +12,24 @@ import {
   ensureSource3CoverCached,
   source3CoverUrl,
 } from "../../../utils/source3Covers";
+import {
+  SOURCE3_ROOT_ID,
+  source3ShowFolderId,
+} from "../../../utils/source3Root";
+import { WebShowSearchRow } from "./WebShowSearchRow";
+import { SearchErrorBox } from "./SearchErrorBox";
+import { WebSourceBadge } from "./WebSourceBadge";
 
 function Source3SearchRow({
   show,
   onSelect,
+  isPinned,
+  showSourceBadge,
 }: {
   show: Source3ShowSummary;
   onSelect: (show: Source3ShowSummary) => void;
+  isPinned: boolean;
+  showSourceBadge: boolean;
 }) {
   const initialCoverPath = show.coverPath?.trim() ?? "";
   const [coverPath, setCoverPath] = useState(initialCoverPath);
@@ -50,49 +62,48 @@ function Source3SearchRow({
       : null;
 
   return (
-    <button
-      type="button"
-      data-testid="source3-search-row"
-      data-source3-slug={show.slug}
-      aria-label={show.title}
+    <WebShowSearchRow
+      folderId={source3ShowFolderId(show.slug)}
       title={show.title}
-      onClick={() => {
+      sourceKind="source3"
+      parentId={SOURCE3_ROOT_ID}
+      isPinned={isPinned}
+      onSelect={() => {
         onSelect(coverPath !== "" ? { ...show, coverPath } : show);
       }}
-      className="group w-full cursor-pointer rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/50"
+      testId="source3-search-row"
+      dataAttributes={{ "data-source3-slug": show.slug }}
+      sourceBadge={
+        showSourceBadge ? <WebSourceBadge source="source3" /> : undefined
+      }
     >
-      <div className="relative w-full rounded-xl p-3 transition-all duration-300 flex items-center gap-4 bg-[#F8F9FA] dark:bg-[#202124] hover:bg-gray-100 dark:hover:bg-[#2a2b2f] hover:shadow-md active:scale-[0.98] motion-reduce:transition-none">
-        {src !== null ? (
-          <img
-            data-testid="source3-search-cover"
-            src={src}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            onError={() => {
-              if (localUrl !== null) {
-                setFailedCover({
-                  url: localUrl,
-                  attempts: failedAttempts + 1,
-                });
-              }
-            }}
-            className="w-12 h-12 rounded-lg object-cover shrink-0 bg-gray-200 dark:bg-[#121212]"
-          />
-        ) : (
-          <div
-            data-testid="source3-search-placeholder"
-            className="relative w-12 h-12 rounded-lg flex items-center justify-center shrink-0 bg-amber-100 dark:bg-amber-900/30 text-amber-500"
-            aria-hidden="true"
-          >
-            <Link className="w-6 h-6" />
-          </div>
-        )}
-        <span className="overflow-hidden flex-1 min-w-0 font-semibold text-[15px] transition-colors truncate leading-tight text-gray-800 dark:text-gray-200 group-hover:text-brand-text">
-          {show.title}
-        </span>
-      </div>
-    </button>
+      {src !== null ? (
+        <img
+          data-testid="source3-search-cover"
+          src={src}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onError={() => {
+            if (localUrl !== null) {
+              setFailedCover({
+                url: localUrl,
+                attempts: failedAttempts + 1,
+              });
+            }
+          }}
+          className="w-12 h-12 rounded-lg object-cover bg-gray-200 dark:bg-[#121212]"
+        />
+      ) : (
+        <div
+          data-testid="source3-search-placeholder"
+          className="w-12 h-12 rounded-lg flex items-center justify-center bg-amber-100 dark:bg-amber-900/30 text-amber-500"
+          aria-hidden="true"
+        >
+          <Link className="w-6 h-6" />
+        </div>
+      )}
+    </WebShowSearchRow>
   );
 }
 
@@ -100,13 +111,19 @@ function Source3SearchRow({
 export function Source3SearchSection({
   state,
   onSelect,
+  onRetry,
+  showSourceBadge = false,
 }: {
   state: Source3SearchState;
   onSelect: (show: Source3ShowSummary) => void;
+  onRetry?: (() => void) | undefined;
+  showSourceBadge?: boolean | undefined;
 }) {
   const { t } = useTranslation();
+  const pinnedIds = usePinnedIds();
   if (
     state.status === "idle" ||
+    state.status === "loading" ||
     (state.status === "success" && state.items.length === 0)
   ) {
     return null;
@@ -118,31 +135,22 @@ export function Source3SearchSection({
       aria-label={t("source3.search.heading")}
       className="pb-3"
     >
-      <div className="pb-2 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
-        {t("source3.search.heading")}
-      </div>
-      {state.status === "loading" ? (
-        <div
-          data-testid="source3-search-loading"
-          role="status"
-          className="flex items-center gap-2 rounded-xl bg-[#F8F9FA] px-3 py-2.5 text-sm text-gray-500 dark:bg-[#202124] dark:text-gray-400"
-        >
-          <LoaderCircle className="w-4 h-4 animate-spin shrink-0" aria-hidden />
-          {t("source3.search.loading")}
-        </div>
-      ) : state.status === "error" ? (
-        <div
-          data-testid="source3-search-error"
-          role="status"
-          className="flex items-center gap-2 rounded-xl bg-red-50 px-3 py-2.5 text-sm font-medium text-red-600 dark:bg-red-900/20 dark:text-red-400"
-        >
-          <CircleAlert className="w-4 h-4 shrink-0" aria-hidden />
-          {t("source3.search.error")}
-        </div>
+      {state.status === "error" ? (
+        <SearchErrorBox
+          testId="source3-search-error"
+          message={t("source3.search.error")}
+          onRetry={onRetry}
+        />
       ) : (
         <div className="flex flex-col gap-2">
           {state.items.map((show) => (
-            <Source3SearchRow key={show.slug} show={show} onSelect={onSelect} />
+            <Source3SearchRow
+              key={show.slug}
+              show={show}
+              onSelect={onSelect}
+              isPinned={pinnedIds.has(source3ShowFolderId(show.slug))}
+              showSourceBadge={showSourceBadge}
+            />
           ))}
         </div>
       )}

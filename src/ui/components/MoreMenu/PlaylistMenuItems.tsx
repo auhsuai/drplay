@@ -9,6 +9,7 @@ import {
 import type { Track } from "../../../types";
 import { emitPlayerUi } from "../../../player/playerUiBus";
 import { isTelegramTrack } from "../../../utils/telegram";
+import { isSportsTrack } from "../../../utils/sportsRoot";
 import { MENU_ITEM_BASE_CLASS } from "./constants";
 import { CopyLinkMenuItem } from "./CopyLinkMenuItem";
 import { MoreMenuItem } from "./MoreMenuItem";
@@ -76,12 +77,14 @@ export function PlaylistMenuItems({
         className={MENU_ITEM_BASE_CLASS}
       />
 
-      <MoreMenuItem
-        icon={MapPin}
-        label={t("menu.navigate")}
-        onClick={handleNavigateClick}
-        className={MENU_ITEM_BASE_CLASS}
-      />
+      {!isSportsTrack(track) && (
+        <MoreMenuItem
+          icon={MapPin}
+          label={t("menu.navigate")}
+          onClick={handleNavigateClick}
+          className={MENU_ITEM_BASE_CLASS}
+        />
+      )}
 
       <CopyLinkMenuItem
         fileId={track.id}

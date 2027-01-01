@@ -92,6 +92,11 @@ interface SongCardProps {
    * approved default (Date modified + Size visible, existing subtitle line).
    */
   columnsConfig?: ListColumnsConfig | undefined;
+  /**
+   * Recent Files rows show the history metadata line ("show/folder · source")
+   * instead of the default artist • duration line.
+   */
+  historyMetadata?: boolean | undefined;
 }
 
 export const SongCard = React.memo(
@@ -129,6 +134,7 @@ export const SongCard = React.memo(
     watchProgress,
     filePath,
     columnsConfig = DEFAULT_LIST_COLUMNS_CONFIG,
+    historyMetadata,
   }: SongCardProps) {
     const cardRef = React.useRef<HTMLDivElement>(null);
     const imgRef = React.useRef<HTMLImageElement>(null);
@@ -140,7 +146,6 @@ export const SongCard = React.memo(
     const isFlashOn = useHighlightFlash({
       isHighlighted,
       highlightTrigger,
-      cardRef,
     });
     const keyboardCardNavEnabled = useKeyboardCardActivationEnabled();
     const [isContextMenuOpen, setIsContextMenuOpen] = useState(false);
@@ -214,7 +219,7 @@ export const SongCard = React.memo(
             className={
               needsLogin
                 ? `relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} active:scale-[0.98] w-full hover:shadow-md bg-[#F8F9FA] dark:bg-[#202124]`
-                : `relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} active:scale-[0.98] w-full hover:shadow-md ${cardStateClass(isFlashOn, isSelected, isCurrent)}`
+                : `relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} active:scale-[0.98] w-full hover:shadow-md ${cardStateClass(isFlashOn, isSelected, isCurrent)} ${isFlashOn ? "flash-highlight" : ""}`
             }
           >
             {/* Watch bar: "where the user last was in this file".
@@ -297,6 +302,7 @@ export const SongCard = React.memo(
                 columnsConfig={columnsConfig}
                 filePath={filePath}
                 needsLogin={needsLogin}
+                historyMetadata={historyMetadata}
               />
             </div>
             {!hideColumns && (
@@ -393,7 +399,10 @@ export const SongCard = React.memo(
       // line; a late-resolved path must reach the mounted card.
       prev.filePath === next.filePath &&
       // Column/metadata-line config changes must reach mounted rows.
-      prev.columnsConfig === next.columnsConfig
+      prev.columnsConfig === next.columnsConfig &&
+      prev.historyMetadata === next.historyMetadata &&
+      // Late-resolved Rophim show title must reach the mounted row.
+      prev.item.trackInfo?.showTitle === next.item.trackInfo?.showTitle
     );
   },
 );

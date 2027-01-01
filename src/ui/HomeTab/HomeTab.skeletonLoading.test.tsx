@@ -1,5 +1,10 @@
 // @vitest-environment jsdom
-import { baseProps, mirrorRow, DRIVE_FILES_CHANGED, __hoisted } from "./testUtils";
+import {
+  baseProps,
+  mirrorRow,
+  DRIVE_FILES_CHANGED,
+  __hoisted,
+} from "./testUtils";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HomeTab } from "./HomeTab";
@@ -74,7 +79,7 @@ describe("HomeTab skeleton loading (null-state contract)", () => {
     mocks.dbFilesToArray.mockReturnValue(d.added.promise);
   }
 
-  it("a. shows 5 section skeletons + greeting skeleton while every fetch is pending (null state)", () => {
+  it("a. shows 5 section skeletons + greeting skeleton while every fetch is pending (null state)", async () => {
     mockAllPending({
       recent: deferred<RecentPlayedEntry[]>(),
       heavy: deferred<Track[]>(),
@@ -84,7 +89,9 @@ describe("HomeTab skeleton loading (null-state contract)", () => {
     });
     render(<HomeTab {...baseProps()} />);
 
-    expect(screen.getAllByTestId("home-skeleton-section")).toHaveLength(5);
+    await waitFor(() => {
+      expect(screen.getAllByTestId("home-skeleton-section")).toHaveLength(5);
+    });
     expect(screen.getByTestId("home-greeting-skeleton")).toBeTruthy();
     expect(screen.queryByText("Recent Files")).toBeNull();
     expect(screen.queryByText("Recently Added")).toBeNull();
@@ -103,7 +110,9 @@ describe("HomeTab skeleton loading (null-state contract)", () => {
     };
     mockAllPending(d);
     render(<HomeTab {...baseProps()} />);
-    expect(screen.getAllByTestId("home-skeleton-section")).toHaveLength(5);
+    await waitFor(() => {
+      expect(screen.getAllByTestId("home-skeleton-section")).toHaveLength(5);
+    });
 
     await act(async () => {
       d.recent.resolve([
@@ -130,8 +139,10 @@ describe("HomeTab skeleton loading (null-state contract)", () => {
       await Promise.resolve();
     });
 
-    expect(screen.queryByTestId("home-skeleton-section")).toBeNull();
-    expect(screen.queryByTestId("home-greeting-skeleton")).toBeNull();
+    await waitFor(() => {
+      expect(screen.queryByTestId("home-skeleton-section")).toBeNull();
+      expect(screen.queryByTestId("home-greeting-skeleton")).toBeNull();
+    });
     expect(screen.getByText("Recent Files")).toBeTruthy();
     expect(screen.getByText("Recently Added")).toBeTruthy();
     expect(screen.getByText("Most Played")).toBeTruthy();
@@ -162,7 +173,9 @@ describe("HomeTab skeleton loading (null-state contract)", () => {
 
     expect(screen.getByText("Recent Files")).toBeTruthy();
     expect(screen.getAllByTestId("premium-card")).toHaveLength(3);
-    expect(screen.getAllByTestId("home-skeleton-section")).toHaveLength(4);
+    await waitFor(() => {
+      expect(screen.getAllByTestId("home-skeleton-section")).toHaveLength(4);
+    });
     expect(screen.queryByText("Recently Added")).toBeNull();
     expect(screen.queryByText("Most Played")).toBeNull();
     expect(screen.queryByText("Discover")).toBeNull();
@@ -220,7 +233,9 @@ describe("HomeTab skeleton loading (null-state contract)", () => {
     };
     mockAllPending(d);
     render(<HomeTab {...baseProps()} />);
-    expect(screen.getAllByTestId("home-skeleton-section")).toHaveLength(5);
+    await waitFor(() => {
+      expect(screen.getAllByTestId("home-skeleton-section")).toHaveLength(5);
+    });
 
     await act(async () => {
       d.recent.resolve([]);
@@ -231,8 +246,10 @@ describe("HomeTab skeleton loading (null-state contract)", () => {
       await Promise.resolve();
     });
 
-    expect(screen.queryByTestId("home-skeleton-section")).toBeNull();
-    expect(screen.queryByTestId("home-greeting-skeleton")).toBeNull();
+    await waitFor(() => {
+      expect(screen.queryByTestId("home-skeleton-section")).toBeNull();
+      expect(screen.queryByTestId("home-greeting-skeleton")).toBeNull();
+    });
     expect(screen.queryByText("Recent Files")).toBeNull();
     expect(screen.queryByText("Recently Added")).toBeNull();
     expect(screen.queryByText("Most Played")).toBeNull();
@@ -280,7 +297,7 @@ describe("HomeTab skeleton loading (null-state contract)", () => {
     mockAllPending(d);
     render(<HomeTab {...baseProps()} />);
 
-    expect(screen.getByTestId("home-greeting-skeleton")).toBeTruthy();
+    expect(await screen.findByTestId("home-greeting-skeleton")).toBeTruthy();
     expect(screen.queryByText(/^Good (morning|afternoon|evening)/)).toBeNull();
 
     await act(async () => {
@@ -292,11 +309,12 @@ describe("HomeTab skeleton loading (null-state contract)", () => {
       await Promise.resolve();
     });
 
-    expect(screen.queryByTestId("home-greeting-skeleton")).toBeNull();
+    await waitFor(() => {
+      expect(screen.queryByTestId("home-greeting-skeleton")).toBeNull();
+    });
     expect(screen.getByText(/^Good (morning|afternoon|evening)/)).toBeTruthy();
   });
 });
-
 
 describe("HomeTab debug skeleton trigger", () => {
   beforeEach(() => {
@@ -338,9 +356,11 @@ describe("HomeTab debug skeleton trigger", () => {
 
     dispatchSkeleton();
 
-    expect(screen.getByTestId("home-greeting-skeleton")).not.toBeNull();
-    expect(screen.getAllByTestId("home-skeleton-section")).toHaveLength(5);
     expect(screen.queryByText("Recent Track")).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByTestId("home-greeting-skeleton")).not.toBeNull();
+      expect(screen.getAllByTestId("home-skeleton-section")).toHaveLength(5);
+    });
   });
 
   it("SKELETON with a non-home target leaves the loaded sections untouched", async () => {
