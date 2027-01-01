@@ -37,6 +37,8 @@ mod telegram;
 mod video_host;
 #[cfg(windows)]
 mod webview_keys;
+#[cfg(windows)]
+mod webview_process;
 mod window_backdrop;
 // Resumable upload engine (P1) + its Tauri commands (P2). The module stays
 // `pub` (like `protocol`): the commands are reached through it by path, and the
@@ -333,6 +335,12 @@ pub fn run() {
             // reload flow (session save -> mpv shutdown -> WebView reload).
             #[cfg(windows)]
             webview_keys::install(app.handle());
+
+            // WebView2 renderer crashes (OOM) leave the webview on the browser
+            // error page; register ProcessFailed to log the failure and reload
+            // the main webview (bounded rolling-window limiter).
+            #[cfg(windows)]
+            webview_process::install(app.handle());
 
             // Phase 3 S4: native window background defaults to the light theme
             // token so the window erase brush is never the config's black while
