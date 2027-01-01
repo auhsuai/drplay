@@ -21,6 +21,7 @@ mod tray;
 mod composition_host;
 #[cfg(windows)]
 mod context_menu;
+mod cover_resize;
 mod drive_resource_key;
 mod file_download;
 #[cfg(windows)]

@@ -151,6 +151,16 @@ fn validate_poster_url(raw: &str) -> Result<String, Source3Error> {
 }
 
 fn existing_cover_path(root: &Path, id: &str) -> Option<PathBuf> {
+    let thumb = root.join(format!(
+        "{id}{}.{}",
+        crate::cover_resize::THUMB_STEM_SUFFIX,
+        crate::cover_resize::THUMB_EXT
+    ));
+    if let Ok(meta) = std::fs::metadata(&thumb) {
+        if meta.is_file() {
+            return Some(thumb);
+        }
+    }
     for ext in COVER_EXTS {
         let candidate = root.join(format!("{id}.{ext}"));
         match std::fs::metadata(&candidate) {
@@ -320,17 +330,25 @@ pub(crate) async fn cache_cover_in<F: CoverFetcher>(
             "body magic bytes are not a supported image (jpeg/png/webp)",
         )
     })?;
-    let byte_len = body.len();
     let root_owned = root.to_path_buf();
     let id_owned = id.to_string();
-    let path = tokio::task::spawn_blocking(move || {
-        write_cover_atomic(&root_owned, &id_owned, kind, &body)
+    let (path, written_ext, byte_len) = tokio::task::spawn_blocking(move || {
+        let processed = crate::cover_resize::resize_cover_bytes(&body);
+        let written_len = processed.len();
+        if processed == body {
+            let path = write_cover_atomic(&root_owned, &id_owned, kind, &body)?;
+            Ok::<_, Source3Error>((path, kind.ext(), written_len))
+        } else {
+            let path = crate::cover_resize::write_thumb_atomic(&root_owned, &id_owned, &processed)
+                .map_err(|error| io_error("cover_write", "write thumb", &error))?;
+            Ok((path, "thumb.jpg", written_len))
+        }
     })
     .await
     .map_err(|error| cover_error("cover_write", format!("write task failed: {error}")))??;
     log::info!(
         "[video-source-3] cover cached ext={} bytes={}",
-        kind.ext(),
+        written_ext,
         byte_len
     );
     Ok(path)
@@ -364,23 +382,41 @@ pub(crate) fn read_cover_from_root(
 ) -> Result<(Vec<u8>, &'static str), CoverReadError> {
     // Only the file NAME is taken from the renderer-supplied path and joined
     // under the trusted covers root, so `..` or an arbitrary directory can
-    // never escape the folder. The name must be `<vs3_id>.<allowed ext>`.
+    // never escape the folder. The name must be `<vs3_id>.<allowed ext>` or
+    // `<vs3_id>.thumb.jpg`.
     let file_name = Path::new(path_param)
         .file_name()
         .and_then(|value| value.to_str())
         .ok_or(CoverReadError::BadPath)?;
-    let (id, ext) = file_name.rsplit_once('.').ok_or(CoverReadError::BadPath)?;
+    let (stem, ext) = file_name.rsplit_once('.').ok_or(CoverReadError::BadPath)?;
     let ext = ext.to_ascii_lowercase();
-    if !crate::source_registry::is_canonical_opaque_id("vs3_", id) {
+    if let Some(id) = stem.strip_suffix(crate::cover_resize::THUMB_STEM_SUFFIX) {
+        if ext != crate::cover_resize::THUMB_EXT
+            || !crate::source_registry::is_canonical_opaque_id("vs3_", id)
+        {
+            return Err(CoverReadError::BadPath);
+        }
+        return crate::cover_resize::read_cover_file(
+            root,
+            id,
+            crate::cover_resize::THUMB_EXT,
+            crate::cover_resize::THUMB_MIME,
+            true,
+            "[video-source-3] cover",
+        );
+    }
+    if !crate::source_registry::is_canonical_opaque_id("vs3_", stem) {
         return Err(CoverReadError::BadPath);
     }
     let mime = mime_for_ext(&ext).ok_or(CoverReadError::BadPath)?;
-    let path = root.join(format!("{id}.{ext}"));
-    match std::fs::read(&path) {
-        Ok(bytes) => Ok((bytes, mime)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(CoverReadError::NotFound),
-        Err(_) => Err(CoverReadError::Io),
-    }
+    crate::cover_resize::read_cover_file(
+        root,
+        stem,
+        &ext,
+        mime,
+        false,
+        "[video-source-3] cover",
+    )
 }
 
 pub(crate) fn read_source3_cover(

@@ -135,9 +135,20 @@ fn mime_for_ext(ext: &str) -> Option<&'static str> {
     }
 }
 
-/// Existing cover for `slug` with any allowed extension. Never overwrites:
-/// the first file found wins even if it came from an older URL.
+/// Existing cover for `slug`: prefer the resized thumb, then any allowed
+/// original extension. Never overwrites: the first file found wins even if it
+/// came from an older URL.
 fn existing_cover_path(root: &Path, slug: &str) -> Option<PathBuf> {
+    let thumb = root.join(format!(
+        "{slug}{}.{}",
+        crate::cover_resize::THUMB_STEM_SUFFIX,
+        crate::cover_resize::THUMB_EXT
+    ));
+    if let Ok(meta) = std::fs::metadata(&thumb) {
+        if meta.is_file() {
+            return Some(thumb);
+        }
+    }
     for ext in COVER_EXTS {
         let candidate = root.join(format!("{slug}.{ext}"));
         match std::fs::metadata(&candidate) {
@@ -303,18 +314,28 @@ pub(crate) async fn cache_cover_in<F: CoverFetcher>(
         }
     }
     let kind = validate_image_kind(&response)?;
-    let byte_len = response.body.len();
     let root_owned = root.to_path_buf();
     let slug_owned = slug.clone();
     let body = response.body;
-    let path = tokio::task::spawn_blocking(move || {
-        write_cover_atomic(&root_owned, &slug_owned, kind, &body)
+    let (path, written_ext, byte_len) = tokio::task::spawn_blocking(move || {
+        let processed = crate::cover_resize::resize_cover_bytes(&body);
+        let written_len = processed.len();
+        if processed == body {
+            let path = write_cover_atomic(&root_owned, &slug_owned, kind, &body)?;
+            Ok::<_, HhpandaError>((path, kind.ext(), written_len))
+        } else {
+            let path = crate::cover_resize::write_thumb_atomic(&root_owned, &slug_owned, &processed)
+                .map_err(|error| {
+                    cover_error("cover_write", format!("write thumb failed: {error}"))
+                })?;
+            Ok((path, "thumb.jpg", written_len))
+        }
     })
     .await
     .map_err(|error| cover_error("cover_write", format!("write task failed: {error}")))??;
     log::info!(
         "[video-source-1] cover cached ext={} bytes={}",
-        kind.ext(),
+        written_ext,
         byte_len
     );
     Ok(path)
@@ -354,23 +375,39 @@ pub(crate) fn read_cover_from_root(
 ) -> Result<(Vec<u8>, &'static str), CoverReadError> {
     // Only the file NAME is taken from the renderer-supplied path and joined
     // under the trusted covers root, so `..` or an arbitrary directory can
-    // never escape the folder. The name must be `<valid slug>.<allowed ext>`.
+    // never escape the folder. The name must be `<valid slug>.<allowed ext>`
+    // or `<valid slug>.thumb.jpg`.
     let file_name = Path::new(path_param)
         .file_name()
         .and_then(|value| value.to_str())
         .ok_or(CoverReadError::BadPath)?;
-    let (slug, ext) = file_name.rsplit_once('.').ok_or(CoverReadError::BadPath)?;
+    let (stem, ext) = file_name.rsplit_once('.').ok_or(CoverReadError::BadPath)?;
     let ext = ext.to_ascii_lowercase();
-    if validate_slug(slug).is_err() {
+    if let Some(slug) = stem.strip_suffix(crate::cover_resize::THUMB_STEM_SUFFIX) {
+        if ext != crate::cover_resize::THUMB_EXT || validate_slug(slug).is_err() {
+            return Err(CoverReadError::BadPath);
+        }
+        return crate::cover_resize::read_cover_file(
+            root,
+            slug,
+            crate::cover_resize::THUMB_EXT,
+            crate::cover_resize::THUMB_MIME,
+            true,
+            "[video-source-1] cover",
+        );
+    }
+    if validate_slug(stem).is_err() {
         return Err(CoverReadError::BadPath);
     }
     let mime = mime_for_ext(&ext).ok_or(CoverReadError::BadPath)?;
-    let path = root.join(format!("{slug}.{ext}"));
-    match std::fs::read(&path) {
-        Ok(bytes) => Ok((bytes, mime)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(CoverReadError::NotFound),
-        Err(_) => Err(CoverReadError::Io),
-    }
+    crate::cover_resize::read_cover_file(
+        root,
+        stem,
+        &ext,
+        mime,
+        false,
+        "[video-source-1] cover",
+    )
 }
 
 pub(crate) fn read_hhpanda_cover(

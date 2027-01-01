@@ -440,6 +440,99 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn real_jpeg(width: u32, height: u32) -> Vec<u8> {
+        let img = image::RgbImage::from_fn(width, height, |x, y| {
+            image::Rgb([(x % 256) as u8, (y % 256) as u8, 120])
+        });
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90)
+            .encode_image(&image::DynamicImage::ImageRgb8(img))
+            .unwrap();
+        out
+    }
+
+    #[test]
+    fn protocol_lazily_generates_thumb_once_from_legacy_original() {
+        type Reader = fn(&std::path::Path, &str) -> Result<(Vec<u8>, &'static str), CoverReadError>;
+        let readers: [(&str, Reader, &str); 3] = [
+            ("hhpanda", read_hhpanda_cover_from_root, "tien-nghich"),
+            ("stp", read_stp_cover_from_root, "show-a"),
+            ("source3", read_source3_cover_from_root, "vs3_0123456789abcdef01234567"),
+        ];
+        let original = real_jpeg(1024, 512);
+        for (name, reader, stem) in readers {
+            let dir = temp_cover_dir(&format!("lazy-{name}"));
+            let original_path = dir.join(format!("{stem}.jpg"));
+            std::fs::write(&original_path, &original).unwrap();
+            let legacy = format!("C:\\data\\{}-covers\\{stem}.jpg", name);
+
+            let (served, mime) = reader(&dir, &legacy).expect("legacy cover served");
+            assert_eq!(mime, "image/jpeg", "{name}");
+            assert_ne!(served, original, "{name}: must serve resized thumb");
+            let img = image::load_from_memory(&served).expect("thumb decodes");
+            assert_eq!((img.width(), img.height()), (256, 128), "{name}");
+            let thumb_path = dir.join(format!("{stem}.thumb.jpg"));
+            assert_eq!(
+                std::fs::read(&thumb_path).unwrap(),
+                served,
+                "{name}: thumb written next to original"
+            );
+            assert_eq!(
+                std::fs::read(&original_path).unwrap(),
+                original,
+                "{name}: legacy original untouched"
+            );
+
+            // Later requests serve the existing thumb without regenerating it.
+            std::fs::write(&thumb_path, b"already-cached-thumb").unwrap();
+            let (second, mime) = reader(&dir, &legacy).expect("existing thumb served");
+            assert_eq!(second, b"already-cached-thumb", "{name}");
+            assert_eq!(mime, "image/jpeg", "{name}");
+
+            // The explicit thumb path is accepted directly too.
+            let (explicit, mime) = reader(
+                &dir,
+                &format!("C:\\data\\{}-covers\\{stem}.thumb.jpg", name),
+            )
+            .expect("explicit thumb served");
+            assert_eq!(explicit, b"already-cached-thumb", "{name}");
+            assert_eq!(mime, "image/jpeg", "{name}");
+
+            let bad = reader(
+                &dir,
+                &format!("C:\\data\\{}-covers\\{stem}.thumb.png", name),
+            )
+            .expect_err("non-jpg thumb name rejected");
+            assert!(matches!(bad, CoverReadError::BadPath), "{name}: {bad:?}");
+
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn protocol_lazy_thumb_falls_back_to_original_when_undecodable() {
+        type Reader = fn(&std::path::Path, &str) -> Result<(Vec<u8>, &'static str), CoverReadError>;
+        let readers: [(&str, Reader, &str); 3] = [
+            ("hhpanda", read_hhpanda_cover_from_root, "tien-nghich"),
+            ("stp", read_stp_cover_from_root, "show-a"),
+            ("source3", read_source3_cover_from_root, "vs3_0123456789abcdef01234567"),
+        ];
+        let original = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F'];
+        for (name, reader, stem) in readers {
+            let dir = temp_cover_dir(&format!("fallback-{name}"));
+            std::fs::write(dir.join(format!("{stem}.jpg")), &original).unwrap();
+            let (bytes, mime) = reader(&dir, &format!("C:\\data\\{name}-covers\\{stem}.jpg"))
+                .expect("undecodable original still served");
+            assert_eq!(bytes, original, "{name}");
+            assert_eq!(mime, "image/jpeg", "{name}");
+            assert!(
+                !dir.join(format!("{stem}.thumb.jpg")).exists(),
+                "{name}: no thumb may be written for undecodable bytes"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
     #[test]
     fn cors_response_builder_attaches_allow_origin_to_every_status() {
         for status in [
