@@ -4,7 +4,13 @@ import { cleanup, fireEvent, render, within } from "@testing-library/react";
 import { MoreMenu } from "../MoreMenu";
 import en from "../../../locales/en/translation.json";
 import { HHPANDA_GATE_ENABLED_KEY } from "../../../utils/storageKeys";
-import { makeTrack, makeDriveItem, openTrigger, menuEl } from "./testUtils";
+import {
+  makeTrack,
+  makeDriveItem,
+  openTrigger,
+  menuEl,
+  menuItemNames,
+} from "./testUtils";
 
 const mocks = vi.hoisted(() => ({
   driveApi: { deleteFile: vi.fn(), moveFile: vi.fn() },
@@ -106,11 +112,10 @@ afterEach(() => {
   cleanup();
 });
 
-describe("MoreMenu — HHPanda Show file location", () => {
-  it("episode row shows Show file location and dispatches locate-file with its synthetic identity", () => {
+describe("MoreMenu — HHPanda Show file location removed from default menu", () => {
+  it("episode row in the default explorer menu does not show Show file location", () => {
     const spy = vi.fn();
     window.addEventListener("locate-file", spy);
-    const onClose = vi.fn();
     const track = hhpandaEpisodeTrack();
     try {
       render(
@@ -126,61 +131,14 @@ describe("MoreMenu — HHPanda Show file location", () => {
             trackInfo: track,
           })}
           token="google-tok"
-          onClose={onClose}
         />,
       );
       openTrigger();
-      fireEvent.click(
-        within(menuEl()).getByRole("menuitem", { name: en.menu.navigate }),
-      );
 
-      expect(spy).toHaveBeenCalledTimes(1);
-      const firstCall = spy.mock.calls[0];
-      if (firstCall === undefined)
-        throw new Error("expected locate-file event");
-      expect((firstCall[0] as CustomEvent).detail).toMatchObject({
-        fileId: EPISODE_ID,
-        parentId: SHOW_FOLDER_ID,
-        parentName: "Tiên Nghịch",
-      });
-      expect(mocks.driveApi.deleteFile).not.toHaveBeenCalled();
-      expect(mocks.driveApi.moveFile).not.toHaveBeenCalled();
-      expect(onClose).toHaveBeenCalled();
-    } finally {
-      window.removeEventListener("locate-file", spy);
-    }
-  });
-
-  it("show folder row shows Show file location and dispatches locate-file with the folder id", () => {
-    const spy = vi.fn();
-    window.addEventListener("locate-file", spy);
-    try {
-      render(
-        <MoreMenu
-          variant="default"
-          driveItem={makeDriveItem({
-            id: SHOW_FOLDER_ID,
-            title: "Tiên Nghịch",
-            isFolder: true,
-            sourceKind: "hhpanda",
-            parentId: "hhpanda",
-            trackInfo: undefined,
-          })}
-          token="google-tok"
-        />,
-      );
-      openTrigger();
-      fireEvent.click(
-        within(menuEl()).getByRole("menuitem", { name: en.menu.navigate }),
-      );
-
-      expect(spy).toHaveBeenCalledTimes(1);
-      const firstCall = spy.mock.calls[0];
-      if (firstCall === undefined)
-        throw new Error("expected locate-file event");
-      expect((firstCall[0] as CustomEvent).detail).toEqual({
-        fileId: SHOW_FOLDER_ID,
-      });
+      expect(
+        within(menuEl()).queryByRole("menuitem", { name: en.menu.navigate }),
+      ).toBeNull();
+      expect(spy).not.toHaveBeenCalled();
       expect(mocks.driveApi.deleteFile).not.toHaveBeenCalled();
       expect(mocks.driveApi.moveFile).not.toHaveBeenCalled();
     } finally {
@@ -188,7 +146,59 @@ describe("MoreMenu — HHPanda Show file location", () => {
     }
   });
 
-  it("queue variant episode dispatches locate-file with the same episode identity", () => {
+  it("show folder row in the default explorer menu has no Show file location or Select multiple", () => {
+    render(
+      <MoreMenu
+        variant="default"
+        driveItem={makeDriveItem({
+          id: SHOW_FOLDER_ID,
+          title: "Tiên Nghịch",
+          isFolder: true,
+          sourceKind: "hhpanda",
+          parentId: "hhpanda",
+          trackInfo: undefined,
+        })}
+        token="google-tok"
+        onSelectMultiple={vi.fn()}
+      />,
+    );
+    openTrigger();
+
+    expect(
+      within(menuEl()).queryByRole("menuitem", { name: en.menu.navigate }),
+    ).toBeNull();
+    expect(
+      within(menuEl()).queryByRole("menuitem", {
+        name: en.menu.select_multiple,
+      }),
+    ).toBeNull();
+    expect(menuItemNames().sort()).toEqual(
+      [en.skip_segments.menu_open, en.pin_to_top].sort(),
+    );
+  });
+
+  it("the HHPanda root row does not offer Show file location", () => {
+    render(
+      <MoreMenu
+        variant="default"
+        driveItem={makeDriveItem({
+          id: "hhpanda",
+          title: "HHPanda",
+          isFolder: true,
+          sourceKind: "hhpanda",
+          parentId: "virtual-root",
+          trackInfo: undefined,
+        })}
+        token="google-tok"
+      />,
+    );
+    openTrigger();
+    expect(
+      within(menuEl()).queryByRole("menuitem", { name: en.menu.navigate }),
+    ).toBeNull();
+  });
+
+  it("queue variant episode still dispatches locate-file with the same episode identity", () => {
     const spy = vi.fn();
     window.addEventListener("locate-file", spy);
     try {
@@ -215,27 +225,6 @@ describe("MoreMenu — HHPanda Show file location", () => {
     } finally {
       window.removeEventListener("locate-file", spy);
     }
-  });
-
-  it("the HHPanda root row does not offer Show file location", () => {
-    render(
-      <MoreMenu
-        variant="default"
-        driveItem={makeDriveItem({
-          id: "hhpanda",
-          title: "HHPanda",
-          isFolder: true,
-          sourceKind: "hhpanda",
-          parentId: "virtual-root",
-          trackInfo: undefined,
-        })}
-        token="google-tok"
-      />,
-    );
-    openTrigger();
-    expect(
-      within(menuEl()).queryByRole("menuitem", { name: en.menu.navigate }),
-    ).toBeNull();
   });
 });
 
@@ -365,6 +354,203 @@ describe("MoreMenu — Download visibility for HHPanda / SieuTamPhim", () => {
     openTrigger();
     expect(
       within(menuEl()).getByRole("menuitem", { name: en.menu.download }),
+    ).toBeInTheDocument();
+  });
+});
+
+const SOURCE3_SHOW_ID = "vs3_1234567890abcdef12345678";
+const WEB_SHOW_FOLDERS: ReadonlyArray<{
+  label: string;
+  id: string;
+  sourceKind: "hhpanda" | "sieutamphim" | "source3";
+  parentId: string;
+}> = [
+  {
+    label: "hhpanda show folder",
+    id: SHOW_FOLDER_ID,
+    sourceKind: "hhpanda",
+    parentId: "hhpanda",
+  },
+  {
+    label: "stp show folder",
+    id: "stp-show:conan",
+    sourceKind: "sieutamphim",
+    parentId: "sieutamphim",
+  },
+  {
+    label: "source3 show folder",
+    id: `source3-show:${SOURCE3_SHOW_ID}`,
+    sourceKind: "source3",
+    parentId: "source3",
+  },
+  {
+    label: "source3 server folder",
+    id: `source3-server:${SOURCE3_SHOW_ID}:kk:long-tieng`,
+    sourceKind: "source3",
+    parentId: "source3",
+  },
+];
+
+describe("MoreMenu — web show folder menu (Skip segments + Pin only)", () => {
+  for (const folder of WEB_SHOW_FOLDERS) {
+    it(`${folder.label} renders only Skip segments and Pin, without token`, () => {
+      render(
+        <MoreMenu
+          variant="default"
+          driveItem={makeDriveItem({
+            id: folder.id,
+            title: "Show",
+            isFolder: true,
+            sourceKind: folder.sourceKind,
+            parentId: folder.parentId,
+            trackInfo: undefined,
+          })}
+          token={null}
+          onSelectMultiple={vi.fn()}
+        />,
+      );
+      openTrigger();
+
+      expect(menuItemNames().sort()).toEqual(
+        [en.skip_segments.menu_open, en.pin_to_top].sort(),
+      );
+      expect(
+        within(menuEl()).queryByRole("menuitem", {
+          name: en.menu.select_multiple,
+        }),
+      ).toBeNull();
+      expect(
+        within(menuEl()).queryByRole("menuitem", { name: en.menu.navigate }),
+      ).toBeNull();
+    });
+  }
+
+  it("shows Unpin from top for an already-pinned web show folder", () => {
+    for (const folder of WEB_SHOW_FOLDERS) {
+      mocks.pinnedIds.clear();
+      mocks.pinnedIds.add(folder.id);
+      const { unmount } = render(
+        <MoreMenu
+          variant="default"
+          driveItem={makeDriveItem({
+            id: folder.id,
+            title: "Show",
+            isFolder: true,
+            sourceKind: folder.sourceKind,
+            parentId: folder.parentId,
+            trackInfo: undefined,
+          })}
+          token={null}
+        />,
+      );
+      openTrigger();
+      expect(menuItemNames().sort()).toEqual(
+        [en.skip_segments.menu_open, en.unpin_from_top].sort(),
+      );
+      unmount();
+    }
+  });
+
+  it("Skip segments on a web show folder emits the local folder scope without a token", () => {
+    render(
+      <MoreMenu
+        variant="default"
+        driveItem={makeDriveItem({
+          id: SHOW_FOLDER_ID,
+          title: "Tiên Nghịch",
+          isFolder: true,
+          sourceKind: "hhpanda",
+          parentId: "hhpanda",
+          trackInfo: undefined,
+        })}
+        token={null}
+      />,
+    );
+    openTrigger();
+    fireEvent.click(
+      within(menuEl()).getByRole("menuitem", {
+        name: en.skip_segments.menu_open,
+      }),
+    );
+    expect(mocks.emitPlayerUi).toHaveBeenCalledWith("skip-segments", {
+      scope: { kind: "folder", folderId: SHOW_FOLDER_ID },
+    });
+  });
+});
+
+describe("MoreMenu — Drive and Telegram rows keep Select multiple", () => {
+  it("Drive folder row still offers Select multiple", () => {
+    render(
+      <MoreMenu
+        variant="default"
+        driveItem={makeDriveItem({
+          id: "drive-folder-1",
+          title: "Drive Folder",
+          isFolder: true,
+          sourceKind: undefined,
+          parentId: "root",
+          trackInfo: undefined,
+          capabilities: {
+            canDownload: true,
+            canEdit: true,
+            canAddChildren: true,
+            canDelete: true,
+          },
+        })}
+        token="google-tok"
+      />,
+    );
+    openTrigger();
+    expect(
+      within(menuEl()).getByRole("menuitem", {
+        name: en.menu.select_multiple,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("Drive file row still offers Select multiple", () => {
+    const track = makeTrack({
+      id: "drive-file-1",
+      title: "Drive Song",
+      source: "google",
+    });
+    render(
+      <MoreMenu
+        variant="default"
+        track={track}
+        driveItem={makeDriveItem({
+          id: "drive-file-1",
+          title: "Drive Song",
+          isFolder: false,
+          sourceKind: undefined,
+          parentId: "root",
+          trackInfo: track,
+        })}
+        token="google-tok"
+      />,
+    );
+    openTrigger();
+    expect(
+      within(menuEl()).getByRole("menuitem", {
+        name: en.menu.select_multiple,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("Telegram row still offers Select multiple", () => {
+    render(
+      <MoreMenu
+        variant="default"
+        track={makeTrack()}
+        driveItem={makeDriveItem()}
+        token="google-tok"
+      />,
+    );
+    openTrigger();
+    expect(
+      within(menuEl()).getByRole("menuitem", {
+        name: en.menu.select_multiple,
+      }),
     ).toBeInTheDocument();
   });
 });

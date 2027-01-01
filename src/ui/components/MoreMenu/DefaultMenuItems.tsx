@@ -5,7 +5,6 @@ import {
   FolderOutput,
   ListPlus,
   LoaderCircle,
-  MapPin,
   Send,
   SkipForward,
   Trash2,
@@ -23,8 +22,15 @@ import {
   parseHhpandaShowFolderId,
 } from "../../../utils/hhpandaRoot";
 import { isHhpandaGateEnabled } from "../../../utils/hhpandaGate";
-import { parseStpEpisodeId } from "../../../utils/sieutamphimRoot";
-import { isSource3Track } from "../../../utils/source3Root";
+import {
+  parseStpEpisodeId,
+  parseStpShowFolderId,
+} from "../../../utils/sieutamphimRoot";
+import {
+  isSource3Track,
+  parseSource3ServerFolderId,
+  parseSource3ShowFolderId,
+} from "../../../utils/source3Root";
 import { MENU_ITEM_BASE_CLASS, MENU_ITEM_DELETE_CLASS } from "./constants";
 import { CopyLinkMenuItem } from "./CopyLinkMenuItem";
 import { MoreMenuItem } from "./MoreMenuItem";
@@ -65,8 +71,6 @@ interface DefaultMenuItemsProps {
   onCopyToGoogleClick?: (() => void) | undefined;
   onCopyToTelegramClick?: (() => void) | undefined;
   onDeleteManifestClick?: (() => void) | undefined;
-  /** Shared locate handler (MoreMenu); HHPanda rows expose it as Show file location. */
-  handleNavigateClick?: ((e: React.MouseEvent) => void) | undefined;
   setShowMoveScreen: (value: boolean) => void;
   t: import("i18next").TFunction;
 }
@@ -90,7 +94,6 @@ export function DefaultMenuItems({
   onCopyToGoogleClick,
   onCopyToTelegramClick,
   onDeleteManifestClick,
-  handleNavigateClick,
   setShowMoveScreen,
   t,
 }: DefaultMenuItemsProps) {
@@ -129,12 +132,14 @@ export function DefaultMenuItems({
     driveItem !== undefined
       ? isTelegramDriveItem(driveItem)
       : track !== undefined && isTelegramTrack(track);
-  const locateId = driveItem?.id ?? track?.id;
-  const isHhpandaLocatable =
-    isHhpanda &&
-    locateId !== undefined &&
-    (parseHhpandaShowFolderId(locateId) !== null ||
-      parseHhpandaEpisodeId(locateId) !== null);
+  // Web movie show folders (and source3 server folders) are local collections:
+  // only skip-segments and pin apply. No Drive/token actions, no select.
+  const isWebShowFolder =
+    driveItem?.isFolder === true &&
+    (parseHhpandaShowFolderId(driveItem.id) !== null ||
+      parseStpShowFolderId(driveItem.id) !== null ||
+      parseSource3ShowFolderId(driveItem.id) !== null ||
+      parseSource3ServerFolderId(driveItem.id) !== null);
   const showRowActions = driveItem !== undefined && (!!token || isTelegram);
   const isManifest =
     track !== undefined &&
@@ -177,6 +182,21 @@ export function DefaultMenuItems({
         className={MENU_ITEM_BASE_CLASS}
       />
     ) : null;
+
+  if (isWebShowFolder) {
+    return (
+      <>
+        {skipSegmentsItem}
+        <PinMenuItem
+          itemId={copyLinkId}
+          setIsOpen={setIsOpen}
+          onClose={onClose}
+          t={t}
+        />
+      </>
+    );
+  }
+
   const copyToGoogleItem =
     isTelegram && track && onCopyToGoogleClick ? (
       <MoreMenuItem
@@ -275,15 +295,6 @@ export function DefaultMenuItems({
             />
           )}
         </>
-      )}
-
-      {isHhpandaLocatable && handleNavigateClick !== undefined && (
-        <MoreMenuItem
-          icon={MapPin}
-          label={t("menu.navigate")}
-          onClick={handleNavigateClick}
-          className={MENU_ITEM_BASE_CLASS}
-        />
       )}
 
       {isManifest && onDeleteManifestClick !== undefined && (

@@ -12,12 +12,11 @@ export type PinBadgeSize = keyof typeof PIN_BADGE_SIZES;
 /**
  * Non-interactive pinned-state overlay for thumbnail/icon tiles.
  *
- * Renders a bare white Pin icon (no pill/background box/padding) anchored to
- * the tile's top-right corner; callers must keep the tile
- * `relative overflow-hidden`. `pointer-events-none` guarantees it never blocks
- * card clicks or the bottom-right retry/pause badges. The light drop-shadow
- * keeps the white icon legible on both light and dark covers without adding
- * any background.
+ * Renders a white Pin icon inside a dark pill matching the pause badge
+ * (`bg-black/60 rounded-full p-0.5 text-white`), anchored to the tile's
+ * top-right corner; callers must keep the tile `relative overflow-hidden`.
+ * `pointer-events-none` guarantees it never blocks card clicks or the
+ * bottom-right retry/pause badges.
  */
 export function PinBadge({ size = "sm" }: { size?: PinBadgeSize | undefined }) {
   const { t } = useTranslation();
@@ -27,7 +26,7 @@ export function PinBadge({ size = "sm" }: { size?: PinBadgeSize | undefined }) {
       data-testid="pin-badge"
       role="img"
       aria-label={t("pin_to_top")}
-      className={`pointer-events-none absolute z-10 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)] ${box}`}
+      className={`pointer-events-none absolute z-10 rounded-full bg-black/60 p-0.5 text-white ${box}`}
     >
       <Pin className={icon} fill="currentColor" aria-hidden="true" />
     </span>
