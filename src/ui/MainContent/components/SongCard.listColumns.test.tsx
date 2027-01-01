@@ -189,7 +189,7 @@ describe("SongCard list columns", () => {
       expect(cell.className).toContain("shrink-0");
       expect(cell.className).not.toContain("hidden");
     }
-    const actions = container.querySelector(".w-9") as HTMLElement | null;
+    const actions = container.querySelector(".w-9");
     expect(actions).not.toBeNull();
     expect(actions?.className).toContain("shrink-0");
     expect(actions?.className).toContain("justify-end");
