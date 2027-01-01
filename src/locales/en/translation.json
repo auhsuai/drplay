@@ -96,6 +96,7 @@
     "cancel": "Cancel",
     "selected": "selected",
     "retry": "Retry",
+    "slow_loading": "Still loading…",
     "delete": "Delete",
     "unknown": "Unknown",
     "coming_soon": "Coming soon",

@@ -126,7 +126,10 @@ describe("SportsMatchDetail multi-source list", () => {
           qualityHint: "FHD",
           healthReason: "slow_segment",
         }),
-        source("g2", "zeta", "green", { qualityHint: "4K", healthReason: "ok" }),
+        source("g2", "zeta", "green", {
+          qualityHint: "4K",
+          healthReason: "ok",
+        }),
         source("g1", "Alpha", "green", { qualityHint: "HD" }),
       ]),
     );
@@ -156,13 +159,11 @@ describe("SportsMatchDetail multi-source list", () => {
     ).toEqual(["green", "green", "orange", "red", "red"]);
 
     const orange = items[2] as HTMLElement;
-    expect(within(orange).getByTestId("sports-source-quality").textContent).toBe(
-      "FHD",
-    );
+    expect(
+      within(orange).getByTestId("sports-source-quality").textContent,
+    ).toBe("FHD");
     const orangeLed = within(orange).getByTestId("sports-source-led");
-    expect(orangeLed.getAttribute("aria-label")).toBe(
-      en.sports.led.orange,
-    );
+    expect(orangeLed.getAttribute("aria-label")).toBe(en.sports.led.orange);
     expect(orangeLed.getAttribute("title")).toBe(
       `${en.sports.led.orange} — slow_segment`,
     );
@@ -228,9 +229,15 @@ describe("SportsMatchDetail multi-source list", () => {
     await waitFor(() => {
       expect(screen.getByTestId("sports-detail-title")).toBeInTheDocument();
     });
-    expect(screen.getByTestId("sports-sources-loading").textContent).toBe(
-      en.sports.sources.loading,
+    await waitFor(
+      () => {
+        expect(
+          screen.getByTestId("sports-sources-skeleton"),
+        ).toBeInTheDocument();
+      },
+      { timeout: 1_500 },
     );
+    expect(screen.queryByText(en.sports.sources.loading)).toBeNull();
     await act(async () => {
       resolveFirst?.(sourcesPayload([source("g1", "Alpha", "green")]));
       await Promise.resolve();
@@ -257,6 +264,101 @@ describe("SportsMatchDetail multi-source list", () => {
       expect(screen.queryByTestId("sports-sources-error")).toBeNull();
     });
     expect(screen.getByTestId("sports-source-name").textContent).toBe("Beta");
+  });
+
+  it("delays the sources skeleton, shows the slow hint after 10s and the existing error+retry on request timeout", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({
+      toFake: [
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+        "Date",
+      ],
+    });
+    vi.setSystemTime(NOW);
+    let resolvePending: ((value: unknown) => void) | undefined;
+    mockedInvoke.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvePending = resolve;
+        }),
+    );
+
+    render(<SportsMatchDetail matchId="live1" fallbackName="Fallback" />);
+    for (let i = 0; i < 10; i++) {
+      if (screen.queryByTestId("sports-detail-title")) break;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    }
+    expect(screen.getByTestId("sports-detail-title")).toBeInTheDocument();
+
+    // Inside the 300ms delay the skeleton is not shown yet.
+    expect(screen.queryByTestId("sports-sources-skeleton")).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(299);
+    });
+    expect(screen.queryByTestId("sports-sources-skeleton")).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(screen.getByTestId("sports-sources-skeleton")).toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(9_700);
+    });
+    expect(screen.getByTestId("skeleton-slow-loading").textContent).toContain(
+      "Still loading…",
+    );
+
+    // The existing request timeout (25s) resolves into the existing error +
+    // retry UI before the generic 30s skeleton timeout can trigger.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    const error = screen.getByTestId("sports-sources-error");
+    expect(error.textContent).toContain(en.sports.sources.load_failed);
+    expect(screen.queryByTestId("skeleton-slow-loading")).toBeNull();
+
+    const callsBeforeRetry = mockedInvoke.mock.calls.length;
+    fireEvent.click(screen.getByTestId("sports-sources-retry"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockedInvoke.mock.calls.length).toBe(callsBeforeRetry + 1);
+    resolvePending?.(sourcesPayload([source("g1", "Alpha", "green")]));
+  });
+
+  it("keeps refreshes silent when source data already exists", async () => {
+    mockedInvoke.mockResolvedValueOnce(
+      sourcesPayload([source("g1", "Alpha", "green")]),
+    );
+    render(<SportsMatchDetail matchId="live1" fallbackName="Fallback" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-source-item")).toBeInTheDocument();
+    });
+
+    let resolveRefresh: ((value: unknown) => void) | undefined;
+    mockedInvoke.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRefresh = resolve;
+        }),
+    );
+    fireEvent.click(screen.getByTestId("sports-sources-refresh"));
+    expect(screen.getByTestId("sports-source-item")).toBeInTheDocument();
+    expect(screen.queryByTestId("sports-sources-skeleton")).toBeNull();
+    expect(screen.queryByTestId("skeleton-slow-loading")).toBeNull();
+
+    await act(async () => {
+      resolveRefresh?.(sourcesPayload([source("g2", "Beta", "green")]));
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-source-name").textContent).toBe("Beta");
+    });
   });
 
   it("does not invoke the command for finished or far-upcoming matches and shows clear notices", async () => {

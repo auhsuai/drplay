@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
-import { CircleAlert, LoaderCircle, RefreshCw } from "lucide-react";
+import { CircleAlert, RefreshCw } from "lucide-react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useTranslation } from "react-i18next";
 import { db } from "../../../db/db";
+import { Skeleton } from "../../components/Skeleton";
+import { SkeletonTransition } from "../../components/SkeletonTransition";
 import { useSportsMatchSources } from "../../../hooks/useSportsMatchSources";
 import { useSportsNow } from "../../../hooks/useSportsNow";
 import { useActiveAccountId } from "../../../utils/activeAccount";
@@ -24,6 +26,31 @@ const EMPTY_SHAPE = { status: "upcoming", kickoff: 0 };
 
 const SOURCE_ITEM_CLASS =
   "w-full flex items-center gap-3 p-3 rounded-xl text-left transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40";
+
+const SOURCES_SKELETON_ROWS = 3;
+
+function SourcesSkeleton() {
+  return (
+    <ul
+      data-testid="sports-sources-skeleton"
+      className="flex flex-col gap-2 list-none p-0 m-0 pb-3"
+      aria-hidden="true"
+    >
+      {Array.from({ length: SOURCES_SKELETON_ROWS }).map((_, index) => (
+        <li
+          key={index}
+          className="w-full flex items-center gap-3 p-3 rounded-xl bg-[#F8F9FA] dark:bg-[#202124]"
+        >
+          <Skeleton className="w-2.5 h-2.5 shrink-0 rounded-full" />
+          <span className="flex-1 min-w-0 flex flex-col gap-1">
+            <Skeleton className="h-4 w-2/3 rounded" />
+            <Skeleton className="h-3 w-1/3 rounded" />
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 function SourceRow({
   matchId,
@@ -134,7 +161,10 @@ export function SportsMatchDetail({
 
   if (row === undefined) {
     return (
-      <div data-testid="sports-match-detail" className="pt-4 text-center text-gray-500">
+      <div
+        data-testid="sports-match-detail"
+        className="pt-4 text-center text-gray-500"
+      >
         <span role="status">{t("sports.detail.loading")}</span>
       </div>
     );
@@ -142,7 +172,10 @@ export function SportsMatchDetail({
 
   if (row === null) {
     return (
-      <div data-testid="sports-match-detail" className="pt-4 text-center text-gray-500">
+      <div
+        data-testid="sports-match-detail"
+        className="pt-4 text-center text-gray-500"
+      >
         <span data-testid="sports-detail-missing">
           {t("sports.detail.not_found")}
         </span>
@@ -226,78 +259,74 @@ export function SportsMatchDetail({
           ) : null}
         </div>
 
-        {eligible && sourcesState.loading ? (
-          <p
-            data-testid="sports-sources-loading"
-            role="status"
-            aria-live="polite"
-            className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400 pb-3"
-          >
-            <LoaderCircle className="w-4 h-4 animate-spin" aria-hidden />
-            {t("sports.sources.loading")}
-          </p>
-        ) : null}
-
-        {eligible && sourcesState.error ? (
-          <p
-            data-testid="sports-sources-error"
-            role="status"
-            aria-live="polite"
-            className="flex flex-wrap items-center gap-2 text-sm text-red-500 pb-3"
-          >
-            <CircleAlert className="w-4 h-4 shrink-0" aria-hidden />
-            {t("sports.sources.load_failed")}
-            <button
-              type="button"
-              data-testid="sports-sources-retry"
-              onClick={sourcesState.retry}
-              className="px-3 py-1 bg-brand-primary hover:bg-brand-hover text-white rounded-lg text-xs font-medium transition-colors"
+        <SkeletonTransition
+          loading={eligible && sourcesState.loading}
+          hasData={sourcesState.data !== null}
+          onRetry={sourcesState.retry}
+          timeoutErrorMessage={t("sports.sources.load_failed")}
+          skeleton={<SourcesSkeleton />}
+        >
+          {eligible && sourcesState.error ? (
+            <p
+              data-testid="sports-sources-error"
+              role="status"
+              aria-live="polite"
+              className="flex flex-wrap items-center gap-2 text-sm text-red-500 pb-3"
             >
-              {t("common.retry")}
-            </button>
-          </p>
-        ) : null}
+              <CircleAlert className="w-4 h-4 shrink-0" aria-hidden />
+              {t("sports.sources.load_failed")}
+              <button
+                type="button"
+                data-testid="sports-sources-retry"
+                onClick={sourcesState.retry}
+                className="px-3 py-1 bg-brand-primary hover:bg-brand-hover text-white rounded-lg text-xs font-medium transition-colors"
+              >
+                {t("common.retry")}
+              </button>
+            </p>
+          ) : null}
 
-        {noticeMessage !== null ? (
-          <p
-            data-testid="sports-sources-message"
-            role="status"
-            className="rounded-xl bg-[#F8F9FA] dark:bg-[#202124] p-4 text-sm text-gray-500 dark:text-gray-400"
-          >
-            {noticeMessage}
-          </p>
-        ) : null}
+          {noticeMessage !== null ? (
+            <p
+              data-testid="sports-sources-message"
+              role="status"
+              className="rounded-xl bg-[#F8F9FA] dark:bg-[#202124] p-4 text-sm text-gray-500 dark:text-gray-400"
+            >
+              {noticeMessage}
+            </p>
+          ) : null}
 
-        {eligible && sortedSources.length > 0 && noticeMessage === null ? (
-          <ul
-            data-testid="sports-source-list"
-            className="flex flex-col gap-2 list-none p-0 m-0"
-          >
-            {sortedSources.map((source) => (
-              <SourceRow
-                key={source.id}
-                matchId={matchId}
-                source={source}
-                selected={selectedSourceId === source.id}
-                onSelect={(id) => {
-                  setSelectedSourceId(id);
-                  setShowNextStep(true);
-                }}
-              />
-            ))}
-          </ul>
-        ) : null}
+          {eligible && sortedSources.length > 0 && noticeMessage === null ? (
+            <ul
+              data-testid="sports-source-list"
+              className="flex flex-col gap-2 list-none p-0 m-0"
+            >
+              {sortedSources.map((source) => (
+                <SourceRow
+                  key={source.id}
+                  matchId={matchId}
+                  source={source}
+                  selected={selectedSourceId === source.id}
+                  onSelect={(id) => {
+                    setSelectedSourceId(id);
+                    setShowNextStep(true);
+                  }}
+                />
+              ))}
+            </ul>
+          ) : null}
 
-        {showNextStep && selectedSourceId !== null ? (
-          <p
-            data-testid="sports-source-notice"
-            role="status"
-            aria-live="polite"
-            className="mt-2 text-xs text-gray-500 dark:text-gray-400"
-          >
-            {t("sports.sources.play_next_step")}
-          </p>
-        ) : null}
+          {showNextStep && selectedSourceId !== null ? (
+            <p
+              data-testid="sports-source-notice"
+              role="status"
+              aria-live="polite"
+              className="mt-2 text-xs text-gray-500 dark:text-gray-400"
+            >
+              {t("sports.sources.play_next_step")}
+            </p>
+          ) : null}
+        </SkeletonTransition>
       </div>
     </section>
   );

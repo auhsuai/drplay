@@ -105,7 +105,7 @@ describe("TrashScreen debug empty trigger", () => {
     await waitFor(() => {
       expect(deferredCalls).toHaveLength(1);
     });
-    expect(screen.queryAllByTestId("skeleton-row")).not.toHaveLength(0);
+    expect(await screen.findAllByTestId("skeleton-row")).not.toHaveLength(0);
 
     dispatchTrashEmpty();
 

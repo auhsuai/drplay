@@ -145,7 +145,7 @@ describe("CacheManagerModal", () => {
     );
   });
 
-  it("renders the 4 category rows immediately with per-row size placeholders, then swaps in sizes", async () => {
+  it("renders the 4 category rows with per-row size placeholders, then swaps in sizes", async () => {
     // Deferred promise: the modal must not gate the rows on the fetch.
     let resolveSizes!: (v: CacheCategoryInfo[]) => void;
     vi.mocked(getCacheSizes).mockReturnValue(
@@ -162,9 +162,12 @@ describe("CacheManagerModal", () => {
     expect(screen.getByText("Preloaded data")).toBeTruthy();
     expect(screen.queryByText("Loading…")).toBeNull();
 
-    // Every row shows a text placeholder in its size slot until the fetch
-    // resolves — same text-sm as the real size, so the column never jumps.
-    expect(screen.getAllByTestId("size-placeholder")).toHaveLength(4);
+    // Every row shows a text placeholder in its size slot once the shared
+    // skeleton delay elapses — same text-sm as the real size, so the column
+    // never jumps.
+    await waitFor(() => {
+      expect(screen.getAllByTestId("size-placeholder")).toHaveLength(4);
+    });
     expect(screen.queryByText("1 KB")).toBeNull();
 
     resolveSizes(SIZES);

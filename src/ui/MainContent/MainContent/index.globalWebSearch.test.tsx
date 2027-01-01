@@ -234,7 +234,9 @@ describe("MainContent global web search at Root Folders", () => {
     ).toBeTruthy();
     expect(container.querySelectorAll(".animate-spin")).toHaveLength(1);
     expect(screen.queryByText(en.drive.no_search_results)).toBeNull();
-    expect(screen.getAllByTestId("skeleton-row").length).toBeGreaterThan(0);
+    await waitFor(() => {
+      expect(screen.getAllByTestId("skeleton-row").length).toBeGreaterThan(0);
+    });
 
     await waitFor(() => {
       expect(pending).toHaveLength(3);

@@ -605,6 +605,7 @@ export function MainContentBody({
               <SkeletonTransition
                 loading={(isLoading || isListingPending) && !noSearchSources}
                 contentKey={contentKey}
+                onRetry={onRefresh}
                 data-testid="main-content-transition"
                 skeleton={
                   <div role="status" aria-label={t("loading")}>

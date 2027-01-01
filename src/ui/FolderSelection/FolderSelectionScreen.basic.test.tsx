@@ -1,13 +1,27 @@
 // @vitest-environment jsdom
 import "fake-indexeddb/auto";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Profiler } from "react";
 import { FolderSelectionScreen } from "./FolderSelectionScreen";
 import en from "../../locales/en/translation.json";
 import { DEBUG_EVENTS } from "../debug/debugEvents";
 import { db } from "../../db/db";
-import { fixtureState, installListFolderChildrenMock, installSearchFoldersMock, backButton, deferredCallAt, renderScreen } from "./FolderSelectionScreen.testUtils";
+import {
+  fixtureState,
+  installListFolderChildrenMock,
+  installSearchFoldersMock,
+  backButton,
+  deferredCallAt,
+  renderScreen,
+} from "./FolderSelectionScreen.testUtils";
 
 vi.mock("react-i18next", () => {
   // Resolve keys against the real en resources so assertions read the
@@ -231,7 +245,7 @@ describe("FolderSelectionScreen skeleton loading", () => {
     expect(document.querySelector(".animate-spin")).toBeNull();
   });
 
-  it('keeps the "Searching subfolders…" branch while an API search is in flight (no skeleton)', async () => {
+  it('keeps the "Searching…" branch while an API search is in flight (no skeleton)', async () => {
     renderScreen();
     await waitFor(() => {
       expect(fixtureState.deferredCalls).toHaveLength(1);
@@ -244,7 +258,7 @@ describe("FolderSelectionScreen skeleton loading", () => {
       expect(fixtureState.searchDeferredCalls).toHaveLength(1);
     });
 
-    expect(screen.getByText("Searching subfolders…")).not.toBeNull();
+    expect(await screen.findByText("Searching…")).not.toBeNull();
     expect(screen.queryAllByTestId("skeleton-row")).toHaveLength(0);
     expect(document.querySelector(".animate-spin")).toBeNull();
   });
@@ -306,7 +320,7 @@ describe("FolderSelectionScreen skeleton loading", () => {
         />
       </Profiler>,
     );
-    await act(async () => {});
+    await screen.findAllByTestId("skeleton-row");
     unmount();
 
     expect(markers).toContain("skeleton");
@@ -319,7 +333,7 @@ describe("FolderSelectionScreen skeleton loading", () => {
       expect(fixtureState.deferredCalls).toHaveLength(1);
     });
 
-    const status = screen.getByRole("status", { name: "Loading…" });
+    const status = await screen.findByRole("status", { name: "Loading…" });
     // The folder list is a definite-height flex child (overlay root is
     // fixed inset-0, dialog h-[75vh]) so h-full resolves here.
     expect(status.className).toContain("h-full");
@@ -359,9 +373,9 @@ describe("FolderSelectionScreen skeleton loading", () => {
       expect(fixtureState.searchDeferredCalls).toHaveLength(1);
     });
 
+    expect(await screen.findByText("Searching…")).not.toBeNull();
     expect(screen.queryByText("This folder is empty.")).toBeNull();
     expect(screen.queryAllByTestId("skeleton-row").length).toBe(0);
-    expect(screen.getByText("Searching subfolders…")).not.toBeNull();
   });
 });
 
@@ -391,7 +405,7 @@ describe("FolderSelectionScreen debug empty trigger", () => {
     await waitFor(() => {
       expect(fixtureState.deferredCalls).toHaveLength(1);
     });
-    expect(screen.queryAllByTestId("skeleton-row")).not.toHaveLength(0);
+    expect(await screen.findAllByTestId("skeleton-row")).not.toHaveLength(0);
 
     dispatchFoldersEmpty();
 
@@ -469,7 +483,7 @@ describe("FolderSelectionScreen debug skeleton trigger", () => {
     dispatchSkeleton();
 
     expect(screen.queryByText("Folder 1")).toBeNull();
-    expect(screen.queryAllByTestId("skeleton-row")).not.toHaveLength(0);
+    expect(await screen.findAllByTestId("skeleton-row")).not.toHaveLength(0);
     expect(screen.getByRole("status", { name: "Loading…" })).not.toBeNull();
   });
 

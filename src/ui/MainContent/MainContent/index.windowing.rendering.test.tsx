@@ -1,7 +1,19 @@
 // @vitest-environment jsdom
-import { makeItems, makeExplorerState, baseProps, __hoisted } from "./windowingTestUtils";
+import {
+  makeItems,
+  makeExplorerState,
+  baseProps,
+  __hoisted,
+} from "./windowingTestUtils";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, act, fireEvent } from "@testing-library/react";
+import {
+  render,
+  screen,
+  cleanup,
+  act,
+  fireEvent,
+  waitFor,
+} from "@testing-library/react";
 import { MainContent } from "./index";
 import { HEADER_CHROME_HEIGHT_PX } from "../hooks/useSkeletonRows";
 const { useDriveExplorerMock } = __hoisted();
@@ -29,7 +41,6 @@ describe("MainContent paginated rendering", () => {
   });
 });
 
-
 describe("MainContent file-list container", () => {
   beforeEach(() => {
     useDriveExplorerMock.mockReturnValue(makeExplorerState(makeItems(3)));
@@ -45,7 +56,6 @@ describe("MainContent file-list container", () => {
   });
 });
 
-
 describe("MainContent loading state (skeleton rows replace centered spinner)", () => {
   beforeEach(() => {
     useDriveExplorerMock.mockReturnValue(makeExplorerState(makeItems(3)));
@@ -55,9 +65,9 @@ describe("MainContent loading state (skeleton rows replace centered spinner)", (
     cleanup();
   });
 
-  it('renders a skeleton row list (count derived from viewport height) with role="status" instead of the LoaderCircle spinner while loading', () => {
+  it('renders a skeleton row list (count derived from viewport height) with role="status" instead of the LoaderCircle spinner while loading', async () => {
     render(<MainContent {...baseProps} isLoading={true} />);
-    const status = screen.getByRole("status");
+    const status = await screen.findByRole("status");
     expect(status.getAttribute("aria-label")).toBe("loading");
     const expectedRows = Math.max(
       4,
@@ -83,9 +93,9 @@ describe("MainContent loading state (skeleton rows replace centered spinner)", (
     expect(screen.queryByTestId("song-card")).toBeNull();
   });
 
-  it("skeleton rows keep their natural 72px + 12px pitch (no min-height wrapper, no flex-1 stretch) and never show the empty state", () => {
+  it("skeleton rows keep their natural 72px + 12px pitch (no min-height wrapper, no flex-1 stretch) and never show the empty state", async () => {
     render(<MainContent {...baseProps} isLoading={true} />);
-    const status = screen.getByRole("status", { name: "loading" });
+    const status = await screen.findByRole("status", { name: "loading" });
     // Row height must be deterministic: nothing may depend on the WebView
     // resolving min-height:calc(100% - HEADER_CHROME_HEIGHT_PX) inside the
     // auto-height [data-drop-region] container.
@@ -144,10 +154,17 @@ describe("MainContent loading state (skeleton rows replace centered spinner)", (
         dispatchEvent: vi.fn(),
       })),
     );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const { rerender } = render(
         <MainContent {...baseProps} isLoading={true} />,
       );
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
       const main = screen.getByTestId("main-scroll");
       main.scrollTop = 140;
       expect(screen.getAllByTestId("skeleton-row").length).toBeGreaterThan(0);
@@ -190,11 +207,13 @@ describe("MainContent loading state (skeleton rows replace centered spinner)", (
       expect(screen.getByTestId("main-scroll")).toBe(main);
       expect(main.scrollTop).toBe(140);
     } finally {
+      cleanup();
+      vi.useRealTimers();
       vi.unstubAllGlobals();
     }
   });
 
-  it("recomputes the skeleton row count on window resize (useSyncExternalStore subscription)", () => {
+  it("recomputes the skeleton row count on window resize (useSyncExternalStore subscription)", async () => {
     const originalHeight = window.innerHeight;
     const setInnerHeight = (value: number): void => {
       Object.defineProperty(window, "innerHeight", {
@@ -205,9 +224,11 @@ describe("MainContent loading state (skeleton rows replace centered spinner)", (
     try {
       setInnerHeight(768);
       render(<MainContent {...baseProps} isLoading={true} />);
-      expect(screen.getAllByTestId("skeleton-row")).toHaveLength(
-        Math.max(4, Math.ceil((768 - HEADER_CHROME_HEIGHT_PX) / 72)),
-      );
+      await waitFor(() => {
+        expect(screen.getAllByTestId("skeleton-row")).toHaveLength(
+          Math.max(4, Math.ceil((768 - HEADER_CHROME_HEIGHT_PX) / 72)),
+        );
+      });
 
       act(() => {
         setInnerHeight(400);
@@ -222,7 +243,6 @@ describe("MainContent loading state (skeleton rows replace centered spinner)", (
     }
   });
 });
-
 
 describe("MainContent folder navigation transitions (shared audio-editor fade/slide)", () => {
   function installMotion(reduced: boolean) {
@@ -345,31 +365,43 @@ describe("MainContent folder navigation transitions (shared audio-editor fade/sl
 
   it("root → subfolder that loads crossfades skeleton→content once and does not double-animate after settling", () => {
     const raf = installMotion(false);
-    const { rerender } = render(
-      <MainContent {...baseProps} currentFolderId="root" isLoading={false} />,
-    );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { rerender } = render(
+        <MainContent {...baseProps} currentFolderId="root" isLoading={false} />,
+      );
 
-    rerender(
-      <MainContent {...baseProps} currentFolderId="sub" isLoading={true} />,
-    );
-    expect(transitionRoot().dataset.transitionPhase).toBe("loading");
-    expect(screen.getAllByTestId("skeleton-row").length).toBeGreaterThan(0);
+      rerender(
+        <MainContent {...baseProps} currentFolderId="sub" isLoading={true} />,
+      );
+      expect(transitionRoot().dataset.transitionPhase).toBe("loading");
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(screen.getAllByTestId("skeleton-row").length).toBeGreaterThan(0);
 
-    rerender(
-      <MainContent {...baseProps} currentFolderId="sub" isLoading={false} />,
-    );
-    expect(transitionRoot().dataset.transitionPhase).toBe("transitioning");
-    expect(screen.getAllByTestId("song-card")).toHaveLength(3);
-    expect(screen.getAllByTestId("skeleton-row").length).toBeGreaterThan(0);
+      rerender(
+        <MainContent {...baseProps} currentFolderId="sub" isLoading={false} />,
+      );
+      expect(transitionRoot().dataset.transitionPhase).toBe("transitioning");
+      expect(screen.getAllByTestId("song-card")).toHaveLength(3);
+      expect(screen.getAllByTestId("skeleton-row").length).toBeGreaterThan(0);
 
-    act(() => {
-      raf.step(0);
-      raf.step(150);
-      raf.step(300);
-    });
-    expect(transitionRoot().dataset.transitionPhase).toBe("ready");
-    expect(screen.queryAllByTestId("skeleton-row")).toHaveLength(0);
-    expect(raf.pending()).toBe(0);
+      act(() => {
+        raf.step(0);
+        raf.step(150);
+        raf.step(300);
+      });
+      expect(transitionRoot().dataset.transitionPhase).toBe("ready");
+      expect(screen.queryAllByTestId("skeleton-row")).toHaveLength(0);
+      expect(raf.pending()).toBe(0);
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
   });
 
   it("root → subfolder cached (no loading flag) also plays the shared fade/slide", () => {

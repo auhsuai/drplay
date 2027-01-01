@@ -421,8 +421,14 @@ describe("FolderSelectionScreen navigation loading transition (P2-10-5)", () => 
 
     const firstFrame = frames[before];
     expect(firstFrame).toBeDefined();
-    expect(firstFrame?.skeleton).toBe(true);
+    // The skeleton is delayed, so the first frame is not a skeleton but must
+    // also never show the previous folder's card.
+    expect(firstFrame?.skeleton).toBe(false);
     expect(firstFrame?.staleFolderCard).toBe(false);
+    expect(await screen.findAllByTestId("skeleton-row")).not.toHaveLength(0);
+    expect(frames.slice(before).some((frame) => frame.staleFolderCard)).toBe(
+      false,
+    );
   });
 
   it("Back-pop commits the skeleton first, never the previous folder's card (P2-10-5)", async () => {
@@ -435,8 +441,12 @@ describe("FolderSelectionScreen navigation loading transition (P2-10-5)", () => 
 
     const firstFrame = frames[before];
     expect(firstFrame).toBeDefined();
-    expect(firstFrame?.skeleton).toBe(true);
+    expect(firstFrame?.skeleton).toBe(false);
     expect(firstFrame?.staleFolderCard).toBe(false);
+    expect(await screen.findAllByTestId("skeleton-row")).not.toHaveLength(0);
+    expect(frames.slice(before).some((frame) => frame.staleFolderCard)).toBe(
+      false,
+    );
   });
 });
 
