@@ -221,6 +221,23 @@ describe("LikedSongs hover-reveal controls (P2-13a-7)", () => {
       "group-focus-within:opacity-100",
     );
   });
+
+  it("overlays the row controls instead of reserving layout width so the name takes the full row", async () => {
+    mocks.getFavorites.mockResolvedValue([TRACK]);
+    renderView();
+    await screen.findByText("Liked Track 1");
+
+    const unlike = screen.getByTitle("Remove from Liked");
+    const controls = unlike.parentElement as HTMLElement;
+    expect(controls.className).toContain("absolute");
+    expect(controls.className).toContain("right-2");
+    expect(controls.className).toContain("pointer-events-none");
+    expect(controls.className).toContain("group-hover:pointer-events-auto");
+    const nameTrack = screen.getByText("Liked Track 1")
+      .parentElement as HTMLElement;
+    expect(nameTrack.className).toContain("flex-1");
+    expect(nameTrack.className).toContain("min-w-0");
+  });
 });
 
 describe("LikedSongs keyboard card navigation setting", () => {

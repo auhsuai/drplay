@@ -923,6 +923,106 @@ fn merge_kickoff_tolerance_and_team_aliases() {
 }
 
 #[test]
+fn merge_brighton_truncated_manchester_un_keeps_espn_canonical_name_and_logo() {
+    let kickoff = TOTTENHAM_KICKOFF;
+    let now = kickoff - 3600;
+    let footybite_m = pm(
+        SOURCE_FOOTYBITE,
+        "epl",
+        "Brighton & Hove Albion",
+        "Manchester Un",
+        kickoff,
+        "upcoming",
+    );
+    let mut espn_m = pm(
+        SOURCE_ESPN,
+        "epl",
+        "Brighton & Hove Albion",
+        "Manchester United",
+        kickoff,
+        "upcoming",
+    );
+    espn_m.away_team_logo = Some("https://a.espncdn.com/i/teamlogos/soccer/500/360.png".into());
+    espn_m.home_team_logo = Some("https://a.espncdn.com/i/teamlogos/soccer/500/331.png".into());
+
+    let merged = merge::merge_matches(vec![footybite_m, espn_m], now);
+    assert_eq!(merged.len(), 1);
+    let m = &merged[0];
+    assert_eq!(m.home_team, "Brighton & Hove Albion");
+    assert_eq!(m.away_team, "Manchester United");
+    assert_eq!(m.title, "Brighton & Hove Albion vs Manchester United");
+    assert_eq!(
+        m.away_team_logo.as_deref(),
+        Some("https://a.espncdn.com/i/teamlogos/soccer/500/360.png")
+    );
+    assert_eq!(
+        m.home_team_logo.as_deref(),
+        Some("https://a.espncdn.com/i/teamlogos/soccer/500/331.png")
+    );
+    assert_eq!(m.sources, vec!["espn".to_string(), "footybite".to_string()]);
+}
+
+#[test]
+fn teams_similar_prefix_match_requires_equal_token_count_and_long_exact_anchor() {
+    let sim = |a: &str, b: &str| {
+        merge::teams_similar(
+            &merge::normalize_team_name(a),
+            &merge::normalize_team_name(b),
+        )
+    };
+    // Truncated last token + exact long anchor in the same position.
+    assert!(sim("Manchester Un", "Manchester United"));
+    assert!(sim("Manchester United", "Manchester Un"));
+    assert!(sim("Wolverhampton Wander", "Wolverhampton Wanderers"));
+    // Same token count, but position 2 differs -> no match.
+    assert!(!sim("Manchester City", "Manchester United"));
+    // Equal token count, positional prefixes, but no exact token >= 4 chars.
+    assert!(!sim("Abc Def", "Abcd Defg"));
+    // No anchor on short truncated tokens only.
+    assert!(!sim("Ab Cd", "Abc Cde"));
+}
+
+#[test]
+fn teams_similar_rejects_reserve_and_youth_team_suffix_mismatch() {
+    let sim = |a: &str, b: &str| {
+        merge::teams_similar(
+            &merge::normalize_team_name(a),
+            &merge::normalize_team_name(b),
+        )
+    };
+    assert!(!sim("Real Sociedad II", "Real Sociedad"));
+    assert!(!sim("Real Sociedad", "Real Sociedad II"));
+    assert!(!sim("Real Sociedad B", "Real Sociedad"));
+    assert!(!sim("Manchester United U21", "Manchester United"));
+    assert!(!sim("Manchester United U23", "Manchester United"));
+    assert!(!sim("Real Madrid Reserves", "Real Madrid"));
+    // Valid subset matches must still hold.
+    assert!(sim("Brighton", "Brighton & Hove Albion"));
+    assert!(sim("Tottenham", "Tottenham Hotspur"));
+    assert!(sim("Man Utd", "Manchester United"));
+
+    let kickoff = TOTTENHAM_KICKOFF;
+    let now = kickoff - 3600;
+    let first = pm(
+        SOURCE_ESPN,
+        "epl",
+        "Real Sociedad II",
+        "Sevilla",
+        kickoff,
+        "upcoming",
+    );
+    let second = pm(
+        SOURCE_FOOTYBITE,
+        "epl",
+        "Real Sociedad",
+        "Sevilla",
+        kickoff,
+        "upcoming",
+    );
+    assert_eq!(merge::merge_matches(vec![first, second], now).len(), 2);
+}
+
+#[test]
 fn merge_prefers_espn_status_and_fills_footybite_url() {
     let kickoff = TOTTENHAM_KICKOFF;
     let now = kickoff + 3 * 3600;

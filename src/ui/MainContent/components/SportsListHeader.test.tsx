@@ -97,7 +97,7 @@ describe("SportsListHeader", () => {
     expect(header.className).toContain("pl-3");
     const timeHeader = screen.getByTestId("sports-col-time");
     expect(timeHeader.className).toContain("text-right");
-    expect(timeHeader.className).toContain("w-[176px]");
+    expect(timeHeader.className).toContain("w-[128px]");
     expect(screen.getByTestId("sports-sort-time").className).toContain(
       "justify-end",
     );
@@ -120,11 +120,11 @@ describe("SportsListHeader", () => {
     expect(nameColumn.className).toContain("min-w-0");
     expect(nameColumn.className).not.toContain("min-w-[240px]");
     const leagueColumn = screen.getByTestId("sports-col-league");
-    expect(leagueColumn.className).toContain("w-[160px]");
+    expect(leagueColumn.className).toContain("w-[144px]");
     expect(leagueColumn.className).toContain("shrink-0");
     expect(leagueColumn.className).not.toContain("hidden");
     expect(screen.getByTestId("sports-col-time").className).toContain(
-      "w-[176px]",
+      "w-[128px]",
     );
     fireEvent.click(button);
     expect(refreshNow).toHaveBeenCalledTimes(1);

@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   NowPlayingOverlay,
   OVERLAY_CLOSE_HIDE_FALLBACK_MS,
+  OVERLAY_SLIDE_LEAD_FRAMES,
+  OVERLAY_SLIDE_LEAD_MS,
+  slideBeginSchedule,
 } from "./NowPlayingOverlay";
 
 vi.mock("react-i18next", () => ({
@@ -84,6 +87,31 @@ afterEach(() => {
   }
   cleanup();
   vi.unstubAllGlobals();
+});
+
+describe("NowPlayingOverlay shared absolute slide begin time", () => {
+  it("schedules ~2 frames ahead and maps the epoch deadline onto the document timeline", () => {
+    expect(OVERLAY_SLIDE_LEAD_FRAMES).toBe(2);
+    expect(OVERLAY_SLIDE_LEAD_MS).toBeCloseTo((2 * 1000) / 60, 6);
+
+    const schedule = slideBeginSchedule(
+      1_700_000_000_500,
+      1_700_000_000_000,
+      OVERLAY_SLIDE_LEAD_MS,
+    );
+    // Epoch ms (~1.7e12) has ~0.0003ms double precision, so 2 decimals is tight.
+    expect(schedule.beginTimeEpochMs).toBeCloseTo(
+      1_700_000_000_500 + OVERLAY_SLIDE_LEAD_MS,
+      2,
+    );
+    expect(schedule.startTimeMs).toBeCloseTo(500 + OVERLAY_SLIDE_LEAD_MS, 2);
+    // The DOM start time and the native deadline describe the same instant:
+    // timeOrigin + startTimeMs === beginTimeEpochMs.
+    expect(1_700_000_000_000 + schedule.startTimeMs).toBeCloseTo(
+      schedule.beginTimeEpochMs,
+      2,
+    );
+  });
 });
 
 describe("NowPlayingOverlay closed-state a11y contract (P2-12-2)", () => {

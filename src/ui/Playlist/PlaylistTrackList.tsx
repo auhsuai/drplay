@@ -231,7 +231,7 @@ export function PlaylistTrackList({
               </div>
 
               {!selectionMode && (
-                <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                <div className="absolute right-2 top-1/2 z-10 -translate-y-1/2 opacity-0 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 transition-opacity">
                   <MoreMenu
                     variant="playlist"
                     track={track}

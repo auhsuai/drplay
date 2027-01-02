@@ -11,6 +11,7 @@ import {
   assignOptionalColumn,
   setMetadataField,
   toggleFixedColumn,
+  writeListColumnsConfig,
 } from "../../../utils/listColumnsConfig";
 
 function metadata(over: Record<string, unknown>): never {
@@ -67,7 +68,7 @@ describe("SongCard list columns", () => {
     const sizeCell = container.querySelector(
       '[data-column="size"]',
     ) as HTMLElement;
-    expect(sizeCell.className).toContain("w-[96px]");
+    expect(sizeCell.className).toContain("w-[88px]");
     expect(sizeCell.className).toContain("text-right");
     expect(container.querySelector("[data-column-placeholder]")).toBeNull();
     expect(screen.queryByTestId("song-card-metadata-line")).toBeNull();
@@ -105,7 +106,7 @@ describe("SongCard list columns", () => {
       expect(albumCell.textContent).toBe("Album A");
       expect(bitrateCell.textContent).toBe("3.2 Mbps");
     });
-    expect(bitrateCell.className).toContain("w-[96px]");
+    expect(bitrateCell.className).toContain("w-[80px]");
     expect(bitrateCell.className).toContain("text-right");
     cleanup();
 
@@ -125,50 +126,80 @@ describe("SongCard list columns", () => {
     expect(yearCell.textContent).toBe("—");
     expect(yearCell.getAttribute("data-unknown")).toBe("true");
     expect(yearCell.className).toContain("text-gray-400");
-    // Size moved to metadata: column shows a width-preserving placeholder.
-    const sizePlaceholder = c2.querySelector(
-      '[data-column-placeholder="size"]',
-    ) as HTMLElement;
-    expect(sizePlaceholder.className).toContain("w-[96px]");
+    // Size moved to metadata: no column and no width placeholder remain.
+    expect(c2.querySelector('[data-column="size"]')).toBeNull();
+    expect(c2.querySelector('[data-column-placeholder="size"]')).toBeNull();
   });
 
-  it("hidden columns keep exact-width placeholders without shifting Name/Date", () => {
-    let config = toggleFixedColumn(
-      DEFAULT_LIST_COLUMNS_CONFIG,
-      "modified",
-      false,
-    );
-    config = toggleFixedColumn(config, "size", false);
-    config = assignOptionalColumn(
-      assignOptionalColumn(config, 0, "artist"),
-      0,
-      null,
-    );
+  it("hidden optional/Date/Size columns render nothing so Name expands; Name keeps 24px clearance", () => {
+    const config = {
+      ...toggleFixedColumn(
+        toggleFixedColumn(DEFAULT_LIST_COLUMNS_CONFIG, "modified", false),
+        "size",
+        false,
+      ),
+      optionalColumns: [
+        { field: "artist", visible: false },
+        { field: null, visible: false },
+      ] as const,
+    };
     const { container } = render(
       <SongCard {...baseProps} item={makeItem()} columnsConfig={config} />,
     );
-    const artist = container.querySelector(
-      '[data-column-placeholder="artist"]',
-    ) as HTMLElement;
-    const modified = container.querySelector(
-      '[data-column-placeholder="modified"]',
-    ) as HTMLElement;
-    const size = container.querySelector(
-      '[data-column-placeholder="size"]',
-    ) as HTMLElement;
-    expect(artist.className).toContain("w-[160px]");
-    expect(artist.className).toContain("shrink-0");
-    expect(artist.className).not.toContain("hidden");
-    expect(modified.className).toContain("w-[128px]");
-    expect(modified.className).toContain("shrink-0");
-    expect(modified.className).not.toContain("hidden");
-    expect(size.className).toContain("w-[96px]");
-    expect(size.className).toContain("shrink-0");
+    expect(container.querySelector("[data-column-placeholder]")).toBeNull();
     expect(container.querySelector('[data-column="artist"]')).toBeNull();
-    const nameTrack = container.querySelector("h3")?.parentElement;
-    expect(nameTrack?.className).toContain("flex-1");
-    expect(nameTrack?.className).toContain("min-w-0");
-    expect(nameTrack?.className).not.toContain("min-w-[240px]");
+    expect(container.querySelector('[data-column="modified"]')).toBeNull();
+    expect(container.querySelector('[data-column="size"]')).toBeNull();
+    const nameTrack = container.querySelector("h3")
+      ?.parentElement as HTMLElement;
+    expect(nameTrack.className).toContain("flex-1");
+    expect(nameTrack.className).toContain("min-w-0");
+    expect(nameTrack.className).toContain("pr-2");
+    expect(nameTrack.className).not.toContain("min-w-[240px]");
+    const row = container.querySelector(".p-3") as HTMLElement;
+    expect(row.className).toContain("gap-4");
+  });
+
+  it("re-enabling a hidden column takes space back from Name with the configured track", () => {
+    const hiddenArtist = assignOptionalColumn(
+      assignOptionalColumn(DEFAULT_LIST_COLUMNS_CONFIG, 0, "artist"),
+      0,
+      null,
+    );
+    const visibleArtist = {
+      ...hiddenArtist,
+      optionalColumns: [
+        { field: "artist", visible: true },
+        { field: null, visible: false },
+      ] as const,
+    };
+    const { container, rerender } = render(
+      <SongCard
+        {...baseProps}
+        item={makeItem()}
+        columnsConfig={hiddenArtist}
+      />,
+    );
+    expect(container.querySelector('[data-column="artist"]')).toBeNull();
+    expect(container.querySelector("[data-column-placeholder]")).toBeNull();
+    rerender(
+      <SongCard
+        {...baseProps}
+        item={makeItem()}
+        columnsConfig={visibleArtist}
+      />,
+    );
+    const artistCell = container.querySelector(
+      '[data-column="artist"]',
+    ) as HTMLElement;
+    expect(artistCell).not.toBeNull();
+    expect(artistCell.className).toContain("w-[160px]");
+    expect(artistCell.className).toContain("shrink-0");
+    expect(container.querySelector("[data-column-placeholder]")).toBeNull();
+    const nameTrack = container.querySelector("h3")
+      ?.parentElement as HTMLElement;
+    expect(nameTrack.className).toContain("flex-1");
+    expect(nameTrack.className).toContain("min-w-0");
   });
 
   it("keeps every configured column and the trailing actions track with no responsive hiding", () => {
@@ -216,6 +247,8 @@ describe("SongCard list columns", () => {
     expect(nameHeader?.className).toContain(LIST_NAME_TRACK);
     const nameTrack = container.querySelector("h3")?.parentElement;
     expect(nameTrack?.className).toContain(LIST_NAME_TRACK);
+    expect(dateHeader?.className).toContain("w-[128px]");
+    expect(sizeHeader?.className).toContain("w-[88px]");
     const dateCell = container.querySelector(
       '[data-column="modified"]',
     ) as HTMLElement;
@@ -233,6 +266,36 @@ describe("SongCard list columns", () => {
     expect(headerActions?.className).toContain("w-9");
     expect(rowActions?.className).toContain("w-9");
     expect(rowActions?.className).toContain("shrink-0");
+  });
+
+  it("header and row both drop hidden configured columns and keep shared tracks aligned", () => {
+    localStorage.clear();
+    const config = {
+      ...DEFAULT_LIST_COLUMNS_CONFIG,
+      optionalColumns: [
+        { field: "artist", visible: false },
+        { field: null, visible: false },
+      ] as const,
+      modifiedVisible: false,
+      sizeVisible: false,
+    };
+    writeListColumnsConfig(config);
+    const { container } = render(
+      <>
+        <FileListHeader sortOption="name" onSortChange={() => {}} />
+        <SongCard {...baseProps} item={makeItem()} columnsConfig={config} />
+      </>,
+    );
+    expect(container.querySelector("[data-column-placeholder]")).toBeNull();
+    const headers = screen.getAllByRole("columnheader");
+    expect(headers.map((el) => el.textContent)).toEqual(["drive.col_name"]);
+    expect(headers[0]?.className).toContain(LIST_NAME_TRACK);
+    const nameTrack = container.querySelector("h3")
+      ?.parentElement as HTMLElement;
+    expect(nameTrack.className).toContain(LIST_NAME_TRACK);
+    expect(container.querySelector('[data-column="artist"]')).toBeNull();
+    expect(container.querySelector('[data-column="modified"]')).toBeNull();
+    expect(container.querySelector('[data-column="size"]')).toBeNull();
   });
 
   it("folder subtitle truncates inside the shrinking Name track", () => {
@@ -326,6 +389,7 @@ describe("SongCard list columns", () => {
     await waitFor(() => {
       expect(codecCell.textContent).toBe("hevc");
     });
+    expect(codecCell.className).toContain("w-[112px]");
     const line = await screen.findByTestId("song-card-metadata-line");
     expect(line.textContent).toBe("1920×1080 · drive.meta_yes");
   });

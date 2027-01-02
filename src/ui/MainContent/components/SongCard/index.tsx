@@ -291,7 +291,7 @@ export const SongCard = React.memo(
               onRetry={retry}
             />
             <div
-              className={`${LIST_NAME_TRACK} overflow-hidden flex flex-col justify-center`}
+              className={`${LIST_NAME_TRACK} overflow-hidden flex flex-col justify-center pr-2`}
             >
               <h3 className={titleClass} title={displayName}>
                 {displayName}

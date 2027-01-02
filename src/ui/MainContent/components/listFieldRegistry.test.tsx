@@ -88,24 +88,39 @@ describe("list field registry", () => {
     );
   });
 
-  it("keeps widths inside the approved ranges and kinds aligned", () => {
+  it("uses compact widths fitted to real content and keeps kinds aligned", () => {
+    const expectedWidths: Record<string, number> = {
+      artist: 160,
+      album: 160,
+      genre: 160,
+      quality: 112,
+      codec: 112,
+      resolution: 112,
+      subtitle: 112,
+      type: 112,
+      source: 112,
+      watched: 112,
+      year: 80,
+      duration: 80,
+      bitrate: 80,
+      samplerate: 80,
+      bitdepth: 80,
+      plays: 80,
+      modified: 128,
+      size: 88,
+    };
     for (const def of LIST_FIELD_DEFS) {
-      if (def.kind === "date") {
-        expect(def.widthPx).toBeGreaterThanOrEqual(112);
-        expect(def.widthPx).toBeLessThanOrEqual(144);
-      } else if (
+      expect(def.widthPx).toBe(expectedWidths[def.id]);
+      expect(def.widthClass).toContain(`w-[${String(def.widthPx)}px]`);
+      if (
         def.kind === "number" ||
         def.kind === "size" ||
         def.kind === "duration"
       ) {
-        expect(def.widthPx).toBeGreaterThanOrEqual(88);
-        expect(def.widthPx).toBeLessThanOrEqual(104);
         expect(def.align).toBe("right");
       } else {
-        expect(def.widthPx).toBeGreaterThanOrEqual(140);
-        expect(def.widthPx).toBeLessThanOrEqual(176);
+        expect(def.align).toBe("left");
       }
-      expect(def.widthClass).toContain(`w-[${String(def.widthPx)}px]`);
     }
   });
 
@@ -360,6 +375,13 @@ describe("list field registry", () => {
     expect(modifiedTrack).not.toContain("hidden");
     const sizeTrack = listFieldTrackClass(size, "fixed");
     expect(sizeTrack).not.toContain("hidden");
+    expect(sizeTrack).toContain("w-[88px]");
     expect(sizeTrack).toContain("text-right");
+    expect(listFieldTrackClass(getListFieldDef("quality"), 0)).toContain(
+      "w-[112px]",
+    );
+    expect(listFieldTrackClass(getListFieldDef("bitrate"), 0)).toContain(
+      "w-[80px]",
+    );
   });
 });

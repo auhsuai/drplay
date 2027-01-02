@@ -315,7 +315,7 @@ export function SportsMatchCard({
         className={`relative ${SPORTS_CARD_PADDING} min-h-[72px] rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} w-full cursor-pointer hover:shadow-md active:scale-[0.98] ${cardStateClass(false, false, false)}`}
       >
         <div
-          className={`${SPORTS_NAME_TRACK} overflow-hidden flex flex-col justify-center min-w-0`}
+          className={`${SPORTS_NAME_TRACK} overflow-hidden flex flex-col justify-center min-w-0 pr-2`}
         >
           <h3
             className="font-semibold text-[15px] truncate leading-tight mb-0.5 text-gray-800 dark:text-gray-200 transition-colors group-hover:text-brand-text"

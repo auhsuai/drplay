@@ -190,9 +190,7 @@ export function FileListHeader({
   const showHhpandaRefresh = hhpandaRefresh?.active === true;
   const showStpRefresh = !showHhpandaRefresh && stpRefresh?.active === true;
   const showSource3Refresh =
-    !showHhpandaRefresh &&
-    !showStpRefresh &&
-    source3Refresh?.active === true;
+    !showHhpandaRefresh && !showStpRefresh && source3Refresh?.active === true;
   const showRefresh =
     showHhpandaRefresh || showStpRefresh || showSource3Refresh;
   const modifiedTrack = listFieldTrackClass(modifiedDef, "fixed");
@@ -238,20 +236,10 @@ export function FileListHeader({
       </span>
 
       {config.optionalColumns.map((slot, slotIndex) => {
-        if (slot.field === null) return null;
+        if (slot.field === null || !slot.visible) return null;
         const def = getListFieldDef(slot.field);
         const slotKind = slotIndex === 0 ? 0 : 1;
         const trackClass = listFieldTrackClass(def, slotKind);
-        if (!slot.visible) {
-          return (
-            <span
-              key={`optional-${String(slotIndex)}`}
-              aria-hidden="true"
-              data-column-placeholder={slot.field}
-              className={trackClass}
-            />
-          );
-        }
         return (
           <span
             key={`optional-${String(slotIndex)}`}
@@ -269,7 +257,7 @@ export function FileListHeader({
         );
       })}
 
-      {config.modifiedVisible ? (
+      {config.modifiedVisible && (
         <span
           role="columnheader"
           aria-sort={ariaSortFor("modifiedTime", sortOption)}
@@ -291,15 +279,9 @@ export function FileListHeader({
             )}
           </button>
         </span>
-      ) : (
-        <span
-          aria-hidden="true"
-          data-column-placeholder="modified"
-          className={modifiedTrack}
-        />
       )}
 
-      {config.sizeVisible ? (
+      {config.sizeVisible && (
         <span
           role="columnheader"
           aria-sort={ariaSortFor("size", sortOption)}
@@ -319,12 +301,6 @@ export function FileListHeader({
             )}
           </button>
         </span>
-      ) : (
-        <span
-          aria-hidden="true"
-          data-column-placeholder="size"
-          className={sizeTrack}
-        />
       )}
 
       {/* Same fixed actions track as the row's MoreMenu box, so Size's right

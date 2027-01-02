@@ -60,11 +60,18 @@
 //!   device. Per Microsoft Learn `SetOffsetY(IDCompositionAnimation*)`, the
 //!   visual makes a copy of the animation and replaces any previous animation,
 //!   so rapid toggles simply install a new animation starting at the current
-//!   DOM offset. `SetAbsoluteBeginTime` is deliberately NOT used: the default
-//!   start ("first frame after Commit") is the closest match to the browser
-//!   WAAPI start. `SetOffsetY2` (static value) removes the animation and snaps.
-//!   All animation calls run on the UI thread via the `#[tauri::command]`
-//!   entry points (`video_host_slide_start` / `video_host_slide_end`).
+//!   DOM offset. The frontend sends one shared wall-clock epoch deadline
+//!   (`begin_time_epoch_ms`); the host converts it to QPC ticks (DComp's clock,
+//!   same base as `DCOMPOSITION_FRAME_STATISTICS.currentTime`) and calls
+//!   `SetAbsoluteBeginTime`, so the native slide starts on the exact instant of
+//!   the DOM WAAPI `startTime`. A late IPC (deadline already in the past) is
+//!   sampled mid-curve by DirectComposition per the SetAbsoluteBeginTime docs
+//!   ("the beginning of the animation is dropped and sampling starts into the
+//!   animation function"), so it catches up to the DOM progress instead of
+//!   restarting from zero. `SetOffsetY2` (static value) removes the animation
+//!   and snaps. All animation calls run on the UI thread via the
+//!   `#[tauri::command]` entry points (`video_host_slide_start` /
+//!   `video_host_slide_end`).
 //! - Attach fails loud: if the marshaled attach is rejected (host shutting
 //!   down / not installed / UI timeout), pipeline creation fails with the
 //!   returned error and the render-thread caller applies its normal fallback
@@ -79,7 +86,7 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use windows::core::{IUnknown, Interface};
 use windows::Win32::Foundation::HWND;
@@ -87,6 +94,7 @@ use windows::Win32::Graphics::DirectComposition::{
     DCompositionCreateDevice3, IDCompositionAnimation, IDCompositionDesktopDevice,
     IDCompositionDevice2, IDCompositionTarget, IDCompositionVisual,
 };
+use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
 const WEBVIEW_HOST_ENV: &str = "DRPLAY_WEBVIEW_HOST";
 const MAIN_WINDOW_LABEL: &str = "main";
@@ -152,13 +160,15 @@ fn curve_for(direction: SlideDirection) -> &'static [CurveSegment] {
 }
 
 /// Validated native slide request (DIP / seconds). `duration_s == 0` means a
-/// static snap to `to_dip` (reduced motion / no WAAPI).
+/// static snap to `to_dip` (reduced motion / no WAAPI). `begin_time_epoch_ms` is
+/// the shared wall-clock deadline (Unix epoch ms) the slide must start at.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct SlideRequest {
     pub direction: SlideDirection,
     pub from_dip: f32,
     pub to_dip: f32,
     pub duration_s: f64,
+    pub begin_time_epoch_ms: f64,
 }
 
 /// Parse + validate the frontend payload. Pure so it is unit-tested without
@@ -168,6 +178,7 @@ pub(crate) fn parse_slide_request(
     from_dip: f64,
     to_dip: f64,
     duration_ms: f64,
+    begin_time_epoch_ms: f64,
 ) -> Result<SlideRequest, String> {
     let direction = match direction.trim().to_ascii_lowercase().as_str() {
         "open" => SlideDirection::Open,
@@ -176,6 +187,9 @@ pub(crate) fn parse_slide_request(
     };
     if !from_dip.is_finite() || !to_dip.is_finite() || !duration_ms.is_finite() {
         return Err("slide values must be finite".to_string());
+    }
+    if !begin_time_epoch_ms.is_finite() || begin_time_epoch_ms <= 0.0 {
+        return Err("slide begin time must be a positive finite epoch ms".to_string());
     }
     if from_dip.abs() > MAX_SLIDE_OFFSET_DIP || to_dip.abs() > MAX_SLIDE_OFFSET_DIP {
         return Err("slide offset is out of range".to_string());
@@ -188,7 +202,62 @@ pub(crate) fn parse_slide_request(
         from_dip: from_dip as f32,
         to_dip: to_dip as f32,
         duration_s: duration_ms / 1000.0,
+        begin_time_epoch_ms,
     })
+}
+
+/// Current wall-clock time as Unix epoch milliseconds (same clock as the
+/// frontend's `performance.timeOrigin + performance.now()`).
+fn system_epoch_ms() -> Result<f64, String> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs_f64() * 1000.0)
+        .map_err(|error| format!("system clock is before the unix epoch: {error}"))
+}
+
+/// Current QPC ticks + frequency. DComp's `SetAbsoluteBeginTime` works in
+/// these ticks (the same clock as `DCOMPOSITION_FRAME_STATISTICS.currentTime`).
+fn query_performance_now() -> Result<(i64, i64), String> {
+    let mut counter = 0i64;
+    let mut frequency = 0i64;
+    call("QueryPerformanceCounter", unsafe {
+        QueryPerformanceCounter(&mut counter)
+    })?;
+    call("QueryPerformanceFrequency", unsafe {
+        QueryPerformanceFrequency(&mut frequency)
+    })?;
+    Ok((counter, frequency))
+}
+
+/// Map a wall-clock epoch deadline to QPC ticks. Pure (unit-tested without
+/// DirectComposition): a deadline in the past maps to a past QPC tick, which
+/// makes DComp sample the animation mid-curve (late IPC catch-up).
+fn qpc_begin_from_epoch(
+    now_epoch_ms: f64,
+    begin_time_epoch_ms: f64,
+    qpc_now: i64,
+    qpc_freq: i64,
+) -> Result<i64, String> {
+    if !now_epoch_ms.is_finite() || !begin_time_epoch_ms.is_finite() {
+        return Err("epoch times must be finite".to_string());
+    }
+    if qpc_freq <= 0 {
+        return Err(format!("invalid QPC frequency {qpc_freq}"));
+    }
+    let delta_ms = begin_time_epoch_ms - now_epoch_ms;
+    if !delta_ms.is_finite() {
+        return Err("slide begin time delta is not finite".to_string());
+    }
+    let delta_ticks = (delta_ms * qpc_freq as f64 / 1000.0).round();
+    if !delta_ticks.is_finite()
+        || delta_ticks < i64::MIN as f64
+        || delta_ticks > i64::MAX as f64
+    {
+        return Err("slide begin time is out of range for QPC".to_string());
+    }
+    qpc_now
+        .checked_add(delta_ticks as i64)
+        .ok_or_else(|| "slide begin time overflows QPC ticks".to_string())
 }
 
 /// Last slide state of the UI host (pure part, unit-tested). `offset_y` is the
@@ -350,6 +419,7 @@ impl MainCompositionHost {
     fn build_slide_animation(
         &self,
         request: SlideRequest,
+        begin_qpc: i64,
     ) -> Result<IDCompositionAnimation, String> {
         let animation = call("CreateAnimation(slide_parent)", unsafe {
             self.device2.CreateAnimation()
@@ -370,6 +440,9 @@ impl MainCompositionHost {
         call("End(slide_parent)", unsafe {
             animation.End(total, request.to_dip)
         })?;
+        call("SetAbsoluteBeginTime(slide_parent)", unsafe {
+            animation.SetAbsoluteBeginTime(begin_qpc)
+        })?;
         Ok(animation)
     }
 
@@ -380,7 +453,14 @@ impl MainCompositionHost {
         if request.duration_s <= 0.0 {
             return self.slide_snap(request.to_dip);
         }
-        let animation = self.build_slide_animation(request)?;
+        let (qpc_now, qpc_freq) = query_performance_now()?;
+        let begin_qpc = qpc_begin_from_epoch(
+            system_epoch_ms()?,
+            request.begin_time_epoch_ms,
+            qpc_now,
+            qpc_freq,
+        )?;
+        let animation = self.build_slide_animation(request, begin_qpc)?;
         call("slide_parent.SetOffsetY(animation)", unsafe {
             self.slide_parent.SetOffsetY(&animation)
         })?;
@@ -655,8 +735,15 @@ pub fn video_host_slide_start(
     from_dip: f64,
     to_dip: f64,
     duration_ms: f64,
+    begin_time_epoch_ms: f64,
 ) -> Result<bool, String> {
-    let request = parse_slide_request(&direction, from_dip, to_dip, duration_ms)?;
+    let request = parse_slide_request(
+        &direction,
+        from_dip,
+        to_dip,
+        duration_ms,
+        begin_time_epoch_ms,
+    )?;
     let handled = MAIN_HOST.with(|slot| match slot.borrow_mut().as_mut() {
         Some(host) => match host.slide_start(request) {
             Ok(()) => true,
@@ -1168,7 +1255,8 @@ mod tests {
 
     #[test]
     fn parse_slide_request_accepts_valid_payloads_and_snaps() {
-        let open = parse_slide_request("open", 768.0, 0.0, 280.0).expect("open request");
+        let open = parse_slide_request("open", 768.0, 0.0, 280.0, 1_700_000_000_000.0)
+            .expect("open request");
         assert_eq!(
             open,
             SlideRequest {
@@ -1176,27 +1264,68 @@ mod tests {
                 from_dip: 768.0,
                 to_dip: 0.0,
                 duration_s: 0.28,
+                begin_time_epoch_ms: 1_700_000_000_000.0,
             }
         );
-        let snap = parse_slide_request("CLOSE", 0.0, 120.5, 0.0).expect("snap request");
+        let snap = parse_slide_request("CLOSE", 0.0, 120.5, 0.0, 1_700_000_000_000.0)
+            .expect("snap request");
         assert_eq!(snap.direction, SlideDirection::Close);
         assert_eq!(snap.duration_s, 0.0);
         assert_eq!(snap.to_dip, 120.5);
+        assert_eq!(snap.begin_time_epoch_ms, 1_700_000_000_000.0);
     }
 
     #[test]
     fn parse_slide_request_rejects_invalid_values() {
         for bad in [
-            parse_slide_request("sideways", 0.0, 0.0, 280.0),
-            parse_slide_request("open", f64::NAN, 0.0, 280.0),
-            parse_slide_request("open", 0.0, f64::INFINITY, 280.0),
-            parse_slide_request("open", 0.0, 0.0, f64::NAN),
-            parse_slide_request("open", 0.0, 0.0, -1.0),
-            parse_slide_request("open", 0.0, 0.0, MAX_SLIDE_DURATION_MS + 1.0),
-            parse_slide_request("open", MAX_SLIDE_OFFSET_DIP + 1.0, 0.0, 280.0),
+            parse_slide_request("sideways", 0.0, 0.0, 280.0, 1_700_000_000_000.0),
+            parse_slide_request("open", f64::NAN, 0.0, 280.0, 1_700_000_000_000.0),
+            parse_slide_request("open", 0.0, f64::INFINITY, 280.0, 1_700_000_000_000.0),
+            parse_slide_request("open", 0.0, 0.0, f64::NAN, 1_700_000_000_000.0),
+            parse_slide_request("open", 0.0, 0.0, -1.0, 1_700_000_000_000.0),
+            parse_slide_request("open", 0.0, 0.0, MAX_SLIDE_DURATION_MS + 1.0, 1_700_000_000_000.0),
+            parse_slide_request("open", MAX_SLIDE_OFFSET_DIP + 1.0, 0.0, 280.0, 1_700_000_000_000.0),
+            parse_slide_request("open", 0.0, 0.0, 280.0, f64::NAN),
+            parse_slide_request("open", 0.0, 0.0, 280.0, f64::INFINITY),
+            parse_slide_request("open", 0.0, 0.0, 280.0, 0.0),
+            parse_slide_request("open", 0.0, 0.0, 280.0, -1.0),
         ] {
             assert!(bad.is_err(), "invalid slide request must be rejected");
         }
+    }
+
+    #[test]
+    fn qpc_begin_from_epoch_maps_future_and_past_deadlines() {
+        // 10 MHz QPC (100ns ticks), common on Windows.
+        let freq = 10_000_000i64;
+        let qpc_now = 50_000_000i64;
+        let now_epoch = 1_700_000_000_000.0;
+
+        // Deadline 33.333ms in the future -> 333_333 ticks ahead.
+        let future =
+            qpc_begin_from_epoch(now_epoch, now_epoch + 1000.0 / 30.0, qpc_now, freq)
+                .expect("future deadline");
+        assert_eq!(future, qpc_now + 333_333);
+
+        // Late IPC: the deadline is already 100ms in the past -> QPC begin
+        // time in the past, so DirectComposition samples mid-animation.
+        let past = qpc_begin_from_epoch(now_epoch, now_epoch - 100.0, qpc_now, freq)
+            .expect("past deadline");
+        assert_eq!(past, qpc_now - 1_000_000);
+
+        // Same instant -> no offset.
+        let exact = qpc_begin_from_epoch(now_epoch, now_epoch, qpc_now, freq)
+            .expect("exact deadline");
+        assert_eq!(exact, qpc_now);
+    }
+
+    #[test]
+    fn qpc_begin_from_epoch_rejects_invalid_inputs() {
+        assert!(qpc_begin_from_epoch(f64::NAN, 1.0, 0, 10_000_000).is_err());
+        assert!(qpc_begin_from_epoch(1.0, f64::INFINITY, 0, 10_000_000).is_err());
+        assert!(qpc_begin_from_epoch(1.0, 2.0, 0, 0).is_err());
+        assert!(qpc_begin_from_epoch(1.0, 2.0, 0, -1).is_err());
+        assert!(qpc_begin_from_epoch(1.0, f64::MAX, 0, 10_000_000).is_err());
     }
 
     #[test]

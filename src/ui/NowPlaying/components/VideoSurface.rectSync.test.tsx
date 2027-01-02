@@ -355,6 +355,7 @@ describe("VideoSurface rounded hole matches the DComp physical rect exactly", ()
         fromDip: 600,
         toDip: 0,
         durationMs: 280,
+        beginTimeEpochMs: 1_700_000_000_000,
       });
       await handle;
     });
@@ -544,6 +545,7 @@ describe("VideoSurface native slide settle re-publish", () => {
         fromDip: 600,
         toDip: 0,
         durationMs: 280,
+        beginTimeEpochMs: 1_700_000_000_000,
       });
       await handle;
     });
@@ -604,6 +606,7 @@ describe("VideoSurface native slide settle re-publish", () => {
         fromDip: 600,
         toDip: 0,
         durationMs: 280,
+        beginTimeEpochMs: 1_700_000_000_000,
       });
       await handle;
     });
