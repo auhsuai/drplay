@@ -24,15 +24,6 @@ export function RootSlotCard({
   onClick,
   trailingAction,
 }: RootSlotCardProps) {
-  // The outer container owns the background and the hover lift so the trailing
-  // action travels with the row as one unit. All variants lift like song cards;
-  // only dimming, cursor and click behavior differ (view mode stays inert).
-  const rowClass = `flex items-center rounded-xl bg-[#F8F9FA] dark:bg-[#202124] transition-all duration-300 active:scale-[0.98] hover:shadow-md hover:-translate-y-1 group ${
-    disabled ? "opacity-50" : ""
-  } ${
-    isEditable && !disabled ? "hover:bg-gray-100 dark:hover:bg-[#2a2b2f]" : ""
-  }`;
-
   const content = (
     <>
       <div className="w-12 h-12 rounded-lg flex items-center justify-center shrink-0 overflow-hidden transition-colors bg-amber-100 dark:bg-amber-900/30 text-amber-500">
@@ -54,27 +45,44 @@ export function RootSlotCard({
   );
 
   return (
-    <div className={rowClass} data-testid="root-slot-row">
-      {isEditable ? (
-        <button
-          type="button"
-          disabled={disabled}
-          aria-label={label}
-          onClick={onClick}
-          className={`flex flex-1 min-w-0 items-center gap-4 p-4 text-left focus:outline-none focus:ring-2 focus:ring-brand-primary/40 ${
-            disabled ? "cursor-not-allowed" : "cursor-pointer"
-          }`}
-        >
-          {content}
-        </button>
-      ) : (
-        <div className="flex flex-1 min-w-0 items-center gap-4 p-4">
-          {content}
-        </div>
-      )}
-      {trailingAction !== undefined && (
-        <div className="flex items-center shrink-0 pr-3">{trailingAction}</div>
-      )}
+    <div
+      className="group relative w-full rounded-xl"
+      data-testid="root-slot-row"
+    >
+      {/* Inner visual owns the background and hover lift so the trailing
+          action travels with the row as one unit; the root stays put. */}
+      <div
+        className={`relative flex items-center rounded-xl bg-[#F8F9FA] dark:bg-[#202124] transition-all duration-300 active:scale-[0.98] hover:shadow-md group-hover:-translate-y-1 ${
+          disabled ? "opacity-50" : ""
+        } ${
+          isEditable && !disabled
+            ? "hover:bg-gray-100 dark:hover:bg-[#2a2b2f]"
+            : ""
+        }`}
+      >
+        {isEditable ? (
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label={label}
+            onClick={onClick}
+            className={`flex flex-1 min-w-0 items-center gap-4 p-4 text-left focus:outline-none focus:ring-2 focus:ring-brand-primary/40 ${
+              disabled ? "cursor-not-allowed" : "cursor-pointer"
+            }`}
+          >
+            {content}
+          </button>
+        ) : (
+          <div className="flex flex-1 min-w-0 items-center gap-4 p-4">
+            {content}
+          </div>
+        )}
+        {trailingAction !== undefined && (
+          <div className="flex items-center shrink-0 pr-3">
+            {trailingAction}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

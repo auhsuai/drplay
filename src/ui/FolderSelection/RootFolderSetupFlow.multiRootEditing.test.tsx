@@ -1,14 +1,41 @@
 // @vitest-environment jsdom
-import { enText, onCommit, onDone, onCancel, renderFlow, slotButtons, slotButton, missingSlotButton, chooseGoogleType, pickIntoSlot, settingsButton, enterEditMode, flowConfirmButton, openConfirmDialog, openSingleRootConfirmDialog, multiRoots, removeButtons, changeButtons, changeButton, addRootButton, requestRemoveFromRow, rowContainer } from "./testUtils";
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  enText,
+  onCommit,
+  onDone,
+  onCancel,
+  renderFlow,
+  slotButtons,
+  slotButton,
+  missingSlotButton,
+  chooseGoogleType,
+  pickIntoSlot,
+  settingsButton,
+  enterEditMode,
+  flowConfirmButton,
+  openConfirmDialog,
+  openSingleRootConfirmDialog,
+  multiRoots,
+  removeButtons,
+  changeButtons,
+  changeButton,
+  addRootButton,
+  requestRemoveFromRow,
+  rowContainer,
+} from "./testUtils";
+import {
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { RootFolder } from "../../utils/rootFolders";
 import { accountRootFoldersKey } from "../../utils/storageKeys";
 import en from "../../locales/en/translation.json";
 
 describe("RootFolderSetupFlow merged mode screen", () => {
-
-
   it("(10) first run is edit mode; Cancel shows only with onCancel and Escape cancels", () => {
     const { unmount } = renderFlow({ onCancel });
     expect(
@@ -33,7 +60,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(screen.queryByRole("button", { name: en.common.close })).toBeNull();
   });
 
-
   it("(11) view hides footer actions; edit multi shows Cancel + Confirm and Cancel calls onCancel", () => {
     renderFlow({ currentRoots: multiRoots(2), onCancel });
     expect(screen.queryByRole("button", { name: enText.cancel })).toBeNull();
@@ -48,7 +74,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 
-
   it("(12) adding from first run appends root 1 and enters multi mode with Confirm", () => {
     renderFlow();
 
@@ -56,7 +81,9 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(add).toBeTruthy();
     expect((add as HTMLElement).textContent).toBe("");
     expect((add as HTMLElement).querySelector("svg")).not.toBeNull();
-    expect((add as HTMLElement).className).toContain("bg-amber-100");
+    expect((add as HTMLElement).firstElementChild?.className).toContain(
+      "bg-amber-100",
+    );
     expect((add as HTMLElement).className).toContain("w-12");
     expect((add as HTMLElement).className).toContain("h-12");
     expect((add as HTMLElement).parentElement?.className).toContain("ml-4");
@@ -83,7 +110,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 
-
   it("(13) canceling the add picker changes nothing", () => {
     renderFlow({ currentRoots: [{ id: "root-a", name: "Root A" }], onCancel });
     enterEditMode();
@@ -99,7 +125,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 
-
   it("(14) adding a duplicate root shows the alert and disables Confirm", () => {
     renderFlow({ currentRoots: [{ id: "id-1", name: "Alpha" }], onCancel });
     enterEditMode();
@@ -114,7 +139,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(removeButtons()).toHaveLength(2);
   });
 
-
   it("(15) replacing a row with a duplicate shows the alert and disables Confirm", () => {
     renderFlow({ currentRoots: multiRoots(2), onCancel });
     enterEditMode();
@@ -128,7 +152,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect(flowConfirmButton()).toBeEnabled();
   });
-
 
   it("(16) adding a second root switches to multi mode and commits in order", async () => {
     renderFlow({ currentRoots: [{ id: "root-a", name: "Root A" }], onCancel });
@@ -163,7 +186,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     ]);
   });
 
-
   it("(17) the add tile is visible only in edit mode and is hidden at twenty roots", () => {
     renderFlow({ currentRoots: multiRoots(19), onCancel });
     expect(addRootButton()).toBeNull();
@@ -176,7 +198,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(addRootButton()).toBeNull();
     expect(slotButtons()).toHaveLength(20);
   });
-
 
   it("(17b) cross-account total cap: 12 + 8 hides the add tile, 11 + 8 allows adding the 20th", () => {
     localStorage.setItem(
@@ -206,7 +227,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(slotButtons()).toHaveLength(12);
   });
 
-
   it("(18) canceling the remove dialog keeps the root", () => {
     renderFlow({ currentRoots: multiRoots(2), onCancel });
     enterEditMode();
@@ -225,7 +245,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(flowConfirmButton()).toBeEnabled();
     expect(onCommit).not.toHaveBeenCalled();
   });
-
 
   it("(19) confirming a removal deletes the row, reindexes the rest and stays staged", () => {
     renderFlow({ currentRoots: multiRoots(3), onCancel });
@@ -249,7 +268,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(settingsButton().getAttribute("aria-pressed")).toBe("true");
     expect(onCommit).not.toHaveBeenCalled();
   });
-
 
   it("(20) deleting down to one root keeps edit mode and Confirm and uses the single-root copy", async () => {
     renderFlow({ currentRoots: multiRoots(2), onCancel });
@@ -287,7 +305,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     });
   });
 
-
   it("(21) after a 2 to 1 deletion the change trigger stages a slot replacement", async () => {
     renderFlow({ currentRoots: multiRoots(2), onCancel });
     enterEditMode();
@@ -322,24 +339,27 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(onCommit).toHaveBeenCalledWith([{ id: "id-3", name: "Gamma" }]);
   });
 
-
   it("(22) the row lifts as one unit in edit mode and the red Minus travels with it", () => {
     renderFlow({ currentRoots: multiRoots(2), onCancel });
     enterEditMode();
 
     const row = rowContainer(1);
-    expect(row.className).toContain("transition-all");
-    expect(row.className).toContain("duration-300");
-    expect(row.className).toContain("hover:-translate-y-1");
-    expect(row.className).toContain("hover:shadow-md");
-    expect(row.className).toContain("active:scale-[0.98]");
+    const inner = row.firstElementChild as HTMLElement;
     expect(row.className).toContain("group");
+    expect(row.className).not.toMatch(
+      /(^|\s)(?:group-hover:|hover:)?-translate-y-1(\s|$)/,
+    );
+    expect(inner.className).toContain("transition-all");
+    expect(inner.className).toContain("duration-300");
+    expect(inner.className).toContain("group-hover:-translate-y-1");
+    expect(inner.className).toContain("hover:shadow-md");
+    expect(inner.className).toContain("active:scale-[0.98]");
 
     const minus = removeButtons()[0] as HTMLElement;
     expect(minus.className).toContain("text-red-600");
     expect(row.contains(minus)).toBe(true);
+    expect(inner.contains(minus)).toBe(true);
   });
-
 
   it("(23) Escape closes only the remove dialog", () => {
     renderFlow({ currentRoots: multiRoots(2), onCancel });
@@ -354,7 +374,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(slotButtons()).toHaveLength(2);
     expect(onCancel).not.toHaveBeenCalled();
   });
-
 
   it("(24) Escape with no overlay open still cancels the setup", () => {
     renderFlow({ currentRoots: multiRoots(2), onCancel });

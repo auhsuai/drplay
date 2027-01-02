@@ -385,9 +385,11 @@ export function RootFolderSetupFlow({
                 setActiveSlotIndex(null);
                 setStep("type-picker");
               }}
-              className="w-12 h-12 rounded-lg flex items-center justify-center shrink-0 transition-all duration-300 bg-amber-100 dark:bg-amber-900/30 text-amber-500 hover:bg-amber-200 dark:hover:bg-amber-900/50 hover:shadow-md hover:-translate-y-1 focus:outline-none focus:ring-2 focus:ring-brand-primary/40"
+              className="group w-12 h-12 rounded-lg shrink-0 focus:outline-none focus:ring-2 focus:ring-brand-primary/40"
             >
-              <FolderPlus className="w-6 h-6" />
+              <span className="w-full h-full rounded-lg flex items-center justify-center transition-all duration-300 bg-amber-100 dark:bg-amber-900/30 text-amber-500 hover:bg-amber-200 dark:hover:bg-amber-900/50 hover:shadow-md group-hover:-translate-y-1">
+                <FolderPlus className="w-6 h-6" />
+              </span>
             </button>
           </div>
         )}
