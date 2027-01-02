@@ -1485,6 +1485,7 @@
     },
     "playback": {
       "live": "LIVE",
+      "latency": "~{{seconds}}s delay",
       "connecting": "Connecting…",
       "buffering": "Buffering…",
       "change_source": "Change source",

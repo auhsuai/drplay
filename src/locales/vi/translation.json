@@ -1485,6 +1485,7 @@
     },
     "playback": {
       "live": "TRỰC TIẾP",
+      "latency": "Trễ ~{{seconds}}s",
       "connecting": "Đang kết nối…",
       "buffering": "Đang đệm…",
       "change_source": "Đổi nguồn",

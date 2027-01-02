@@ -33,6 +33,7 @@ export interface PipControlsMedia {
   isLive?: boolean;
   liveClock?: string | null;
   liveStatus?: string | null;
+  liveLatencyMs?: number | null;
 }
 
 /** Position plumbing: seek bar + the single merged time read-out. */
@@ -379,6 +380,7 @@ export function PipControls({
               tone="dark"
               clock={media.liveClock}
               matchStatus={media.liveStatus}
+              latencyMs={media.liveLatencyMs ?? null}
               playbackStatus={
                 hasError
                   ? null

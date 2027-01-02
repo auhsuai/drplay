@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { sportsLatencySeconds } from "../../utils/sportsFormat";
 
 export type SportsLivePlaybackStatus = "connecting" | "buffering" | null;
 
@@ -6,6 +7,7 @@ export interface SportsLiveBadgeProps {
   clock?: string | null | undefined;
   matchStatus?: string | null | undefined;
   playbackStatus?: SportsLivePlaybackStatus | undefined;
+  latencyMs?: number | null | undefined;
   tone?: "default" | "dark";
   className?: string | undefined;
 }
@@ -15,6 +17,7 @@ export function SportsLiveBadge({
   clock,
   matchStatus,
   playbackStatus = null,
+  latencyMs = null,
   tone = "default",
   className,
 }: SportsLiveBadgeProps) {
@@ -31,6 +34,11 @@ export function SportsLiveBadge({
       : playbackStatus === "buffering"
         ? t("sports.playback.buffering")
         : null;
+  const latencySeconds = sportsLatencySeconds(latencyMs);
+  const latencyText =
+    latencySeconds === null
+      ? null
+      : t("sports.playback.latency", { seconds: latencySeconds });
   const clockClass =
     tone === "dark" ? "text-white" : "text-gray-900 dark:text-white";
   const statusClass =
@@ -61,6 +69,14 @@ export function SportsLiveBadge({
           className={`truncate text-xs ${statusClass}`}
         >
           {statusText}
+        </span>
+      ) : null}
+      {latencyText !== null ? (
+        <span
+          data-testid="sports-live-latency"
+          className={`shrink-0 text-xs tabular-nums ${statusClass}`}
+        >
+          {latencyText}
         </span>
       ) : null}
     </span>

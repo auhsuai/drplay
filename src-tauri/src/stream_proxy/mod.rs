@@ -764,6 +764,7 @@ pub fn sports_stream_health(
         return Ok(SportsStreamHealth {
             active: false,
             consecutive_failures: 0,
+            live_latency_ms: None,
         });
     };
     Ok(started.sports.stream_health(sid, std::time::Instant::now()))

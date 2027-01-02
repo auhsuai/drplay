@@ -175,6 +175,7 @@ export function PipWindowView() {
   const isLive = state.isLive === true;
   const liveClock = state.liveClock ?? null;
   const liveStatus = state.liveStatus ?? null;
+  const liveLatencyMs = state.liveLatencyMs ?? null;
   const volume = safeVolume(state.volume);
   // NO `currentTime` here: the playhead is not React state (see `PipPlayhead`).
   // It reaches the two leaves that display it through the channel, so a publish
@@ -419,6 +420,7 @@ export function PipWindowView() {
           isLive,
           liveClock,
           liveStatus,
+          liveLatencyMs,
         }}
         timeline={{ playhead, duration, buffered }}
         volume={{ value: volume, isMuted }}

@@ -13,6 +13,7 @@ import {
   recordSportsAutoSwitch,
   SPORTS_BUFFER_STALL_MS,
   SPORTS_RECOVERY_BACKOFF_BASE_MS,
+  SPORTS_SEGMENT_HEALTH_POLL_MS,
   SPORTS_TIME_STALL_MS,
 } from "../../utils/sportsRecovery";
 
@@ -96,8 +97,16 @@ type InvokeConfig = {
   openStream?: (args: Record<string, unknown>) => Promise<unknown>;
   sources?: unknown[];
   health?:
-    | { active: boolean; consecutiveFailures: number }
-    | (() => { active: boolean; consecutiveFailures: number });
+    | {
+        active: boolean;
+        consecutiveFailures: number;
+        liveLatencyMs?: number | null;
+      }
+    | (() => {
+        active: boolean;
+        consecutiveFailures: number;
+        liveLatencyMs?: number | null;
+      });
 };
 
 function openCalls(): Record<string, unknown>[] {
@@ -474,5 +483,34 @@ describe("useSportsRecovery — cleanup and manual switch", () => {
       });
     });
     expect(openCalls()).toHaveLength(0);
+  });
+});
+
+describe("useSportsRecovery — PDT live latency", () => {
+  it("publishes relay latency while streaming and clears it when leaving the stream", async () => {
+    setupInvoke({
+      health: { active: true, consecutiveFailures: 0, liveLatencyMs: 7_300 },
+    });
+    const { unmount } = renderHook(() => {
+      useSportsRecovery();
+    });
+
+    await advance(SPORTS_SEGMENT_HEALTH_POLL_MS);
+    expect(usePlayerStore.getState().sportsLiveLatencyMs).toBe(7_300);
+
+    unmount();
+    expect(usePlayerStore.getState().sportsLiveLatencyMs).toBeNull();
+  });
+
+  it("keeps the latency null when the relay reports no PDT", async () => {
+    setupInvoke({
+      health: { active: true, consecutiveFailures: 0, liveLatencyMs: null },
+    });
+    renderHook(() => {
+      useSportsRecovery();
+    });
+
+    await advance(SPORTS_SEGMENT_HEALTH_POLL_MS);
+    expect(usePlayerStore.getState().sportsLiveLatencyMs).toBeNull();
   });
 });

@@ -123,6 +123,8 @@ export function useSportsRecovery(): void {
     const baseSourceName = baseTrack.sports.sourceName;
     const baseTrackId = baseTrack.id;
     const baseStreamUrl = baseTrack.streamUrl;
+    // A fresh stream starts with no PDT-derived delay until the relay reports one.
+    usePlayerStore.getState().setSportsLiveLatencyMs(null);
 
     const flags = {
       disposed: false,
@@ -374,6 +376,9 @@ export function useSportsRecovery(): void {
         .then((health) => {
           healthInFlight = false;
           if (isStopped()) return;
+          usePlayerStore
+            .getState()
+            .setSportsLiveLatencyMs(health.liveLatencyMs);
           if (
             health.active &&
             health.consecutiveFailures >= SPORTS_SEGMENT_FAILURE_THRESHOLD
@@ -417,6 +422,7 @@ export function useSportsRecovery(): void {
       unsubBuffering();
       unsubTime();
       if (abort !== null) abort.abort();
+      usePlayerStore.getState().setSportsLiveLatencyMs(null);
     };
   }, [key]);
 }

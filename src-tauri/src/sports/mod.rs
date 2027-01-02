@@ -17,7 +17,7 @@ pub(crate) mod logo;
 mod merge;
 mod providers;
 mod sources;
-mod time;
+pub(crate) mod time;
 mod types;
 
 #[cfg(test)]

@@ -54,6 +54,8 @@ export type SportsPlaybackOptions = {
 export type SportsStreamHealth = {
   active: boolean;
   consecutiveFailures: number;
+  /** Estimated delay behind the live edge when the manifest has PDT; null otherwise. */
+  liveLatencyMs: number | null;
 };
 
 export type SportsPlaybackMessageKey =
@@ -262,7 +264,12 @@ function normalizeHealth(raw: unknown): SportsStreamHealth {
   ) {
     throw new SportsPlaybackError("parse", "malformed stream health reply");
   }
-  return { active, consecutiveFailures };
+  const rawLatency = raw.liveLatencyMs;
+  const liveLatencyMs =
+    typeof rawLatency === "number" && Number.isFinite(rawLatency)
+      ? Math.max(0, rawLatency)
+      : null;
+  return { active, consecutiveFailures, liveLatencyMs };
 }
 
 /** Reads the relay's per-session consecutive upstream segment error count. */

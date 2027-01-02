@@ -205,6 +205,7 @@ export interface PipStatePayload {
   isLive?: boolean;
   liveClock?: string | null;
   liveStatus?: string | null;
+  liveLatencyMs?: number | null;
 }
 
 export function describeError(error: unknown): string {

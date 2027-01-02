@@ -30,6 +30,15 @@ export function formatSportsLocalTime(ms: number): string {
   return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
 }
 
+/** Estimated live delay in whole seconds; null when there is no estimate
+ *  (no PDT in the manifest), clamped at 0 for negative clock-skew values. */
+export function sportsLatencySeconds(
+  latencyMs: number | null | undefined,
+): number | null {
+  if (typeof latencyMs !== "number" || !Number.isFinite(latencyMs)) return null;
+  return Math.max(0, Math.round(latencyMs / 1000));
+}
+
 /** `HH:MM:SS` (clamped at zero, rounded up so it never shows 00:00:00 early). */
 export function formatSportsCountdown(remainingMs: number): string {
   const totalSec = Math.max(0, Math.ceil(remainingMs / 1000));
@@ -78,7 +87,9 @@ export function getSportsTimeDisplay(
   }
   return {
     kind: "kickoff",
-    text: Number.isFinite(row.kickoff) ? formatSportsLocalTime(row.kickoff) : "",
+    text: Number.isFinite(row.kickoff)
+      ? formatSportsLocalTime(row.kickoff)
+      : "",
     soon: false,
   };
 }
@@ -216,7 +227,9 @@ export function resolveSportsLed(
 ): SportsLedState | null {
   if (row.status === "finished") return null;
   if (row.status === "live" || row.status === "halftime") {
-    return row.health === "green" || row.health === "orange" || row.health === "red"
+    return row.health === "green" ||
+      row.health === "orange" ||
+      row.health === "red"
       ? row.health
       : "red";
   }

@@ -18,7 +18,20 @@ vi.mock("react-i18next", () => {
   };
   return {
     useTranslation: () => ({
-      t: (key: string, fallback?: string) => resolveKey(key) ?? fallback ?? key,
+      t: (
+        key: string,
+        fallbackOrOptions?: string | Record<string, unknown>,
+      ) => {
+        let value =
+          resolveKey(key) ??
+          (typeof fallbackOrOptions === "string" ? fallbackOrOptions : key);
+        if (typeof fallbackOrOptions === "object") {
+          for (const [name, replacement] of Object.entries(fallbackOrOptions)) {
+            value = value.replace(`{{${name}}}`, String(replacement));
+          }
+        }
+        return value;
+      },
     }),
   };
 });
@@ -41,6 +54,7 @@ vi.mock("../../components/SeekBar", () => ({
   SeekBar: () => <div data-testid="seekbar-stub" />,
 }));
 
+import { usePlayerStore } from "../../../store/playerStore";
 import { VideoPlayerBar } from "./VideoPlayerBar";
 
 const LIVE_TRACK: Track = {
@@ -114,6 +128,19 @@ describe("VideoPlayerBar — live sports", () => {
     expect(screen.getByTestId("sports-live-status").textContent).toBe(
       en.sports.playback.buffering,
     );
+  });
+
+  it("shows the estimated live delay from the store only when it is present", () => {
+    usePlayerStore.setState({ sportsLiveLatencyMs: 8_200 });
+    const { unmount } = render(<VideoPlayerBar {...baseProps()} />);
+    expect(screen.getByTestId("sports-live-latency").textContent).toBe(
+      "~8s delay",
+    );
+    unmount();
+
+    usePlayerStore.setState({ sportsLiveLatencyMs: null });
+    render(<VideoPlayerBar {...baseProps()} />);
+    expect(screen.queryByTestId("sports-live-latency")).toBeNull();
   });
 
   it("offers a source-list toggle for live sports without leaving the player", () => {

@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
 use futures_util::StreamExt;
@@ -66,13 +66,92 @@ pub struct SportsStreamHandle {
     pub source_id: String,
 }
 
-/// Relay health for one live sports session: active plus the count of
-/// consecutive upstream segment failures since the last successful segment.
+/// Relay health for one live sports session: active, the count of consecutive
+/// upstream segment failures since the last successful segment, and the
+/// estimated delay behind the live edge when the manifest carries
+/// `EXT-X-PROGRAM-DATE-TIME` (null when it does not).
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SportsStreamHealth {
     pub active: bool,
     pub consecutive_failures: u32,
+    pub live_latency_ms: Option<i64>,
+}
+
+/// PDT window parsed from a media playlist: first and last program date time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LivePdtWindow {
+    pub first_ms: i64,
+    pub last_ms: i64,
+}
+
+/// Extracts first/last `#EXT-X-PROGRAM-DATE-TIME` tags (ISO-8601 with any
+/// offset and optional fractional seconds). Malformed tags are ignored; no
+/// valid tag returns None instead of inventing a delay.
+pub(crate) fn parse_program_date_time(text: &str) -> Option<LivePdtWindow> {
+    let mut first = None;
+    let mut last = None;
+    for raw in text.lines() {
+        let Some(value) = raw
+            .trim()
+            .strip_prefix("#EXT-X-PROGRAM-DATE-TIME:")
+        else {
+            continue;
+        };
+        let Some(ms) = parse_pdt_ms(value.trim()) else {
+            continue;
+        };
+        if first.is_none() {
+            first = Some(ms);
+        }
+        last = Some(ms);
+    }
+    Some(LivePdtWindow {
+        first_ms: first?,
+        last_ms: last?,
+    })
+}
+
+fn parse_pdt_ms(raw: &str) -> Option<i64> {
+    let seconds = crate::sports::time::parse_iso_rfc3339(raw)?;
+    let millis = fractional_millis(raw);
+    seconds.checked_mul(1000)?.checked_add(millis)
+}
+
+fn fractional_millis(raw: &str) -> i64 {
+    let Some((before, after)) = raw.split_once('.') else {
+        return 0;
+    };
+    // Only a fraction attached to the seconds field counts (not an offset).
+    if before.len() < 19 {
+        return 0;
+    }
+    let digits: String = after
+        .chars()
+        .take_while(|ch| ch.is_ascii_digit())
+        .take(3)
+        .collect();
+    if digits.is_empty() {
+        return 0;
+    }
+    let mut millis = digits.parse::<i64>().unwrap_or(0);
+    for _ in digits.len()..3 {
+        millis *= 10;
+    }
+    millis
+}
+
+/// Delay behind the live-edge PDT, clamped at zero so clock skew between the
+/// upstream packager and the local machine never renders a negative delay.
+pub(crate) fn live_latency_ms(live_edge_ms: i64, now_ms: i64) -> i64 {
+    now_ms.saturating_sub(live_edge_ms).max(0)
+}
+
+fn wall_clock_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,6 +203,9 @@ struct SessionData {
     last_access: Instant,
     closing_until: Option<Instant>,
     consecutive_failures: u32,
+    /// Last playlist's live-edge program date time (Unix ms), None when the
+    /// current manifest has no valid PDT.
+    live_edge_ms: Option<i64>,
 }
 
 struct SessionView {
@@ -253,6 +335,7 @@ impl SportsStreamHub {
                 last_access: now,
                 closing_until: None,
                 consecutive_failures: 0,
+                live_edge_ms: None,
             },
         );
         drop(sessions);
@@ -301,18 +384,26 @@ impl SportsStreamHub {
 
     pub(crate) fn stream_health(&self, sid: &str, now: Instant) -> SportsStreamHealth {
         let sessions = lock_sessions(&self.sessions);
-        let active = sessions.get(sid).is_some_and(|session| {
+        let session = sessions.get(sid).filter(|session| {
             session.closing_until.is_none()
                 && now.saturating_duration_since(session.last_access) <= self.ttl
         });
-        let consecutive_failures = sessions
-            .get(sid)
-            .filter(|_| active)
-            .map_or(0, |session| session.consecutive_failures);
+        let active = session.is_some();
+        let consecutive_failures = session.map_or(0, |session| session.consecutive_failures);
+        let live_latency_ms = session
+            .and_then(|session| session.live_edge_ms)
+            .map(|edge_ms| live_latency_ms(edge_ms, wall_clock_ms()));
         SportsStreamHealth {
             active,
             consecutive_failures,
+            live_latency_ms,
         }
+    }
+
+    fn set_live_edge_ms(&self, sid: &str, live_edge_ms: Option<i64>, now: Instant) {
+        let _ = self.with_active_session(sid, now, |session| {
+            session.live_edge_ms = live_edge_ms;
+        });
     }
 
     fn with_active_session<T>(
@@ -828,6 +919,13 @@ async fn handle_sports_entry(
             return message_response(status, &message);
         }
     };
+    // Track the live-edge program date time from THIS freshly fetched
+    // manifest; absence clears the estimate so the UI hides it.
+    context.sports.set_live_edge_ms(
+        sid,
+        parse_program_date_time(&text).map(|window| window.last_ms),
+        Instant::now(),
+    );
     let prefix = format!("/stream/{}/sports/{sid}", context.capability);
     let hub = &context.sports;
     let rewritten = rewrite_sports_playlist(&media_url, &text, &prefix, |kind, url| {

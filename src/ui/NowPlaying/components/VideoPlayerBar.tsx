@@ -9,6 +9,7 @@ import type { VideoMenuAnchor } from "../../../player/useVideoMenu";
 import type { ChromeHoverHandlers } from "../../../player/useFullscreenChrome";
 import { isSportsTrack } from "../../../utils/sportsRoot";
 import { SportsLiveBadge } from "../../components/SportsLiveBadge";
+import { usePlayerStore } from "../../../store/playerStore";
 import { VideoTimeDisplay } from "./VideoTimeDisplay";
 
 /** The sections the bar's buttons can open (a subset of the right-click menu). */
@@ -98,6 +99,7 @@ export function VideoPlayerBar({
   onToggleSources,
 }: VideoPlayerBarProps) {
   const { t } = useTranslation();
+  const liveLatencyMs = usePlayerStore((state) => state.sportsLiveLatencyMs);
   const liveMeta =
     isSportsTrack(currentTrack) && currentTrack.sports !== undefined
       ? currentTrack.sports
@@ -163,6 +165,7 @@ export function VideoPlayerBar({
               clock={liveMeta.clock}
               matchStatus={liveMeta.status}
               playbackStatus={liveStatus}
+              latencyMs={liveLatencyMs}
             />
           ) : (
             <VideoTimeDisplay

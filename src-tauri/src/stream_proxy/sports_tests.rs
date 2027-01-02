@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 
 use super::server::{spawn_proxy_with_sports_and_retry, ErrorSink, RetryPolicy};
 use super::sports::{
-    rewrite_sports_playlist, select_variant_uri, session_id_from_url, SportsResourceKind,
-    SportsStreamHealth, SportsStreamHub, MAX_VARIANT_BANDWIDTH_BPS,
+    live_latency_ms, parse_program_date_time, rewrite_sports_playlist, select_variant_uri,
+    session_id_from_url, SportsResourceKind, SportsStreamHealth, SportsStreamHub,
+    MAX_VARIANT_BANDWIDTH_BPS,
 };
 use super::TokenSource;
 
@@ -606,7 +607,8 @@ async fn sports_relay_tracks_consecutive_segment_failures_and_resets_on_success(
         hub.stream_health(sid, Instant::now()),
         SportsStreamHealth {
             active: true,
-            consecutive_failures: 0
+            consecutive_failures: 0,
+            live_latency_ms: None,
         }
     );
     for expected in 1..=3u32 {
@@ -630,14 +632,141 @@ async fn sports_relay_tracks_consecutive_segment_failures_and_resets_on_success(
         hub.stream_health(sid, Instant::now()),
         SportsStreamHealth {
             active: false,
-            consecutive_failures: 0
+            consecutive_failures: 0,
+            live_latency_ms: None,
         }
     );
     assert_eq!(
         hub.stream_health("missing-session", Instant::now()),
         SportsStreamHealth {
             active: false,
-            consecutive_failures: 0
+            consecutive_failures: 0,
+            live_latency_ms: None,
         }
+    );
+}
+
+#[test]
+fn parse_program_date_time_handles_timezones_multiple_tags_and_missing() {
+    assert_eq!(parse_program_date_time("#EXTM3U\n#EXTINF:4,\nseg.ts\n"), None);
+    assert_eq!(
+        parse_program_date_time("#EXTM3U\n#EXT-X-PROGRAM-DATE-TIME:not-a-date\nseg.ts\n"),
+        None
+    );
+
+    let zulu = parse_program_date_time(
+        "#EXTM3U\n\
+         #EXT-X-PROGRAM-DATE-TIME:2027-01-02T00:00:00.000Z\n\
+         #EXTINF:4.0,\n\
+         a.ts\n\
+         #EXT-X-PROGRAM-DATE-TIME:2027-01-02T00:00:08.500Z\n\
+         #EXTINF:4.0,\n\
+         b.ts\n",
+    )
+    .expect("pdt window");
+    let offset = parse_program_date_time(
+        "#EXTM3U\n\
+         #EXT-X-PROGRAM-DATE-TIME:2027-01-02T07:00:00+07:00\n\
+         #EXTINF:4.0,\n\
+         a.ts\n\
+         #EXT-X-PROGRAM-DATE-TIME:2027-01-02T07:00:08.500+07:00\n\
+         #EXTINF:4.0,\n\
+         b.ts\n",
+    )
+    .expect("offset pdt window");
+    assert_eq!(zulu.first_ms, offset.first_ms);
+    assert_eq!(zulu.last_ms, offset.last_ms);
+    assert_eq!(zulu.last_ms - zulu.first_ms, 8_500);
+
+    // A malformed later tag is ignored instead of poisoning the valid window.
+    let mixed = parse_program_date_time(
+        "#EXTM3U\n\
+         #EXT-X-PROGRAM-DATE-TIME:2027-01-02T00:00:00Z\n\
+         #EXTINF:4.0,\n\
+         a.ts\n\
+         #EXT-X-PROGRAM-DATE-TIME:oops\n\
+         #EXTINF:4.0,\n\
+         b.ts\n",
+    )
+    .expect("valid first tag survives");
+    assert_eq!(mixed.first_ms, mixed.last_ms);
+}
+
+#[test]
+fn live_latency_clamps_negative_clock_skew_and_zero() {
+    assert_eq!(live_latency_ms(1_000_000, 1_004_500), 4_500);
+    assert_eq!(live_latency_ms(1_000_000, 1_000_000), 0);
+    // Server clock ahead of the local clock: never display a negative delay.
+    assert_eq!(live_latency_ms(1_000_000, 995_000), 0);
+}
+
+#[tokio::test]
+async fn sports_relay_reports_pdt_based_latency_and_null_without_pdt() {
+    let edge_epoch = crate::sports::time::now_epoch() - 6;
+    let pdt = crate::sports::time::format_iso_utc(edge_epoch);
+    let mock = spawn_mock(move |hit| match hit.path.as_str() {
+        "/pdt.m3u8" => MockReply::ok(
+            "application/vnd.apple.mpegurl",
+            format!(
+                "#EXTM3U\n#EXT-X-TARGETDURATION:4\n\
+                 #EXT-X-PROGRAM-DATE-TIME:{}\n\
+                 #EXTINF:4.0,\ns.ts\n",
+                pdt
+            ),
+        ),
+        "/nopdt.m3u8" => MockReply::ok(
+            "application/vnd.apple.mpegurl",
+            "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4.0,\ns.ts\n",
+        ),
+        "/s.ts" => MockReply::ok("video/mp2t", b"S".to_vec()),
+        _ => MockReply::status(404),
+    });
+    let hub =
+        SportsStreamHub::with_test_options(Duration::from_secs(60), Duration::from_secs(5), 8)
+            .expect("hub");
+    let port = start_proxy(Arc::clone(&hub)).await;
+
+    let with_pdt = hub
+        .open_stream(
+            &format!("http://127.0.0.1:{}/pdt.m3u8", mock.port),
+            None,
+            "match-pdt",
+            "src-pdt",
+            port,
+            CAPABILITY,
+        )
+        .await
+        .expect("open pdt");
+    let sid_pdt = session_id_from_url(&with_pdt.url).expect("sid");
+    let rest = with_pdt.url.split_once("://").unwrap().1;
+    let entry = rest[rest.find('/').unwrap()..].to_string();
+    assert_eq!(get(port, &entry, None).await.status().as_u16(), 200);
+    let latency = hub
+        .stream_health(sid_pdt, Instant::now())
+        .live_latency_ms
+        .expect("pdt latency");
+    assert!(
+        (5_000..20_000).contains(&latency),
+        "expected ~6s latency, got {latency}ms"
+    );
+
+    let without_pdt = hub
+        .open_stream(
+            &format!("http://127.0.0.1:{}/nopdt.m3u8", mock.port),
+            None,
+            "match-nopdt",
+            "src-nopdt",
+            port,
+            CAPABILITY,
+        )
+        .await
+        .expect("open nopdt");
+    let sid_nopdt = session_id_from_url(&without_pdt.url).expect("sid");
+    let rest = without_pdt.url.split_once("://").unwrap().1;
+    let entry = rest[rest.find('/').unwrap()..].to_string();
+    assert_eq!(get(port, &entry, None).await.status().as_u16(), 200);
+    assert_eq!(
+        hub.stream_health(sid_nopdt, Instant::now()).live_latency_ms,
+        None
     );
 }

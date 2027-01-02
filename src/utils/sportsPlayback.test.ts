@@ -149,9 +149,34 @@ describe("sportsStreamHealth / closeSportsPlaybackStream", () => {
     await expect(sportsStreamHealth(STREAM_URL)).resolves.toEqual({
       active: true,
       consecutiveFailures: 3,
+      liveLatencyMs: null,
     });
     expect(mockedInvoke).toHaveBeenCalledWith(SPORTS_STREAM_HEALTH_COMMAND, {
       url: STREAM_URL,
+    });
+  });
+
+  it("passes through a PDT-backed latency and falls back to null when absent or malformed", async () => {
+    mockedInvoke.mockResolvedValue({
+      active: true,
+      consecutiveFailures: 0,
+      liveLatencyMs: 6_250,
+    });
+    await expect(sportsStreamHealth(STREAM_URL)).resolves.toEqual({
+      active: true,
+      consecutiveFailures: 0,
+      liveLatencyMs: 6_250,
+    });
+
+    mockedInvoke.mockResolvedValue({
+      active: true,
+      consecutiveFailures: 0,
+      liveLatencyMs: "not-a-number",
+    });
+    await expect(sportsStreamHealth(STREAM_URL)).resolves.toEqual({
+      active: true,
+      consecutiveFailures: 0,
+      liveLatencyMs: null,
     });
   });
 

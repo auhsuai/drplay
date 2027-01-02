@@ -225,6 +225,10 @@ export function usePipState({
       currentTrack !== null && isSportsTrack(currentTrack)
         ? currentTrack.sports
         : undefined;
+    const liveLatencyMs =
+      sportsMeta !== undefined
+        ? usePlayerStore.getState().sportsLiveLatencyMs
+        : null;
     const payload: PipStatePayload = {
       title: currentTrack?.title ?? "",
       isPlaying,
@@ -248,6 +252,7 @@ export function usePipState({
       isLive: sportsMeta !== undefined,
       liveClock: sportsMeta?.clock ?? null,
       liveStatus: sportsMeta?.status ?? null,
+      liveLatencyMs,
     };
     try {
       void emitTo(PIP_WINDOW_LABEL, PIP_EVENTS.state, payload).catch(

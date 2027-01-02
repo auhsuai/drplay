@@ -62,6 +62,7 @@ function PlayerBarImpl({
   // manual retry live in utils/playerError.
   const errorInfo = usePlayerStore((state) => state.errorInfo);
   const setErrorInfo = usePlayerStore((state) => state.setErrorInfo);
+  const liveLatencyMs = usePlayerStore((state) => state.sportsLiveLatencyMs);
   const liveStatus = isLive
     ? errorInfo !== null
       ? null
@@ -170,6 +171,7 @@ function PlayerBarImpl({
                   clock={liveMeta.clock}
                   matchStatus={liveMeta.status}
                   playbackStatus={liveStatus}
+                  latencyMs={liveLatencyMs}
                 />
               ) : (
                 <VideoTimeDisplay
