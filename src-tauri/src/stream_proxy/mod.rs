@@ -37,7 +37,7 @@ pub use source3::Source3StreamHandle;
 pub(crate) use source3::Source3StreamHub;
 pub use sports::SportsStreamHandle;
 pub use sports::SportsStreamHealth;
-pub(crate) use sports::SportsStreamHub;
+pub(crate) use sports::{select_variant_uri, SportsStreamHub};
 
 // The credential policy for one upstream hop is shared with the download
 // transport (src/file_download.rs): both follow redirects manually, and both

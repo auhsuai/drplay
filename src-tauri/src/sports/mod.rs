@@ -16,6 +16,8 @@ mod league;
 pub(crate) mod logo;
 mod merge;
 mod providers;
+#[allow(dead_code)] // R2 wires the recorder into Tauri commands
+mod recorder;
 mod sources;
 pub(crate) mod time;
 mod types;
@@ -25,6 +27,9 @@ mod tests;
 
 #[cfg(test)]
 mod c4_tests;
+
+#[cfg(test)]
+mod recorder_tests;
 
 #[allow(unused_imports)]
 pub(crate) use commands::{
