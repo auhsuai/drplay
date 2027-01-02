@@ -8,6 +8,12 @@ import { formatDuration } from "../../utils/formatDuration";
 import { getListFieldValue } from "../listFieldRegistry";
 import { manifestErrorKey } from "../../../../utils/telegramManifest";
 import { sourceLabelKey } from "../../../../utils/sourceLabels";
+import { parseTelegramTopicFolderId } from "../../../../utils/telegramTrackMapping";
+import {
+  formatFolderPathTail,
+  isPathHistorySource,
+  splitFolderPath,
+} from "../../../../utils/folderDisplayPath";
 
 // The subtitle row under the filename (folder label, or a file's
 // "artist • duration"): one shared slot so the two branches cannot drift.
@@ -21,8 +27,24 @@ interface SongCardSubtitleProps {
   meta: SongCardMeta;
   columnsConfig: ListColumnsConfig;
   filePath: string | undefined;
+  resolvedFolderPath?: string | undefined;
   needsLogin: boolean;
   historyMetadata: boolean | undefined;
+}
+
+// Telegram topic rows resolve to the channel root; the topic title is only on
+// the track's parentName, so append it once to show channel/topic without
+// inventing any missing folder level.
+function appendTelegramTopic(
+  path: string,
+  parentId: string,
+  parentName: string,
+): string {
+  if (parentName === "") return path;
+  if (parseTelegramTopicFolderId(parentId) === null) return path;
+  const segments = splitFolderPath(path);
+  if (segments[segments.length - 1] === parentName) return path;
+  return `${path} / ${parentName}`;
 }
 
 export function SongCardSubtitle({
@@ -30,6 +52,7 @@ export function SongCardSubtitle({
   meta,
   columnsConfig,
   filePath,
+  resolvedFolderPath,
   needsLogin,
   historyMetadata,
 }: SongCardSubtitleProps) {
@@ -37,13 +60,31 @@ export function SongCardSubtitle({
   const itemSource = item.sourceKind ?? item.trackInfo?.source;
   const historySourceLabel = t(sourceLabelKey(itemSource));
   const ownShowTitle = item.trackInfo?.showTitle?.trim() ?? "";
+  const parentName = item.trackInfo?.parentName?.trim() ?? "";
+  const parentId = item.trackInfo?.parentId?.trim() ?? "";
   const historyTitle =
     ownShowTitle !== ""
       ? ownShowTitle
       : itemSource === "source3" || item.trackInfo?.source3 !== undefined
         ? undefined
-        : (item.trackInfo?.parentName?.trim() ?? "") || undefined;
+        : parentName || undefined;
   const showHistoryMetadata = historyMetadata === true;
+  const pathHistorySource = isPathHistorySource(itemSource);
+  const resolvedPath = resolvedFolderPath?.trim() ?? "";
+  const historyPathRaw = pathHistorySource
+    ? resolvedPath !== ""
+      ? itemSource === "telegram"
+        ? appendTelegramTopic(resolvedPath, parentId, parentName)
+        : resolvedPath
+      : historyTitle
+    : undefined;
+  const historyPathDisplay =
+    historyPathRaw !== undefined ? formatFolderPathTail(historyPathRaw) : "";
+  const showFolderPathMetadata =
+    !item.isFolder &&
+    !showHistoryMetadata &&
+    pathHistorySource &&
+    resolvedPath !== "";
   // Web sources store server/audio type labels in trackInfo.artist for the
   // play path and default download name; the folder row shows duration only.
   const isWebEpisodeSource =
@@ -115,6 +156,7 @@ export function SongCardSubtitle({
       ) : null}
     </div>
   ) : showHistoryMetadata ||
+    showFolderPathMetadata ||
     metadataEntries.length > 0 ||
     subtitle !== "" ||
     trimmedFilePath !== "" ||
@@ -155,13 +197,30 @@ export function SongCardSubtitle({
       ) : null}
       {showHistoryMetadata ? (
         // pr-2 (8px) + the row's LIST_GAP gap-4 (16px) = 24px clearance
-        // before the nearest info column. Only the title truncates; the
-        // source label and separator never shrink.
+        // before the nearest info column. Only the path/title truncates; the
+        // source label and separator never shrink. dir=rtl + inner dir=ltr
+        // clips the START of the path when narrow (keeps the last folders).
         <span
           data-testid="song-card-metadata"
           className="flex min-w-0 items-center pr-2 text-[11px] font-medium tracking-wide"
         >
-          {historyTitle !== undefined ? (
+          {pathHistorySource ? (
+            historyPathRaw !== undefined && historyPathDisplay !== "" ? (
+              <>
+                <span
+                  data-testid="song-card-history-path"
+                  title={historyPathRaw}
+                  dir="rtl"
+                  className="min-w-0 truncate text-left"
+                >
+                  <span dir="ltr">{historyPathDisplay}</span>
+                </span>
+                <span aria-hidden="true" className="shrink-0">
+                  {" · "}
+                </span>
+              </>
+            ) : null
+          ) : historyTitle !== undefined ? (
             <>
               <span
                 data-testid="song-card-history-title"
@@ -180,6 +239,16 @@ export function SongCardSubtitle({
             className="shrink-0 whitespace-nowrap"
           >
             {historySourceLabel}
+          </span>
+        </span>
+      ) : showFolderPathMetadata ? (
+        <span
+          data-testid="song-card-folder-path"
+          title={resolvedPath}
+          className="flex min-w-0 items-center pr-2 text-[11px] font-medium tracking-wide"
+        >
+          <span dir="rtl" className="min-w-0 truncate text-left">
+            <span dir="ltr">{formatFolderPathTail(resolvedPath)}</span>
           </span>
         </span>
       ) : metadataEntries.length > 0 ? (
