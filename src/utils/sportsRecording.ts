@@ -325,6 +325,12 @@ export async function startSportsRecording(input: {
   matchId: string;
   sourceId?: string | undefined;
   matchName?: string | undefined;
+  homeTeam?: string | undefined;
+  awayTeam?: string | undefined;
+  leagueName?: string | undefined;
+  kickoffUtc?: string | undefined;
+  scoreHome?: number | undefined;
+  scoreAway?: number | undefined;
 }): Promise<SportsRecordingInfo> {
   const matchId = input.matchId.trim();
   if (matchId === "") {
@@ -338,6 +344,16 @@ export async function startSportsRecording(input: {
   if (sourceId !== "") args.sourceId = sourceId;
   const matchName = input.matchName?.trim() ?? "";
   if (matchName !== "") args.matchName = matchName;
+  const homeTeam = input.homeTeam?.trim() ?? "";
+  if (homeTeam !== "") args.homeTeam = homeTeam;
+  const awayTeam = input.awayTeam?.trim() ?? "";
+  if (awayTeam !== "") args.awayTeam = awayTeam;
+  const leagueName = input.leagueName?.trim() ?? "";
+  if (leagueName !== "") args.leagueName = leagueName;
+  const kickoffUtc = input.kickoffUtc?.trim() ?? "";
+  if (kickoffUtc !== "") args.kickoffUtc = kickoffUtc;
+  if (input.scoreHome !== undefined) args.scoreHome = input.scoreHome;
+  if (input.scoreAway !== undefined) args.scoreAway = input.scoreAway;
   const info = await runCommand(
     "start",
     SPORTS_RECORDING_START_COMMAND,
@@ -440,12 +456,14 @@ export function handleSportsRecordingEvent(event: SportsRecordingEvent): void {
       return;
     case "stopped":
       store.removeRecording(event.recordingId);
+      store.bumpSavedRevision();
       showSuccessToast(
         i18next.t("sports.recording.stopped", { name: event.matchName }),
       );
       return;
     case "failed":
       store.removeRecording(event.recordingId);
+      store.bumpSavedRevision();
       showErrorToast(
         i18next.t("sports.recording.failed", { name: event.matchName }),
       );

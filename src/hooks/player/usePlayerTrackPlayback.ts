@@ -31,6 +31,7 @@ import { isHhpandaTrack } from "../../utils/hhpandaRoot";
 import { isStpTrack } from "../../utils/sieutamphimRoot";
 import { isSource3Track } from "../../utils/source3Root";
 import { isSportsTrack } from "../../utils/sportsRoot";
+import { isSportsRecordingTrack } from "../../utils/sportsRecordings";
 import {
   notifySportsManualSwitch,
   resetSportsRecoveryState,
@@ -232,6 +233,7 @@ export function usePlayerTrackPlayback(
       const isSource3 = isSource3Track(track);
       const isStp = !isSource3 && isStpTrack(track);
       const isSports = !isSource3 && !isStp && isSportsTrack(track);
+      const isRecording = isSportsRecordingTrack(track);
       const isHhpanda =
         !isSource3 && !isStp && !isSports && isHhpandaTrack(track);
       const manifest = track.telegramManifest;
@@ -264,7 +266,8 @@ export function usePlayerTrackPlayback(
         !isHhpanda &&
         !isStp &&
         !isSource3 &&
-        !isSports
+        !isSports &&
+        !isRecording
       ) {
         return;
       }
@@ -369,7 +372,7 @@ export function usePlayerTrackPlayback(
       // sw.js comment on Chromium bug #1026867 / PIPELINE_ERROR_READ).
 
       const prefetchedUrl =
-        isTelegram || isHhpanda || isStp || isSource3 || isSports
+        isTelegram || isHhpanda || isStp || isSource3 || isSports || isRecording
           ? undefined
           : getPrefetchedStreamUrl(targetTrack.id);
 
@@ -438,6 +441,9 @@ export function usePlayerTrackPlayback(
             if (isCurrentAttempt(signal)) setIsDownloading(false);
             return;
           }
+          markPlayback("token", { trackId: targetTrack.id });
+        } else if (isRecording) {
+          // Local saved recording: no Drive token or stream resolution needed.
           markPlayback("token", { trackId: targetTrack.id });
         } else if (isSource3) {
           try {
@@ -551,8 +557,9 @@ export function usePlayerTrackPlayback(
           return;
         }
 
-        const streamUrl =
-          sportsSource !== null
+        const streamUrl = isRecording
+          ? targetTrack.streamUrl
+          : sportsSource !== null
             ? sportsSource.url
             : source3Source !== null
               ? source3Source.url

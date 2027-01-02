@@ -1510,6 +1510,24 @@
       "disk_stopping": "Disk is full — stopping recording to keep the file safe.",
       "stopped": "Recording saved: {{name}}",
       "failed": "Recording failed: {{name}}. Partial file kept."
+    },
+    "recordings": {
+      "title": "Recordings",
+      "total_size": "Total {{size}}",
+      "free_space": "{{size}} free",
+      "refresh": "Refresh recordings",
+      "change_folder": "Change folder",
+      "select_folder": "Select recordings folder",
+      "load_failed": "Couldn't load recordings. Please try again.",
+      "empty": "No recordings yet.",
+      "incomplete": "Incomplete",
+      "play": "Play recording",
+      "delete": "Delete",
+      "delete_title": "Delete recording?",
+      "delete_confirm": "Delete {{name}}? This cannot be undone.",
+      "cancel": "Cancel",
+      "delete_failed": "Couldn't delete recording. Please try again.",
+      "change_dir_failed": "Couldn't change recordings folder. Please try again."
     }
   },
   "hhpanda_gate": {

@@ -18,6 +18,7 @@ mod merge;
 mod providers;
 mod recorder;
 mod recording;
+mod recordings_library;
 mod sources;
 pub(crate) mod time;
 mod types;
@@ -33,6 +34,9 @@ mod recorder_tests;
 
 #[cfg(test)]
 mod recording_tests;
+
+#[cfg(test)]
+mod recording_r3_tests;
 
 #[allow(unused_imports)]
 pub(crate) use commands::{
@@ -54,6 +58,19 @@ pub use recording::{
     sports_recording_start, sports_recording_stop, sports_recordings_list,
 };
 pub(crate) use recording::create_recording_manager;
+#[allow(unused_imports)]
+pub(crate) use recordings_library::{
+    __cmd__sports_recordings_get_settings, __cmd__sports_recordings_saved_delete,
+    __cmd__sports_recordings_saved_list, __cmd__sports_recordings_set_directory,
+    __tauri_command_name_sports_recordings_get_settings,
+    __tauri_command_name_sports_recordings_saved_delete,
+    __tauri_command_name_sports_recordings_saved_list,
+    __tauri_command_name_sports_recordings_set_directory,
+};
+pub use recordings_library::{
+    sports_recordings_get_settings, sports_recordings_saved_delete,
+    sports_recordings_saved_list, sports_recordings_set_directory,
+};
 pub use logo::init_sports_logos_root;
 pub(crate) use logo::SPORTS_LOGOS_DIR;
 pub(crate) use sources::ResolvedSportsPlan;

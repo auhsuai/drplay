@@ -50,6 +50,7 @@ import {
 } from "../../../utils/sportsRoot";
 import { notifySportsHalftimeOnEnter } from "../../../utils/sportsNotification";
 import { SportsMatchDetail } from "../components/SportsMatchDetail";
+import { SportsRecordingsPanel } from "../../components/SportsRecordingsPanel";
 import { OmniboxResultRow } from "../components/OmniboxResultRow";
 import type { OmniboxState } from "../../../hooks/useOmnibox";
 import { HhpandaSearchSection } from "../components/HhpandaSearchSection";
@@ -661,6 +662,9 @@ export function MainContentBody({
         />
       ) : (
         <>
+          {isSportsRootView && !hasSearchQuery ? (
+            <SportsRecordingsPanel onPlay={handlePlay} />
+          ) : null}
           {!hasSearchQuery && (
             <>
               <HhpandaListingStatus

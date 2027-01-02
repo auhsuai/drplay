@@ -1510,6 +1510,24 @@
       "disk_stopping": "Đĩa đầy — dừng ghi để giữ file an toàn.",
       "stopped": "Đã lưu bản ghi: {{name}}",
       "failed": "Ghi thất bại: {{name}}. File một phần vẫn được giữ."
+    },
+    "recordings": {
+      "title": "Bản ghi",
+      "total_size": "Tổng {{size}}",
+      "free_space": "Còn trống {{size}}",
+      "refresh": "Làm mới bản ghi",
+      "change_folder": "Đổi thư mục",
+      "select_folder": "Chọn thư mục ghi",
+      "load_failed": "Không tải được danh sách bản ghi. Vui lòng thử lại.",
+      "empty": "Chưa có bản ghi nào.",
+      "incomplete": "Chưa trọn",
+      "play": "Phát bản ghi",
+      "delete": "Xoá",
+      "delete_title": "Xoá bản ghi?",
+      "delete_confirm": "Xoá {{name}}? Không thể hoàn tác.",
+      "cancel": "Huỷ",
+      "delete_failed": "Không xoá được bản ghi. Vui lòng thử lại.",
+      "change_dir_failed": "Không đổi được thư mục ghi. Vui lòng thử lại."
     }
   },
   "hhpanda_gate": {

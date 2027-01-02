@@ -13,6 +13,7 @@ import { isHhpandaTrack } from "../../utils/hhpandaRoot";
 import { isStpTrack } from "../../utils/sieutamphimRoot";
 import { isSource3Track } from "../../utils/source3Root";
 import { isSportsTrack } from "../../utils/sportsRoot";
+import { isSportsRecordingTrack } from "../../utils/sportsRecordings";
 import { PROXY_ORIGIN, STREAM_PATH } from "./constants";
 
 /** Single source of truth for a track's local stream-proxy URL.
@@ -80,11 +81,14 @@ export function buildTrackProxyStreamUrl(
     stp?: Track["stp"];
     source3?: Track["source3"];
     sports?: Track["sports"];
+    sportsRecording?: Track["sportsRecording"];
     streamUrl?: string | undefined;
   },
   port: number,
   capability: string,
 ): string {
+  // Saved sports recordings are local files played directly by mpv.
+  if (isSportsRecordingTrack(track)) return track.streamUrl ?? "";
   // Live sports streams are relayed by the sports/ route session opened by
   // `sports_open_stream`; its URL is already the final localhost URL.
   if (isSportsTrack(track)) return track.streamUrl ?? "";

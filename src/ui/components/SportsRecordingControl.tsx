@@ -18,6 +18,12 @@ export interface SportsRecordingControlProps {
   matchId: string;
   matchName: string;
   sourceId?: string | undefined;
+  homeTeam?: string | undefined;
+  awayTeam?: string | undefined;
+  leagueName?: string | undefined;
+  kickoffUtc?: string | undefined;
+  scoreHome?: number | undefined;
+  scoreAway?: number | undefined;
   testId?: string | undefined;
 }
 
@@ -31,6 +37,12 @@ export function SportsRecordingControl({
   matchId,
   matchName,
   sourceId,
+  homeTeam,
+  awayTeam,
+  leagueName,
+  kickoffUtc,
+  scoreHome,
+  scoreAway,
   testId = "sports-record-button",
 }: SportsRecordingControlProps) {
   const { t } = useTranslation();
@@ -53,6 +65,12 @@ export function SportsRecordingControl({
       matchId,
       matchName,
       ...(sourceId !== undefined ? { sourceId } : {}),
+      ...(homeTeam !== undefined ? { homeTeam } : {}),
+      ...(awayTeam !== undefined ? { awayTeam } : {}),
+      ...(leagueName !== undefined ? { leagueName } : {}),
+      ...(kickoffUtc !== undefined ? { kickoffUtc } : {}),
+      ...(scoreHome !== undefined ? { scoreHome } : {}),
+      ...(scoreAway !== undefined ? { scoreAway } : {}),
     })
       .catch((error: unknown) => {
         void captureError({

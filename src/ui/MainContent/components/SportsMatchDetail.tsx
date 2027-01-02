@@ -3,6 +3,7 @@ import { CircleAlert, RefreshCw } from "lucide-react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useTranslation } from "react-i18next";
 import { db } from "../../../db/db";
+import type { SportsFixtureRow } from "../../../db/types";
 import { Skeleton } from "../../components/Skeleton";
 import { SkeletonTransition } from "../../components/SkeletonTransition";
 import { SportsLanguageBadge } from "../../components/SportsLanguageBadge";
@@ -65,6 +66,7 @@ function SourcesSkeleton() {
 function SourceRow({
   matchId,
   matchName,
+  fixture,
   source,
   selected,
   showRecord,
@@ -72,6 +74,7 @@ function SourceRow({
 }: {
   matchId: string;
   matchName: string;
+  fixture: SportsFixtureRow;
   source: SportsStreamSource;
   selected: boolean;
   showRecord: boolean;
@@ -140,6 +143,12 @@ function SourceRow({
           matchId={matchId}
           matchName={matchName}
           sourceId={source.id}
+          homeTeam={fixture.homeTeam}
+          awayTeam={fixture.awayTeam}
+          leagueName={fixture.leagueName}
+          kickoffUtc={fixture.kickoffUtc}
+          scoreHome={fixture.scoreHome}
+          scoreAway={fixture.scoreAway}
           testId="sports-source-record"
         />
       ) : null}
@@ -301,6 +310,12 @@ export function SportsMatchDetail({
           <SportsRecordingControl
             matchId={matchId}
             matchName={row.title || fallbackName}
+            homeTeam={row.homeTeam}
+            awayTeam={row.awayTeam}
+            leagueName={row.leagueName}
+            kickoffUtc={row.kickoffUtc}
+            scoreHome={row.scoreHome}
+            scoreAway={row.scoreAway}
             testId="sports-match-record"
           />
         ) : null}
@@ -402,6 +417,7 @@ export function SportsMatchDetail({
                   key={source.id}
                   matchId={matchId}
                   matchName={row.title || fallbackName}
+                  fixture={row}
                   source={source}
                   selected={selectedSourceId === source.id}
                   showRecord={activeRecording === undefined}

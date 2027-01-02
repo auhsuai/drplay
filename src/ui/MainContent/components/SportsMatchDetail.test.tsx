@@ -571,6 +571,12 @@ describe("SportsMatchDetail multi-source list", () => {
         matchId: "live1",
         sourceId: "g1",
         matchName: "Real Madrid vs Arsenal",
+        homeTeam: "Real Madrid",
+        awayTeam: "Arsenal",
+        leagueName: "Premier League",
+        kickoffUtc: new Date(NOW - 30 * MIN).toISOString(),
+        scoreHome: 1,
+        scoreAway: 0,
       });
     });
     await waitFor(() => {
@@ -618,6 +624,12 @@ describe("SportsMatchDetail multi-source list", () => {
       expect(mockedInvoke).toHaveBeenCalledWith("sports_recording_start", {
         matchId: "live1",
         matchName: "Real Madrid vs Arsenal",
+        homeTeam: "Real Madrid",
+        awayTeam: "Arsenal",
+        leagueName: "Premier League",
+        kickoffUtc: new Date(NOW - 30 * MIN).toISOString(),
+        scoreHome: 1,
+        scoreAway: 0,
       });
     });
     __resetSportsRecordingStoreForTests();

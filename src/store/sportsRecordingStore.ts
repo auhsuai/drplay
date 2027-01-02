@@ -19,6 +19,8 @@ export interface SportsRecordingInfo {
 
 interface SportsRecordingState {
   recordings: SportsRecordingInfo[];
+  /** Bumped when saved recordings can change (stop/fail/delete/dir change). */
+  savedRevision: number;
   setRecordings: (recordings: SportsRecordingInfo[]) => void;
   upsertRecording: (recording: SportsRecordingInfo) => void;
   updateRecording: (
@@ -26,6 +28,7 @@ interface SportsRecordingState {
     patch: Partial<SportsRecordingInfo>,
   ) => void;
   removeRecording: (recordingId: string) => void;
+  bumpSavedRevision: () => void;
 }
 
 /**
@@ -35,6 +38,7 @@ interface SportsRecordingState {
  */
 export const useSportsRecordingStore = create<SportsRecordingState>((set) => ({
   recordings: [],
+  savedRevision: 0,
   setRecordings: (recordings) => {
     set({ recordings });
   },
@@ -71,6 +75,9 @@ export const useSportsRecordingStore = create<SportsRecordingState>((set) => ({
       ),
     }));
   },
+  bumpSavedRevision: () => {
+    set((state) => ({ savedRevision: state.savedRevision + 1 }));
+  },
 }));
 
 export function activeRecordingForMatch(
@@ -81,5 +88,5 @@ export function activeRecordingForMatch(
 }
 
 export function __resetSportsRecordingStoreForTests(): void {
-  useSportsRecordingStore.setState({ recordings: [] });
+  useSportsRecordingStore.setState({ recordings: [], savedRevision: 0 });
 }

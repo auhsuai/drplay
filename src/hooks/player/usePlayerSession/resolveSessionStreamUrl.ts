@@ -1,4 +1,5 @@
 import type { Track } from "../../../types";
+import { isSportsRecordingTrack } from "../../../utils/sportsRecordings";
 import { getValidToken } from "../../../utils/apiClient";
 import {
   getPrefetchedStreamUrl,
@@ -32,6 +33,7 @@ export async function resolveSessionStreamUrl(
   signal: AbortSignal,
   isAborted: () => boolean,
 ): Promise<string> {
+  if (isSportsRecordingTrack(track)) return track.streamUrl;
   if (isSource3Track(track)) {
     if (!isHhpandaGateEnabled()) return "";
     try {

@@ -9,7 +9,7 @@
 //! appends a fresh sequence epoch into the same `.part`.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -24,6 +24,12 @@ use super::recorder::{
     FreshPlanResolver, RecorderConfig, RecorderControl, RecorderError, RecorderEvent,
     RecorderResolver, RecorderStopReason, BODY_IDLE_TIMEOUT, DISK_CHECK_INTERVAL, DISK_STOP_BYTES,
     DISK_WARN_BYTES, HEADER_TIMEOUT, MAX_RESOLVE_RETRIES, RETRY_BASE_DELAY,
+};
+use super::recordings_library::{
+    build_recording_filename, ensure_directory_ready, format_recording_date, load_settings_path,
+    manifest_key_path, normalize_directory_input, save_settings_path, saved_list_for,
+    RecordingManifestEntry, RecordingsManifest, SportsRecordingSettings,
+    SportsSavedRecordingsList,
 };
 use super::sources::{self, SportsMatchInfo};
 use super::time;
@@ -132,8 +138,20 @@ pub(crate) struct RecordingStartRequest {
     pub preferred_source_id: Option<String>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RecordingMetaInput {
+    pub kickoff_epoch: Option<i64>,
+    pub home_team: Option<String>,
+    pub away_team: Option<String>,
+    pub league_name: Option<String>,
+    pub score_home: Option<u32>,
+    pub score_away: Option<u32>,
+}
+
 pub(crate) struct RecordingRuntimeConfig {
     pub base_dir: PathBuf,
+    pub settings_path: Option<PathBuf>,
+    pub manifest_path: Option<PathBuf>,
     pub poll_interval: Duration,
     pub headers_timeout: Duration,
     pub body_idle_timeout: Duration,
@@ -150,6 +168,8 @@ impl RecordingRuntimeConfig {
     pub(crate) fn production(base_dir: PathBuf) -> Self {
         Self {
             base_dir,
+            settings_path: None,
+            manifest_path: None,
             poll_interval: DEFAULT_POLL_INTERVAL,
             headers_timeout: HEADER_TIMEOUT,
             body_idle_timeout: BODY_IDLE_TIMEOUT,
@@ -172,6 +192,10 @@ struct RecordingEntry {
     source_name: String,
     language: Option<String>,
     started_at: Instant,
+    started_at_epoch: i64,
+    date: String,
+    meta: RecordingMetaInput,
+    final_path: PathBuf,
     size: u64,
     status: RecordingStatus,
     disk_low: bool,
@@ -182,6 +206,33 @@ impl RecordingEntry {
     fn elapsed_ms(&self, now: Instant) -> u64 {
         let millis = now.saturating_duration_since(self.started_at).as_millis();
         u64::try_from(millis).unwrap_or(u64::MAX)
+    }
+
+    fn manifest_entry(
+        &self,
+        path: &Path,
+        duration_ms: u64,
+        size: u64,
+        complete: bool,
+    ) -> RecordingManifestEntry {
+        RecordingManifestEntry {
+            path: path.to_string_lossy().into_owned(),
+            match_id: self.match_id.clone(),
+            match_name: self.match_name.clone(),
+            home_team: self.meta.home_team.clone(),
+            away_team: self.meta.away_team.clone(),
+            league_name: self.meta.league_name.clone(),
+            score_home: self.meta.score_home,
+            score_away: self.meta.score_away,
+            source_name: self.source_name.clone(),
+            language: self.language.clone(),
+            date: self.date.clone(),
+            kickoff_epoch: self.meta.kickoff_epoch,
+            started_at_epoch: self.started_at_epoch,
+            duration_ms,
+            size,
+            complete,
+        }
     }
 
     fn info(&self, now: Instant) -> SportsRecordingInfo {
@@ -200,10 +251,11 @@ impl RecordingEntry {
     }
 }
 
-#[derive(Default)]
 struct RecordingInner {
     entries: HashMap<String, RecordingEntry>,
     match_index: HashMap<String, String>,
+    recordings_dir: PathBuf,
+    manifest: RecordingsManifest,
 }
 
 pub struct SportsRecordingManager {
@@ -243,11 +295,31 @@ impl SportsRecordingManager {
         resolver: Arc<dyn RecorderResolver>,
         event_sink: RecordingEventSink,
     ) -> Arc<Self> {
+        let mut recordings_dir = config.base_dir.clone();
+        if let Some(settings_path) = config.settings_path.as_deref() {
+            if let Some(saved) = load_settings_path(settings_path) {
+                if saved.is_absolute() {
+                    match std::fs::create_dir_all(&saved) {
+                        Ok(()) => recordings_dir = saved,
+                        Err(error) => log::warn!(
+                            "[sports-recording] saved recordings folder unavailable: {}",
+                            error.kind()
+                        ),
+                    }
+                }
+            }
+        }
+        let manifest = RecordingsManifest::load(config.manifest_path.clone());
         Arc::new(Self {
             config,
             resolver,
             event_sink,
-            inner: Mutex::new(RecordingInner::default()),
+            inner: Mutex::new(RecordingInner {
+                entries: HashMap::new(),
+                match_index: HashMap::new(),
+                recordings_dir,
+                manifest,
+            }),
         })
     }
 
@@ -283,33 +355,69 @@ impl SportsRecordingManager {
         self: &Arc<Self>,
         request: RecordingStartRequest,
     ) -> Result<SportsRecordingInfo, String> {
+        self.start_with_meta(request, RecordingMetaInput::default())
+            .await
+    }
+
+    pub(crate) async fn start_with_meta(
+        self: &Arc<Self>,
+        request: RecordingStartRequest,
+        mut meta: RecordingMetaInput,
+    ) -> Result<SportsRecordingInfo, String> {
         let match_id = request.match_id.trim().to_string();
         if match_id.is_empty() {
             return Err("invalid_input [recording] match_id must not be empty".to_string());
         }
         let match_name = sanitize_match_name(&request.match_name, &match_id);
         let primary = pick_start_source(&request.sources, request.preferred_source_id.as_deref())?;
-        if let Err(error) = tokio::fs::create_dir_all(&self.config.base_dir).await {
-            log::warn!("[sports-recording] could not create recordings directory: {error}");
+        let now_epoch = time::now_epoch();
+        if let Some(info) = match_info_from_registry(&match_id).1 {
+            meta.kickoff_epoch = meta.kickoff_epoch.or(Some(info.kickoff_epoch));
+            meta.home_team = meta.home_team.or(Some(info.home_team));
+            meta.away_team = meta.away_team.or(Some(info.away_team));
+        }
+        if meta.kickoff_epoch.is_none() {
+            meta.kickoff_epoch = source_registry::sports_match(&match_id)
+                .and_then(|record| record.kickoff_utc)
+                .and_then(|raw| time::parse_iso_utc(&raw));
+        }
+        meta.home_team = sanitize_meta_text(meta.home_team, MAX_MATCH_NAME_CHARS);
+        meta.away_team = sanitize_meta_text(meta.away_team, MAX_MATCH_NAME_CHARS);
+        meta.league_name = sanitize_meta_text(meta.league_name, MAX_MATCH_NAME_CHARS);
+        if meta.home_team.is_none() || meta.away_team.is_none() {
+            if let Some((home, away)) = parse_teams_from_name(&match_name) {
+                if meta.home_team.is_none() {
+                    meta.home_team = Some(home);
+                }
+                if meta.away_team.is_none() {
+                    meta.away_team = Some(away);
+                }
+            }
+        }
+        // Filename date: kickoff date in UTC when known, otherwise recording day.
+        let date = format_recording_date(meta.kickoff_epoch.unwrap_or(now_epoch));
+        let dir = self.lock().recordings_dir.clone();
+        if let Err(error) = tokio::fs::create_dir_all(&dir).await {
+            log::warn!(
+                "[sports-recording] could not create recordings directory: {}",
+                error.kind()
+            );
             return Err("io [recording] could not create recordings folder".to_string());
         }
         let recording_id = format!(
             "rec_{}",
             &uuid::Uuid::new_v4().simple().to_string()[..12]
         );
-        let dest_path = self
-            .config
-            .base_dir
-            .join(default_recording_filename(&match_name, &match_id));
         let control = Arc::new(RecorderControl::new());
         let started_at = Instant::now();
-        let info = {
+        let (info, dest_path, manifest_save) = {
             let mut inner = self.lock();
             if let Some(existing) = inner.match_index.get(&match_id) {
                 return Err(format!(
                     "already_recording [recording] match is already recording ({existing})"
                 ));
             }
+            let dest_path = build_recording_filename(&dir, &date, &match_name, &primary.name);
             let entry = RecordingEntry {
                 recording_id: recording_id.clone(),
                 match_id: match_id.clone(),
@@ -318,16 +426,26 @@ impl SportsRecordingManager {
                 source_name: primary.name.clone(),
                 language: primary.language.clone(),
                 started_at,
+                started_at_epoch: now_epoch,
+                date: date.clone(),
+                meta: meta.clone(),
+                final_path: dest_path.clone(),
                 size: 0,
                 status: RecordingStatus::Recording,
                 disk_low: false,
                 control: Arc::clone(&control),
             };
+            let manifest_entry = entry.manifest_entry(&dest_path, 0, 0, false);
+            inner.manifest.upsert(manifest_entry);
+            let manifest_save = inner.manifest.save();
             let info = entry.info(started_at);
             inner.entries.insert(recording_id.clone(), entry);
             inner.match_index.insert(match_id.clone(), recording_id.clone());
-            info
+            (info, dest_path, manifest_save)
         };
+        if let Err(error) = manifest_save {
+            log::warn!("[sports-recordings] manifest save failed: {error}");
+        }
         self.emit(SportsRecordingEvent::Started {
             recording: info.clone(),
         });
@@ -422,6 +540,17 @@ impl SportsRecordingManager {
         let Some((entry, elapsed_ms)) = self.take_entry(recording_id) else {
             return;
         };
+        let manifest_entry = entry.manifest_entry(&outcome.path, elapsed_ms, outcome.size, true);
+        let save_result = {
+            let mut inner = self.lock();
+            inner
+                .manifest
+                .replace_path(&entry.final_path, manifest_entry);
+            inner.manifest.save()
+        };
+        if let Err(error) = save_result {
+            log::warn!("[sports-recordings] manifest save failed: {error}");
+        }
         self.emit(SportsRecordingEvent::Stopped {
             recording_id: entry.recording_id,
             match_id: entry.match_id,
@@ -438,6 +567,20 @@ impl SportsRecordingManager {
         let Some((entry, elapsed_ms)) = self.take_entry(recording_id) else {
             return;
         };
+        let lower = path.to_ascii_lowercase();
+        let complete = lower.ends_with(".ts") && !lower.ends_with(".ts.part");
+        let manifest_path = manifest_key_path(Path::new(&path));
+        let manifest_entry = entry.manifest_entry(&manifest_path, elapsed_ms, entry.size, complete);
+        let save_result = {
+            let mut inner = self.lock();
+            inner
+                .manifest
+                .replace_path(&entry.final_path, manifest_entry);
+            inner.manifest.save()
+        };
+        if let Err(error) = save_result {
+            log::warn!("[sports-recordings] manifest save failed: {error}");
+        }
         self.emit(SportsRecordingEvent::Stopped {
             recording_id: entry.recording_id,
             match_id: entry.match_id,
@@ -454,6 +597,19 @@ impl SportsRecordingManager {
         let Some((entry, elapsed_ms)) = self.take_entry(recording_id) else {
             return;
         };
+        let manifest_path = manifest_key_path(&entry.final_path);
+        let manifest_entry =
+            entry.manifest_entry(&manifest_path, elapsed_ms, entry.size, false);
+        let save_result = {
+            let mut inner = self.lock();
+            inner
+                .manifest
+                .replace_path(&entry.final_path, manifest_entry);
+            inner.manifest.save()
+        };
+        if let Err(error) = save_result {
+            log::warn!("[sports-recordings] manifest save failed: {error}");
+        }
         let detail = crate::log_redaction::redact_text(&error.detail);
         log::warn!(
             "[sports-recording] recording {} failed ({}): {}",
@@ -471,6 +627,160 @@ impl SportsRecordingManager {
             elapsed_ms,
         });
         self.emit_progress();
+    }
+
+    pub(crate) fn settings(&self) -> Result<SportsRecordingSettings, String> {
+        let dir = self.lock().recordings_dir.clone();
+        Ok(SportsRecordingSettings {
+            recordings_dir: dir.to_string_lossy().into_owned(),
+            free_bytes: (self.config.free_space)(&dir),
+        })
+    }
+
+    pub(crate) async fn set_directory(
+        &self,
+        raw: &str,
+    ) -> Result<SportsRecordingSettings, String> {
+        let dir = normalize_directory_input(raw)?;
+        ensure_directory_ready(&dir).await?;
+        if let Some(settings_path) = self.config.settings_path.as_deref() {
+            save_settings_path(settings_path, &dir)?;
+        }
+        self.lock().recordings_dir = dir.clone();
+        Ok(SportsRecordingSettings {
+            recordings_dir: dir.to_string_lossy().into_owned(),
+            free_bytes: (self.config.free_space)(&dir),
+        })
+    }
+
+    pub(crate) fn saved_list(&self) -> Result<SportsSavedRecordingsList, String> {
+        let (dir, manifest) = {
+            let inner = self.lock();
+            (inner.recordings_dir.clone(), inner.manifest.clone())
+        };
+        saved_list_for(&dir, &manifest, &self.config.free_space)
+    }
+
+    pub(crate) fn delete_saved(&self, raw_path: &str) -> Result<(), String> {
+        let trimmed = raw_path.trim();
+        if trimmed.is_empty() {
+            return Err("invalid_input [recordings] path must not be empty".to_string());
+        }
+        let target = PathBuf::from(trimmed);
+        let (dir, active_paths) = {
+            let inner = self.lock();
+            let mut active = Vec::new();
+            for entry in inner.entries.values() {
+                active.push(entry.final_path.clone());
+                active.push(part_path_for(&entry.final_path));
+            }
+            (inner.recordings_dir.clone(), active)
+        };
+        for active_path in &active_paths {
+            if paths_refer_same_file(&target, active_path) {
+                return Err(
+                    "conflict [recordings] recording is still in progress".to_string()
+                );
+            }
+        }
+        let canonical_dir = std::fs::canonicalize(&dir).map_err(|error| {
+            log::warn!(
+                "[sports-recordings] delete dir unavailable: {}",
+                error.kind()
+            );
+            "not_found [recordings] recordings folder is not available".to_string()
+        })?;
+        let Some(target_parent) = target.parent() else {
+            return Err(
+                "invalid_input [recordings] file is outside the recordings folder".to_string(),
+            );
+        };
+        let canonical_parent = std::fs::canonicalize(target_parent).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                "invalid_input [recordings] file is outside the recordings folder".to_string()
+            } else {
+                log::warn!(
+                    "[sports-recordings] delete parent unavailable: {}",
+                    error.kind()
+                );
+                "io [recordings] could not access recording file".to_string()
+            }
+        })?;
+        if canonical_parent != canonical_dir {
+            return Err(
+                "invalid_input [recordings] file is outside the recordings folder".to_string(),
+            );
+        }
+        let Some(file_name) = target.file_name() else {
+            return Err("invalid_input [recordings] target is not a file".to_string());
+        };
+        let candidate = canonical_dir.join(file_name);
+        let canonical_target = std::fs::canonicalize(&candidate).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                "not_found [recordings] recording file not found".to_string()
+            } else {
+                log::warn!(
+                    "[sports-recordings] delete target unavailable: {}",
+                    error.kind()
+                );
+                "io [recordings] could not access recording file".to_string()
+            }
+        })?;
+        if canonical_target.parent() != Some(canonical_dir.as_path()) {
+            return Err(
+                "invalid_input [recordings] file is outside the recordings folder".to_string(),
+            );
+        }
+        let metadata = std::fs::metadata(&canonical_target).map_err(|error| {
+            log::warn!(
+                "[sports-recordings] delete metadata failed: {}",
+                error.kind()
+            );
+            "io [recordings] could not access recording file".to_string()
+        })?;
+        if !metadata.is_file() {
+            return Err("invalid_input [recordings] target is not a file".to_string());
+        }
+        let lower = canonical_target
+            .file_name()
+            .map(|name| name.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        if !(lower.ends_with(".ts") || lower.ends_with(".ts.part")) {
+            return Err(
+                "invalid_input [recordings] only recording files can be deleted".to_string(),
+            );
+        }
+        std::fs::remove_file(&canonical_target).map_err(|error| {
+            log::warn!("[sports-recordings] delete failed: {}", error.kind());
+            "io [recordings] could not delete recording file".to_string()
+        })?;
+        let mut inner = self.lock();
+        if inner.manifest.remove_file(&canonical_target) {
+            let save_result = inner.manifest.save();
+            drop(inner);
+            if let Err(error) = save_result {
+                log::warn!("[sports-recordings] manifest save failed: {error}");
+            }
+        }
+        Ok(())
+    }
+}
+
+fn paths_refer_same_file(a: &Path, b: &Path) -> bool {
+    let parent_a = a
+        .parent()
+        .map(|path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()));
+    let parent_b = b
+        .parent()
+        .map(|path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()));
+    if parent_a != parent_b {
+        return false;
+    }
+    match (a.file_name(), b.file_name()) {
+        (Some(name_a), Some(name_b)) => {
+            name_a.to_string_lossy().to_lowercase() == name_b.to_string_lossy().to_lowercase()
+        }
+        _ => a == b,
     }
 }
 
@@ -599,33 +909,35 @@ fn sanitize_source_name(raw: &str) -> String {
     }
 }
 
-/// Temporary R2 file naming: sanitized match name + short random id so R1's
-/// never-overwrite publish stays unique. R3 replaces this helper with the
-/// official `YYYY-MM-DD Home vs Away - Source.ts` format + configured folder.
-fn default_recording_filename(match_name: &str, match_id: &str) -> String {
-    let mut stem = String::new();
-    for ch in match_name.chars() {
-        if ch.is_alphanumeric() || ch == '-' || ch == '_' || ch == ' ' {
-            stem.push(ch);
-        } else if ch == ':' || ch == '/' || ch == '\\' || ch == '|' || ch == '?' || ch == '*' {
-            stem.push('-');
-        }
-        if stem.chars().count() >= 80 {
-            break;
-        }
-    }
-    let trimmed = stem.trim();
-    let base = if trimmed.is_empty() {
-        format!("match-{}", sources::short_hash(match_id))
+fn sanitize_meta_text(raw: Option<String>, max_chars: usize) -> Option<String> {
+    let raw = raw?;
+    let redacted = crate::log_redaction::redact_text(raw.trim());
+    let cleaned: String = redacted
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(max_chars)
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        None
     } else {
-        trimmed.to_string()
-    };
-    let suffix = &uuid::Uuid::new_v4().simple().to_string()[..8];
-    format!("{base} {suffix}.ts")
+        Some(trimmed.to_string())
+    }
 }
 
+fn parse_teams_from_name(match_name: &str) -> Option<(String, String)> {
+    let (home, away) = match_name.split_once(" vs ")?;
+    let home = home.trim();
+    let away = away.trim();
+    if home.is_empty() || away.is_empty() {
+        None
+    } else {
+        Some((home.to_string(), away.to_string()))
+    }
+}
+
+/// Default recordings folder when the user has not saved a custom one yet.
 pub(crate) fn default_recordings_dir(app: &tauri::AppHandle) -> PathBuf {
-    // R3 replaces this temporary default folder with the user-configured one.
     let base = app
         .path()
         .video_dir()
@@ -742,7 +1054,7 @@ async fn run_recording_task(
                 let Some(next) = next else { break };
                 tried.insert(next.source_id.clone());
                 tried.insert(next.internal_id.clone());
-                let updated = {
+                let (updated, manifest_save) = {
                     let mut inner = manager.lock();
                     let Some(entry) = inner.entries.get_mut(&recording_id) else {
                         return;
@@ -750,8 +1062,19 @@ async fn run_recording_task(
                     entry.source_id = next.source_id.clone();
                     entry.source_name = next.name.clone();
                     entry.language = next.language.clone();
-                    entry.info(Instant::now())
+                    let final_path = entry.final_path.clone();
+                    let updated = entry.info(Instant::now());
+                    inner.manifest.update_source(
+                        &final_path,
+                        &updated.source_name,
+                        updated.language.as_deref(),
+                    );
+                    let save = inner.manifest.save();
+                    (updated, save)
                 };
+                if let Err(error) = manifest_save {
+                    log::warn!("[sports-recordings] manifest save failed: {error}");
+                }
                 manager.emit(SportsRecordingEvent::Switched {
                     recording_id: recording_id.clone(),
                     match_id: match_id.clone(),
@@ -923,6 +1246,12 @@ pub async fn sports_recording_start(
     match_id: String,
     source_id: Option<String>,
     match_name: Option<String>,
+    home_team: Option<String>,
+    away_team: Option<String>,
+    league_name: Option<String>,
+    kickoff_utc: Option<String>,
+    score_home: Option<u32>,
+    score_away: Option<u32>,
 ) -> Result<SportsRecordingInfo, String> {
     let manager = Arc::clone(state.inner());
     let match_id = match_id.trim().to_string();
@@ -938,13 +1267,33 @@ pub async fn sports_recording_start(
         Some(name) if !name.is_empty() => sanitize_match_name(name, &match_id),
         _ => derived_name,
     };
+    let registry = source_registry::sports_match(&match_id);
+    let meta = RecordingMetaInput {
+        kickoff_epoch: kickoff_utc
+            .as_deref()
+            .and_then(time::parse_iso_utc)
+            .or_else(|| {
+                registry
+                    .as_ref()
+                    .and_then(|record| record.kickoff_utc.as_deref())
+                    .and_then(time::parse_iso_utc)
+            }),
+        home_team: home_team.or_else(|| registry.as_ref().and_then(|r| r.home_team.clone())),
+        away_team: away_team.or_else(|| registry.as_ref().and_then(|r| r.away_team.clone())),
+        league_name,
+        score_home,
+        score_away,
+    };
     manager
-        .start(RecordingStartRequest {
-            match_id,
-            match_name: display_name,
-            sources,
-            preferred_source_id,
-        })
+        .start_with_meta(
+            RecordingStartRequest {
+                match_id,
+                match_name: display_name,
+                sources,
+                preferred_source_id,
+            },
+            meta,
+        )
         .await
 }
 
@@ -967,6 +1316,17 @@ pub fn sports_recording_stop(
 /// sanitized recording events to the webview; raw plans stay in Rust.
 pub(crate) fn create_recording_manager(app: &tauri::AppHandle) -> Arc<SportsRecordingManager> {
     let base_dir = default_recordings_dir(app);
+    let mut config = RecordingRuntimeConfig::production(base_dir);
+    match app.path().app_data_dir() {
+        Ok(data_dir) => {
+            let state_dir = data_dir.join("sports-recordings");
+            config.settings_path = Some(state_dir.join("settings.json"));
+            config.manifest_path = Some(state_dir.join("manifest.json"));
+        }
+        Err(error) => {
+            log::warn!("[sports-recording] app data dir unavailable: {error}");
+        }
+    }
     let resolver: Arc<dyn RecorderResolver> = match FreshPlanResolver::new() {
         Ok(resolver) => Arc::new(resolver),
         Err(error) => {
@@ -983,5 +1343,5 @@ pub(crate) fn create_recording_manager(app: &tauri::AppHandle) -> Arc<SportsReco
             log::warn!("[sports-recording] event emit failed: {error}");
         }
     });
-    SportsRecordingManager::new(RecordingRuntimeConfig::production(base_dir), resolver, event_sink)
+    SportsRecordingManager::new(config, resolver, event_sink)
 }
