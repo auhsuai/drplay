@@ -16,7 +16,11 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Track } from "../../types";
-import { NowPlayingOverlay, parseTranslateYDip } from "../NowPlayingOverlay";
+import {
+  NowPlayingOverlay,
+  parseTranslateYDip,
+  OVERLAY_SLIDE_LEAD_MS,
+} from "../NowPlayingOverlay";
 import {
   resetVideoHostSlideState,
   VIDEO_HOST_COMMANDS,
@@ -126,6 +130,7 @@ type AnimationStub = {
   cancel: ReturnType<typeof vi.fn>;
   onfinish: (() => void) | null;
   oncancel: (() => void) | null;
+  startTime: number | null;
   target: Element;
   keyframes: Keyframe[];
   options: KeyframeAnimationOptions | undefined;
@@ -305,6 +310,7 @@ beforeEach(() => {
       cancel: vi.fn(),
       onfinish: null,
       oncancel: null,
+      startTime: null,
       target: this,
       keyframes,
       options,
@@ -409,13 +415,15 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
     ).toBeNull();
     expect(bgLayer(container).style.clipPath).toContain("polygon(evenodd");
 
-    // start IPC payload: open from viewport height to 0, 280ms.
+    // start IPC payload: open from viewport height to 0, 280ms, shared future
+    // absolute begin time.
     expect(slideStarts()).toEqual([
       {
         direction: "open",
         fromDip: VIEWPORT_HEIGHT,
         toDip: 0,
         durationMs: 280,
+        beginTimeEpochMs: expect.any(Number) as number,
       },
     ]);
     await flushMicrotasks();
@@ -473,6 +481,7 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
       fromDip: 0,
       toDip: VIEWPORT_HEIGHT,
       durationMs: 280,
+      beginTimeEpochMs: expect.any(Number) as number,
     });
     await flushMicrotasks();
     const closeFreezeCount = rectCalls().length;
@@ -541,6 +550,7 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
       fromDip: 300,
       toDip: VIEWPORT_HEIGHT,
       durationMs: 280,
+      beginTimeEpochMs: expect.any(Number) as number,
     });
     expect(animateMock).toHaveBeenCalledTimes(2);
     const closeKeyframes = (
@@ -568,6 +578,7 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
       fromDip: 500,
       toDip: 0,
       durationMs: 280,
+      beginTimeEpochMs: expect.any(Number) as number,
     });
     expect(curtainVar()).toBe("500px");
     await flushMicrotasks();
@@ -705,6 +716,137 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
   });
 });
 
+describe("S4 sync: one absolute begin time for native, panel and curtain", () => {
+  function harness(
+    props: ReturnType<typeof baseProps> & { isPipActive?: boolean },
+  ) {
+    return (
+      <>
+        <div className="drplay-curtain-shell" data-testid="curtain-shell" />
+        <NowPlayingOverlay {...props} />
+      </>
+    );
+  }
+
+  function expectSharedSchedule(
+    start: Record<string, unknown>,
+    panel: AnimationStub,
+    curtain: AnimationStub,
+    epochBefore: number,
+    epochAfter: number,
+  ): void {
+    const begin = start["beginTimeEpochMs"];
+    expect(typeof begin).toBe("number");
+    if (typeof begin !== "number") throw new Error("missing beginTimeEpochMs");
+    expect(begin).toBeGreaterThanOrEqual(
+      epochBefore + OVERLAY_SLIDE_LEAD_MS - 1,
+    );
+    expect(begin).toBeLessThanOrEqual(epochAfter + OVERLAY_SLIDE_LEAD_MS + 1);
+    // DOM timeline startTime must describe the same instant as the native
+    // epoch deadline: timeOrigin + startTime === beginTimeEpochMs.
+    expect(panel.startTime).not.toBeNull();
+    expect(panel.startTime).toBeCloseTo(begin - performance.timeOrigin, 3);
+    expect(curtain.startTime).toBe(panel.startTime);
+    expect(panel.startTime).toBeGreaterThan(performance.now());
+  }
+
+  it("open: native IPC, panel WAAPI and curtain WAAPI share the future deadline", async () => {
+    const { rerender } = render(harness(baseProps()));
+    await prepareFirstFrame();
+    slideOffsetY = VIEWPORT_HEIGHT;
+
+    const epochBefore = performance.timeOrigin + performance.now();
+    rerender(harness({ ...baseProps(), isOpen: true }));
+    const epochAfter = performance.timeOrigin + performance.now();
+
+    const starts = slideStarts();
+    expect(starts).toHaveLength(1);
+    const start = starts[0];
+    if (!start) throw new Error("no slide start");
+    expect(start).toMatchObject({
+      direction: "open",
+      fromDip: VIEWPORT_HEIGHT,
+      toDip: 0,
+      durationMs: 280,
+    });
+    const panel = panelAnimations()[0];
+    const curtain = curtainAnimations()[0];
+    if (!panel || !curtain) throw new Error("missing WAAPI animations");
+    expectSharedSchedule(start, panel, curtain, epochBefore, epochAfter);
+  });
+
+  it("close and rapid toggle: every start gets a fresh shared deadline; panel+curtain stay locked", async () => {
+    const { rerender } = render(harness(baseProps()));
+    await prepareFirstFrame();
+    slideOffsetY = VIEWPORT_HEIGHT;
+
+    rerender(harness({ ...baseProps(), isOpen: true }));
+    const openStart = slideStarts()[0];
+    if (!openStart) throw new Error("no open start");
+    const openPanel = panelAnimations()[0];
+    const openCurtain = curtainAnimations()[0];
+    if (!openPanel || !openCurtain) throw new Error("no open animations");
+    const openBegin = openStart["beginTimeEpochMs"] as number;
+    expect(openPanel.startTime).toBeCloseTo(
+      openBegin - performance.timeOrigin,
+      3,
+    );
+    expect(openCurtain.startTime).toBe(openPanel.startTime);
+
+    // Rapid close while the open slide is still in its scheduled lead window.
+    const closeBefore = performance.timeOrigin + performance.now();
+    rerender(harness({ ...baseProps(), isOpen: false }));
+    const closeAfter = performance.timeOrigin + performance.now();
+    expect(openPanel.cancel).toHaveBeenCalledTimes(1);
+    expect(openCurtain.cancel).toHaveBeenCalledTimes(1);
+
+    const closeStart = slideStarts()[1];
+    if (!closeStart) throw new Error("no close start");
+    const closePanel = panelAnimations()[1];
+    const closeCurtain = curtainAnimations()[1];
+    if (!closePanel || !closeCurtain) throw new Error("no close animations");
+    expectSharedSchedule(
+      closeStart,
+      closePanel,
+      closeCurtain,
+      closeBefore,
+      closeAfter,
+    );
+    expect(closeStart["beginTimeEpochMs"] as number).toBeGreaterThanOrEqual(
+      openBegin,
+    );
+  });
+
+  it("windowed fallback: DOM and curtain still use the shared deadline sent to native", async () => {
+    nativeHandled = false;
+    const { rerender } = render(harness(baseProps()));
+    await prepareFirstFrame();
+    slideOffsetY = VIEWPORT_HEIGHT;
+
+    const epochBefore = performance.timeOrigin + performance.now();
+    rerender(harness({ ...baseProps(), isOpen: true }));
+    const epochAfter = performance.timeOrigin + performance.now();
+
+    const start = slideStarts()[0];
+    const panel = panelAnimations()[0];
+    const curtain = curtainAnimations()[0];
+    if (!start || !panel || !curtain)
+      throw new Error("missing fallback slide data");
+    expectSharedSchedule(start, panel, curtain, epochBefore, epochAfter);
+    await flushMicrotasks();
+    // Native refused the slide -> geometry falls back, no end snap on finish.
+    const ipcCount = rectCalls().length;
+    slideOffsetY = 0;
+    act(() => {
+      panel.onfinish?.();
+    });
+    await flushMicrotasks();
+    await flushFrame();
+    expect(slideEnds()).toEqual([]);
+    expect(rectCalls().length).toBeGreaterThanOrEqual(ipcCount);
+  });
+});
+
 describe("S4 windowed fallback: per-frame rect tracking stays alive", () => {
   it("start returns false: per-frame translated rects on open AND close, no end IPC, no backdrop", async () => {
     nativeHandled = false;
@@ -724,6 +866,7 @@ describe("S4 windowed fallback: per-frame rect tracking stays alive", () => {
         fromDip: VIEWPORT_HEIGHT,
         toDip: 0,
         durationMs: 280,
+        beginTimeEpochMs: expect.any(Number) as number,
       },
     ]);
     expect(visibleCalls()).toEqual([false, true]);

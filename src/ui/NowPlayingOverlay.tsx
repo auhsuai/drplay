@@ -53,13 +53,39 @@ interface NowPlayingOverlayProps {
 
 /** Shared by the WAAPI slide and the tracker cap. */
 export const OVERLAY_SLIDE_DURATION_MS = 280;
+/** Lead before the slide: ~2 frames at 60Hz so the IPC reaches the native
+ *  composition host before the shared begin time (late IPC still catches up). */
+export const OVERLAY_SLIDE_LEAD_FRAMES = 2;
+const NOMINAL_FRAME_MS = 1000 / 60;
+export const OVERLAY_SLIDE_LEAD_MS =
+  OVERLAY_SLIDE_LEAD_FRAMES * NOMINAL_FRAME_MS;
 const OVERLAY_CLOSE_HIDE_MARGIN_MS = 80;
 /** Close-slide fallback if the animation end event is ever lost. */
 export const OVERLAY_CLOSE_HIDE_FALLBACK_MS =
-  OVERLAY_SLIDE_DURATION_MS + OVERLAY_CLOSE_HIDE_MARGIN_MS;
+  OVERLAY_SLIDE_LEAD_MS +
+  OVERLAY_SLIDE_DURATION_MS +
+  OVERLAY_CLOSE_HIDE_MARGIN_MS;
 /** Upper bound for the curtain rAF loop if a WAAPI finish/cancel is lost. */
-const OVERLAY_CURTAIN_TRACK_CAP_MS =
-  OVERLAY_SLIDE_DURATION_MS + OVERLAY_CLOSE_HIDE_MARGIN_MS;
+const OVERLAY_CURTAIN_TRACK_CAP_MS = OVERLAY_CLOSE_HIDE_FALLBACK_MS;
+
+/**
+ * One absolute schedule shared by the native DComp slide, the panel WAAPI and
+ * the curtain WAAPI. The native side receives `beginTimeEpochMs` (wall-clock
+ * epoch ms, mapped to QPC there); the DOM timeline starts at the same instant
+ * because `timeOrigin + startTimeMs === beginTimeEpochMs`.
+ */
+export function slideBeginSchedule(
+  nowEpochMs: number,
+  timeOriginMs: number,
+  leadMs: number,
+): { beginTimeEpochMs: number; startTimeMs: number } {
+  const beginTimeEpochMs = nowEpochMs + leadMs;
+  return {
+    beginTimeEpochMs,
+    startTimeMs: beginTimeEpochMs - timeOriginMs,
+  };
+}
+
 /** CSS custom property read by App.css to clip the Home shell (curtain). */
 const CURTAIN_TOP_VAR = "--drplay-curtain-top";
 const CURTAIN_SHELL_SELECTOR = ".drplay-curtain-shell";
@@ -307,6 +333,24 @@ export function NowPlayingOverlay({
         : null;
     const fromOffsetDip = parsedFrom ?? (isOpen ? viewportHeight : 0);
 
+    // Same clock instant for native DComp, panel WAAPI and curtain WAAPI:
+    // epoch wall-clock for the IPC payload (native maps it to QPC) and the
+    // equivalent document-timeline startTime for both WAAPI animations.
+    const perfNow =
+      typeof performance !== "undefined" && Number.isFinite(performance.now())
+        ? performance.now()
+        : 0;
+    const timeOrigin =
+      typeof performance !== "undefined" &&
+      Number.isFinite(performance.timeOrigin)
+        ? performance.timeOrigin
+        : Date.now() - perfNow;
+    const { beginTimeEpochMs, startTimeMs } = slideBeginSchedule(
+      timeOrigin + perfNow,
+      timeOrigin,
+      OVERLAY_SLIDE_LEAD_MS,
+    );
+
     // S4: start the native DComp slide FIRST (pending state set synchronously)
     // then the DOM WAAPI, so both animations begin as close as the single IPC
     // round-trip allows. The composition host slides ONLY the video visual
@@ -319,6 +363,7 @@ export function NowPlayingOverlay({
           fromDip: fromOffsetDip,
           toDip: toOffsetDip,
           durationMs: OVERLAY_SLIDE_DURATION_MS,
+          beginTimeEpochMs,
         });
 
     cancelPrevious();
@@ -339,6 +384,7 @@ export function NowPlayingOverlay({
         fill: "both",
       },
     );
+    anim.startTime = startTimeMs;
     // Same insertion effect / same tick as the panel slide: the Home shell's
     // clip follows the panel top through WAAPI (percent keyframes) instead of
     // a lagging CSS custom property, killing the ghost header strip.
@@ -359,7 +405,10 @@ export function NowPlayingOverlay({
           },
         )
       : null;
-    if (curtainAnim) curtainAnimRef.current = curtainAnim;
+    if (curtainAnim) {
+      curtainAnim.startTime = startTimeMs;
+      curtainAnimRef.current = curtainAnim;
+    }
     const slide: ActiveSlide = {
       toOffsetDip,
       superseded: false,

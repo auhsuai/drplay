@@ -94,6 +94,8 @@ export function startVideoHostSlide(request: {
   fromDip: number;
   toDip: number;
   durationMs: number;
+  /** Shared wall-clock deadline (epoch ms) the native slide must start on. */
+  beginTimeEpochMs: number;
 }): Promise<boolean> {
   slideGeneration += 1;
   const generation = slideGeneration;
@@ -103,6 +105,7 @@ export function startVideoHostSlide(request: {
     fromDip: request.fromDip,
     toDip: request.toDip,
     durationMs: request.durationMs,
+    beginTimeEpochMs: request.beginTimeEpochMs,
   })
     .catch((e: unknown) => {
       reportSlideError(

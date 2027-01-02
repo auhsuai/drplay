@@ -209,10 +209,17 @@ describe("S4 native slide commands", () => {
       fromDip: 768,
       toDip: 0,
       durationMs: 280,
+      beginTimeEpochMs: 1_700_000_000_000,
     });
     expect(getVideoHostSlideMode()).toBe("pending");
     expect(calls(VIDEO_HOST_COMMANDS.slideStart)).toEqual([
-      { direction: "open", fromDip: 768, toDip: 0, durationMs: 280 },
+      {
+        direction: "open",
+        fromDip: 768,
+        toDip: 0,
+        durationMs: 280,
+        beginTimeEpochMs: 1_700_000_000_000,
+      },
     ]);
     expect(await promise).toBe(true);
     expect(getVideoHostSlideMode()).toBe("native");
@@ -226,6 +233,7 @@ describe("S4 native slide commands", () => {
         fromDip: 0,
         toDip: 768,
         durationMs: 280,
+        beginTimeEpochMs: 1_700_000_000_000,
       }),
     ).toBe(false);
     expect(getVideoHostSlideMode()).toBe("fallback");
@@ -238,6 +246,7 @@ describe("S4 native slide commands", () => {
         fromDip: 768,
         toDip: 0,
         durationMs: 280,
+        beginTimeEpochMs: 1_700_000_000_000,
       }),
     ).toBe(false);
     expect(getVideoHostSlideMode()).toBe("fallback");
@@ -263,12 +272,14 @@ describe("S4 native slide commands", () => {
       fromDip: 768,
       toDip: 0,
       durationMs: 280,
+      beginTimeEpochMs: 1_700_000_000_000,
     });
     const second = startVideoHostSlide({
       direction: "close",
       fromDip: 300,
       toDip: 768,
       durationMs: 280,
+      beginTimeEpochMs: 1_700_000_000_000,
     });
     resolveSecond(true);
     expect(await second).toBe(true);
@@ -319,6 +330,7 @@ describe("S4 native slide commands", () => {
       fromDip: 768,
       toDip: 0,
       durationMs: 280,
+      beginTimeEpochMs: 1_700_000_000_000,
     });
     expect(await handle).toBe(true);
     tauriMocks.invoke.mockClear();
