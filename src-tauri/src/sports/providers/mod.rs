@@ -1,9 +1,11 @@
 //! HTTP providers for the sports list. Each provider is independent: a
 //! failure in one is reported in `sourcesFailed` and never hides the others.
 
+pub(crate) mod cakhia;
 pub(crate) mod espn;
 pub(crate) mod footybite;
 pub(crate) mod livescore;
+pub(crate) mod thapcam;
 
 use crate::sports::client::SportsTransport;
 use crate::sports::error::SportsError;

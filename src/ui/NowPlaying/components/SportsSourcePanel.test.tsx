@@ -126,6 +126,44 @@ describe("SportsSourcePanel", () => {
     ).toBe("red");
   });
 
+  it("shows VN/EN language badges and sorts Vietnamese green first", () => {
+    sourcesMock.value = {
+      ...sourcesMock.value,
+      data: payload([
+        {
+          id: "ss_en",
+          name: "Alpha",
+          provider: "footybite",
+          health: "green",
+          language: "en",
+        },
+        {
+          id: "ss_vi",
+          name: "Zulu",
+          provider: "footybite",
+          health: "green",
+          language: "vi",
+        },
+      ]),
+    };
+    render(<SportsSourcePanel currentTrack={TRACK} />);
+    const items = screen.getAllByTestId("sports-nowplaying-source-item");
+    expect(items.map((item) => item.getAttribute("data-source-id"))).toEqual([
+      "ss_vi",
+      "ss_en",
+    ]);
+    expect(
+      within(items[0] as HTMLElement).getByTestId(
+        "sports-nowplaying-source-language",
+      ).textContent,
+    ).toBe("VN");
+    expect(
+      within(items[1] as HTMLElement).getByTestId(
+        "sports-nowplaying-source-language",
+      ).textContent,
+    ).toBe("EN");
+  });
+
   it("switches source manually in place without leaving the player surface", () => {
     render(<SportsSourcePanel currentTrack={TRACK} />);
 

@@ -86,6 +86,7 @@ export type TrackSportsMeta = {
   awayTeam: string;
   status: string;
   clock?: string | undefined;
+  language?: "vi" | "en" | null | undefined;
 };
 
 export type Track = {

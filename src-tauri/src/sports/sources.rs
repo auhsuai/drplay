@@ -26,10 +26,12 @@ use sha2::{Digest, Sha256};
 
 use crate::source_registry::SportsSourcePlan;
 use crate::sports::client::{self, HttpRequest, RetryPolicy, SportsTransport, TransportErrorKind};
+use crate::sports::discovery::{self, DiscoveryCache};
 use crate::sports::error::{ErrorCode, SportsError};
 use crate::sports::health::{self, HlsProbe};
+use crate::sports::providers::{cakhia, thapcam};
 use crate::sports::time;
-use crate::sports::types::{SportsMatchSources, SportsStreamSource};
+use crate::sports::types::{SportsMatchSources, SportsStreamSource, LANGUAGE_EN};
 
 pub(crate) const MIRROR_HOSTS: &[&str] = &[
     "live.totalsportek10.com",
@@ -48,7 +50,7 @@ const QUALITY_TOKENS: &[&str] = &[
     "SD", "HD", "FHD", "UHD", "4K", "720P", "1080P", "2160P", "360P", "480P", "576P",
 ];
 
-fn short_hash(value: &str) -> String {
+pub(crate) fn short_hash(value: &str) -> String {
     let digest = Sha256::digest(value.as_bytes());
     let mut out = String::new();
     for byte in digest.iter().take(4) {
@@ -208,6 +210,7 @@ pub(crate) fn parse_footybite_rows(match_id: &str, html: &str) -> Vec<SportsStre
             quality_hint,
             health: None,
             health_reason: None,
+            language: Some(LANGUAGE_EN.to_string()),
             link_url: Some(link),
             plan: None,
         });
@@ -570,37 +573,89 @@ async fn probe_candidate(
         quality_hint: candidate.quality_hint,
         health: Some(state.to_string()),
         health_reason: Some(reason.to_string()),
+        language: Some(LANGUAGE_EN.to_string()),
         link_url: candidate.link_url,
         plan,
     }
 }
 
-fn health_rank(health: Option<&str>) -> u8 {
+fn source_rank(health: Option<&str>, language: Option<&str>) -> u8 {
     match health {
-        Some("green") => 0,
-        Some("orange") => 1,
-        Some("red") => 2,
-        _ => 3,
+        Some("green") => {
+            if language == Some(crate::sports::types::LANGUAGE_VI) {
+                0
+            } else {
+                1
+            }
+        }
+        Some("orange") => 2,
+        Some("red") => 3,
+        _ => 4,
     }
 }
 
-/// Sort: green < orange < red < unknown(None), then case-insensitive name,
-/// then original name, then id.
+/// Sort: Vietnamese green < other green < orange < red < unknown(None), then
+/// case-insensitive name, then original name, then id.
 pub(crate) fn sort_sources(sources: &mut [SportsStreamSource]) {
     sources.sort_by(|a, b| {
-        health_rank(a.health.as_deref())
-            .cmp(&health_rank(b.health.as_deref()))
+        source_rank(a.health.as_deref(), a.language.as_deref())
+            .cmp(&source_rank(b.health.as_deref(), b.language.as_deref()))
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
             .then_with(|| a.name.cmp(&b.name))
             .then_with(|| a.id.cmp(&b.id))
     });
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SportsMatchInfo {
+    pub(crate) home_team: String,
+    pub(crate) away_team: String,
+    pub(crate) kickoff_epoch: i64,
+}
+
+#[allow(dead_code)]
 pub(crate) async fn list_sources_with(
     transport: &dyn SportsTransport,
     now_epoch: i64,
     match_id: &str,
     footybite_url: Option<&str>,
+) -> Result<SportsMatchSources, SportsError> {
+    list_sources_full(
+        transport,
+        now_epoch,
+        match_id,
+        footybite_url,
+        None,
+        discovery::global_cache(),
+    )
+    .await
+}
+
+pub(crate) async fn list_sources_with_match(
+    transport: &dyn SportsTransport,
+    now_epoch: i64,
+    match_id: &str,
+    footybite_url: Option<&str>,
+    match_info: Option<&SportsMatchInfo>,
+) -> Result<SportsMatchSources, SportsError> {
+    list_sources_full(
+        transport,
+        now_epoch,
+        match_id,
+        footybite_url,
+        match_info,
+        discovery::global_cache(),
+    )
+    .await
+}
+
+pub(crate) async fn list_sources_full(
+    transport: &dyn SportsTransport,
+    now_epoch: i64,
+    match_id: &str,
+    footybite_url: Option<&str>,
+    match_info: Option<&SportsMatchInfo>,
+    cache: &DiscoveryCache,
 ) -> Result<SportsMatchSources, SportsError> {
     let checked_at = time::format_iso_utc(now_epoch);
     if match_id.trim().is_empty() {
@@ -610,65 +665,81 @@ pub(crate) async fn list_sources_with(
             "match_id must not be empty",
         ));
     }
-    let Some(raw_url) = footybite_url else {
+    if footybite_url.is_none() && match_info.is_none() {
         return Ok(SportsMatchSources {
             match_id: match_id.to_string(),
             state: "unavailable".to_string(),
             sources: Vec::new(),
             checked_at,
         });
-    };
-    let Some(page_url) = health::allowed_footybite_url(raw_url) else {
-        return Err(SportsError::new(
-            ErrorCode::InvalidInput,
-            "match_sources",
-            "match url must be an http(s) url on an allowed host",
-        ));
-    };
-    let req = HttpRequest::get(page_url.clone()).header("Accept", HTML_ACCEPT);
-    let response = client::send_with_retry(transport, &req, RetryPolicy::PROBE)
-        .await
-        .map_err(|error| {
-            SportsError::new(
-                ErrorCode::Network,
-                "match_sources",
-                format!(
-                    "{} match-sources request failed ({}): {error}",
-                    crate::log_redaction::ALIAS_SPORTS_SOURCE_2,
-                    error.class()
-                ),
-            )
-        })?;
-    if !response.is_success() {
-        return Err(SportsError::new(
-            ErrorCode::ProviderFailed,
-            "match_sources",
-            format!(
-                "{} match-sources HTTP {} (http-status)",
-                crate::log_redaction::ALIAS_SPORTS_SOURCE_2,
-                response.status
-            ),
-        ));
     }
-    let html = response.body_text();
 
-    let mut candidates: Vec<Candidate> = parse_footybite_rows(match_id, &html)
-        .into_iter()
-        .map(|source| {
-            let link = source.link_url.clone().unwrap_or_default();
-            Candidate {
-                id: source.id,
-                name: source.name,
-                provider: source.provider,
-                quality_hint: source.quality_hint,
-                link_url: source.link_url,
-                plan: plan_for_row(&link),
+    let mut page_url: Option<String> = None;
+    let mut html = String::new();
+    let mut page_error: Option<SportsError> = None;
+    if let Some(raw_url) = footybite_url {
+        let Some(allowed) = health::allowed_footybite_url(raw_url) else {
+            return Err(SportsError::new(
+                ErrorCode::InvalidInput,
+                "match_sources",
+                "match url must be an http(s) url on an allowed host",
+            ));
+        };
+        page_url = Some(allowed.clone());
+        let req = HttpRequest::get(allowed).header("Accept", HTML_ACCEPT);
+        match client::send_with_retry(transport, &req, RetryPolicy::PROBE).await {
+            Ok(response) if response.is_success() => {
+                html = response.body_text();
             }
-        })
-        .collect();
+            Ok(response) => {
+                page_error = Some(SportsError::new(
+                    ErrorCode::ProviderFailed,
+                    "match_sources",
+                    format!(
+                        "{} match-sources HTTP {} (http-status)",
+                        crate::log_redaction::ALIAS_SPORTS_SOURCE_2,
+                        response.status
+                    ),
+                ));
+            }
+            Err(error) => {
+                page_error = Some(SportsError::new(
+                    ErrorCode::Network,
+                    "match_sources",
+                    format!(
+                        "{} match-sources request failed ({}): {error}",
+                        crate::log_redaction::ALIAS_SPORTS_SOURCE_2,
+                        error.class()
+                    ),
+                ));
+            }
+        }
+    }
+
+    let mut candidates: Vec<Candidate> = if html.is_empty() {
+        Vec::new()
+    } else {
+        parse_footybite_rows(match_id, &html)
+            .into_iter()
+            .map(|source| {
+                let link = source.link_url.clone().unwrap_or_default();
+                Candidate {
+                    id: source.id,
+                    name: source.name,
+                    provider: source.provider,
+                    quality_hint: source.quality_hint,
+                    link_url: source.link_url,
+                    plan: plan_for_row(&link),
+                }
+            })
+            .collect()
+    };
     let mut seen_ids: HashSet<String> = candidates.iter().map(|c| c.id.clone()).collect();
 
-    if let Some(path) = mirror_path_from_footybite_url(&page_url) {
+    if let Some(path) = page_url
+        .as_deref()
+        .and_then(mirror_path_from_footybite_url)
+    {
         let mirror_urls: Vec<String> = MIRROR_HOSTS
             .iter()
             .map(|host| format!("https://{host}{path}"))
@@ -689,7 +760,19 @@ pub(crate) async fn list_sources_with(
         }
     }
 
-    let state = if candidates.is_empty() {
+    let vn_sources = if let Some(info) = match_info {
+        discover_vietnamese_sources(transport, now_epoch, match_id, info, cache).await
+    } else {
+        Vec::new()
+    };
+
+    if let Some(error) = page_error {
+        if candidates.is_empty() && vn_sources.is_empty() {
+            return Err(error);
+        }
+    }
+
+    let state = if candidates.is_empty() && vn_sources.is_empty() {
         if health::has_prelive_marker(&html) {
             "pre_live"
         } else {
@@ -714,6 +797,7 @@ pub(crate) async fn list_sources_with(
                     quality_hint: candidate.quality_hint,
                     health: Some("red".to_string()),
                     health_reason: Some("probe_queue_closed".to_string()),
+                    language: Some(LANGUAGE_EN.to_string()),
                     link_url: candidate.link_url,
                     plan,
                 };
@@ -722,6 +806,7 @@ pub(crate) async fn list_sources_with(
         }));
     }
     let mut sources = join_all(futures).await;
+    sources.extend(vn_sources);
     sort_sources(&mut sources);
     Ok(SportsMatchSources {
         match_id: match_id.to_string(),
@@ -729,6 +814,51 @@ pub(crate) async fn list_sources_with(
         sources,
         checked_at,
     })
+}
+
+async fn discover_vietnamese_sources(
+    transport: &dyn SportsTransport,
+    now_epoch: i64,
+    match_id: &str,
+    info: &SportsMatchInfo,
+    cache: &DiscoveryCache,
+) -> Vec<SportsStreamSource> {
+    let matches = match thapcam::fetch_matches(cache, transport, now_epoch).await {
+        Ok(matches) => matches,
+        Err(error) => {
+            log::debug!(
+                "[{}] Thapcam lookup skipped [{}]",
+                crate::log_redaction::ALIAS_SPORTS_SOURCE_4,
+                error.code.as_str()
+            );
+            return Vec::new();
+        }
+    };
+    let Some(matched) =
+        thapcam::match_for_espn(&matches, &info.home_team, &info.away_team, info.kickoff_epoch)
+    else {
+        return Vec::new();
+    };
+    let mut out = thapcam::build_sources(transport, match_id, matched).await;
+    let has_green = out.iter().any(|source| source.health.as_deref() == Some("green"));
+    if has_green {
+        return out;
+    }
+    match cakhia::fetch_streams_with_discovery(transport, now_epoch, cache, &matched.id).await {
+        Ok((streams, origin)) => {
+            let cakhia_sources =
+                cakhia::probe_streams(transport, match_id, &streams, &origin).await;
+            out.extend(cakhia_sources);
+        }
+        Err(error) => {
+            log::debug!(
+                "[{}] Cakhia fallback skipped [{}]",
+                crate::log_redaction::ALIAS_SPORTS_SOURCE_4,
+                error.code.as_str()
+            );
+        }
+    }
+    out
 }
 
 #[derive(Debug)]
@@ -742,6 +872,21 @@ pub(crate) struct ResolvedSportsPlan {
 pub(crate) async fn resolve_plan_fresh(
     transport: &dyn SportsTransport,
     plan: &SportsSourcePlan,
+) -> Result<ResolvedSportsPlan, SportsError> {
+    resolve_plan_fresh_at(
+        transport,
+        plan,
+        time::now_epoch(),
+        discovery::global_cache(),
+    )
+    .await
+}
+
+pub(crate) async fn resolve_plan_fresh_at(
+    transport: &dyn SportsTransport,
+    plan: &SportsSourcePlan,
+    now_epoch: i64,
+    cache: &DiscoveryCache,
 ) -> Result<ResolvedSportsPlan, SportsError> {
     match plan {
         SportsSourcePlan::Hls { url, referer } => {
@@ -781,5 +926,27 @@ pub(crate) async fn resolve_plan_fresh(
                 referer: outcome.hls_referer,
             })
         }
+        SportsSourcePlan::Thapcam {
+            match_id,
+            live_id,
+            commentator_source,
+            commentator,
+        } => {
+            thapcam::resolve_plan(
+                transport,
+                now_epoch,
+                cache,
+                match_id,
+                live_id.as_deref(),
+                commentator_source.as_deref(),
+                commentator.as_deref(),
+            )
+            .await
+        }
+        SportsSourcePlan::Cakhia {
+            stream_id,
+            suffix,
+            referer,
+        } => cakhia::resolve_plan(transport, stream_id, suffix, referer).await,
     }
 }

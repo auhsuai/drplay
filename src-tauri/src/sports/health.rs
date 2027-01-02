@@ -27,7 +27,7 @@ const MAX_STREAM_LINKS: usize = 3;
 const MAX_URL_LEN: usize = 2048;
 const HTML_ACCEPT: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct HlsProbe {
     pub playlist_ok: bool,
     pub status: Option<u16>,
@@ -36,6 +36,8 @@ pub(crate) struct HlsProbe {
     pub latency_ms: u64,
     pub height: Option<u32>,
     pub bandwidth_bps: Option<u64>,
+    pub frame_rate: Option<f32>,
+    pub audio_ok: bool,
     pub segment_ok: bool,
     pub segment_bytes: u64,
     pub segment_ms: u64,
@@ -48,6 +50,8 @@ pub(crate) struct PlaylistInfo {
     pub first_segment_url: Option<String>,
     pub height: Option<u32>,
     pub bandwidth_bps: Option<u64>,
+    pub frame_rate_hundredths: Option<u32>,
+    pub audio_declared: bool,
 }
 
 fn resolve_uri(base: &str, uri: &str) -> String {
@@ -76,6 +80,52 @@ fn split_top_level_commas(raw: &str) -> Vec<&str> {
     }
     parts.push(&raw[start..]);
     parts
+}
+
+fn parse_frame_rate_hundredths(attrs: &str) -> Option<u32> {
+    for part in split_top_level_commas(attrs) {
+        let mut kv = part.splitn(2, '=');
+        let key = kv.next().unwrap_or("").trim().to_ascii_uppercase();
+        let value = kv.next().unwrap_or("").trim().trim_matches('"');
+        if key == "FRAME-RATE" {
+            let rate = value.parse::<f64>().ok()?;
+            if rate.is_finite() && rate > 0.0 {
+                return Some((rate * 100.0).round() as u32);
+            }
+        }
+    }
+    None
+}
+
+fn audio_declared_in_playlist(body: &str) -> bool {
+    let upper = body.to_ascii_uppercase();
+    if upper.contains("#EXT-X-MEDIA:") && upper.contains("TYPE=AUDIO") {
+        return true;
+    }
+    for line in upper.lines() {
+        if !line.starts_with("#EXT-X-STREAM-INF:") {
+            continue;
+        }
+        if let Some(pos) = line.find("CODECS=") {
+            let rest = &line[pos + "CODECS=".len()..];
+            let value = rest.trim_start_matches('"');
+            let end = value.find('"').unwrap_or(value.len());
+            let codecs = &value[..end];
+            if ["MP4A", "AC-3", "EC-3", "OPUS", "VORBIS", "AAC", "MP3"]
+                .iter()
+                .any(|token| codecs.contains(token))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn segment_has_audio_hint(bytes: &[u8]) -> bool {
+    bytes
+        .windows(2)
+        .any(|pair| pair[0] == 0xFF && (pair[1] & 0xF6) == 0xF0)
 }
 
 pub(crate) fn parse_stream_inf(attrs: &str) -> (Option<u64>, Option<u32>) {
@@ -108,13 +158,15 @@ pub(crate) fn parse_playlist(body: &str, base_url: &str) -> Option<PlaylistInfo>
     if !trimmed.starts_with("#EXTM3U") {
         return None;
     }
+    let audio_declared = audio_declared_in_playlist(trimmed);
     let lines: Vec<&str> = trimmed.lines().map(str::trim).collect();
-    let mut best: Option<(u64, u32, String)> = None;
+    let mut best: Option<(u64, u32, u32, String)> = None;
     for (idx, line) in lines.iter().enumerate() {
         let Some(attrs) = line.strip_prefix("#EXT-X-STREAM-INF:") else {
             continue;
         };
         let (bandwidth, height) = parse_stream_inf(attrs);
+        let frame_rate = parse_frame_rate_hundredths(attrs).unwrap_or(0);
         let mut uri = None;
         for next in lines.iter().skip(idx + 1) {
             if next.is_empty() {
@@ -129,22 +181,28 @@ pub(crate) fn parse_playlist(body: &str, base_url: &str) -> Option<PlaylistInfo>
         let Some(uri) = uri else {
             continue;
         };
-        let score = (bandwidth.unwrap_or(0), height.unwrap_or(0));
+        let score = (bandwidth.unwrap_or(0), height.unwrap_or(0), frame_rate);
         let replace = best
             .as_ref()
-            .map(|(best_bw, best_h, _)| score > (*best_bw, *best_h))
+            .map(|(best_bw, best_h, best_fps, _)| score > (*best_bw, *best_h, *best_fps))
             .unwrap_or(true);
         if replace {
-            best = Some((score.0, score.1, uri));
+            best = Some((score.0, score.1, score.2, uri));
         }
     }
-    if let Some((bandwidth, height, uri)) = best {
+    if let Some((bandwidth, height, frame_rate, uri)) = best {
         return Some(PlaylistInfo {
             is_master: true,
             variant_url: Some(resolve_uri(base_url, &uri)),
             first_segment_url: None,
             height: if height > 0 { Some(height) } else { None },
             bandwidth_bps: if bandwidth > 0 { Some(bandwidth) } else { None },
+            frame_rate_hundredths: if frame_rate > 0 {
+                Some(frame_rate)
+            } else {
+                None
+            },
+            audio_declared,
         });
     }
     let first_segment = lines
@@ -157,6 +215,8 @@ pub(crate) fn parse_playlist(body: &str, base_url: &str) -> Option<PlaylistInfo>
         first_segment_url: first_segment,
         height: None,
         bandwidth_bps: None,
+        frame_rate_hundredths: None,
+        audio_declared,
     })
 }
 
@@ -211,6 +271,17 @@ pub(crate) fn verdict(probe: &HlsProbe) -> (&'static str, &'static str) {
     ("green", "stable_hd")
 }
 
+/// Same verdict, but a green stream that never advertised/streamed audio is
+/// downgraded to orange `no_audio` (used by the Vietnamese providers).
+pub(crate) fn verdict_with_audio(probe: &HlsProbe) -> (&'static str, &'static str) {
+    let (state, reason) = verdict(probe);
+    if state == "green" && !probe.audio_ok {
+        ("orange", "no_audio")
+    } else {
+        (state, reason)
+    }
+}
+
 fn health_from_verdict(
     state: &'static str,
     reason: &'static str,
@@ -230,8 +301,15 @@ pub(crate) fn classify_probe(probe: &HlsProbe) -> SportsHealth {
     health_from_verdict(state, reason, &time::format_iso_utc(time::now_epoch()))
 }
 
-async fn fetch_segment(transport: &dyn SportsTransport, url: &str) -> Option<(u64, u64)> {
-    let req = HttpRequest::get(url.to_string());
+async fn fetch_segment(
+    transport: &dyn SportsTransport,
+    url: &str,
+    headers: &[(String, String)],
+) -> Option<(u64, u64, bool)> {
+    let mut req = HttpRequest::get(url.to_string());
+    for (name, value) in headers {
+        req = req.header(name, value);
+    }
     let started = Instant::now();
     let response = client::send_with_retry(transport, &req, RetryPolicy::PROBE)
         .await
@@ -240,7 +318,11 @@ async fn fetch_segment(transport: &dyn SportsTransport, url: &str) -> Option<(u6
     if !response.is_success() || response.body.is_empty() {
         return None;
     }
-    Some((response.body.len() as u64, elapsed_ms))
+    Some((
+        response.body.len() as u64,
+        elapsed_ms,
+        segment_has_audio_hint(&response.body),
+    ))
 }
 
 pub(crate) async fn probe_hls_url(
@@ -280,19 +362,27 @@ pub(crate) async fn probe_hls_url(
             ..HlsProbe::default()
         };
     };
+    let mut audio_ok = info.audio_declared;
+    let frame_rate = info
+        .frame_rate_hundredths
+        .map(|value| value as f32 / 100.0);
     let mut probe = HlsProbe {
         playlist_ok: true,
         status: Some(response.status),
         latency_ms,
         height: info.height,
         bandwidth_bps: info.bandwidth_bps,
+        frame_rate,
         ..HlsProbe::default()
     };
     let segment_url = if info.is_master {
         let Some(variant_url) = info.variant_url else {
             return probe;
         };
-        let variant_req = HttpRequest::get(variant_url.clone());
+        let mut variant_req = HttpRequest::get(variant_url.clone());
+        for (name, value) in headers {
+            variant_req = variant_req.header(name, value);
+        }
         let Ok(variant_response) =
             client::send_with_retry(transport, &variant_req, RetryPolicy::PROBE).await
         else {
@@ -305,6 +395,7 @@ pub(crate) async fn probe_hls_url(
         let Some(variant_info) = parse_playlist(&variant_body, &variant_url) else {
             return probe;
         };
+        audio_ok = audio_ok || variant_info.audio_declared;
         variant_info.first_segment_url
     } else {
         info.first_segment_url
@@ -312,11 +403,15 @@ pub(crate) async fn probe_hls_url(
     let Some(segment_url) = segment_url else {
         return probe;
     };
-    if let Some((bytes, elapsed_ms)) = fetch_segment(transport, &segment_url).await {
+    if let Some((bytes, elapsed_ms, segment_audio)) =
+        fetch_segment(transport, &segment_url, headers).await
+    {
         probe.segment_ok = true;
         probe.segment_bytes = bytes;
         probe.segment_ms = elapsed_ms;
+        audio_ok = audio_ok || segment_audio;
     }
+    probe.audio_ok = audio_ok;
     probe
 }
 

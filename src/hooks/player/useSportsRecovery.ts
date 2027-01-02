@@ -27,6 +27,7 @@ import {
   pickNextGreenSportsSource,
   recordSportsAutoSwitch,
   sportsRecoveryBackoffMs,
+  sportsSourceIdentity,
 } from "../../utils/sportsRecovery";
 import { isSportsTrack } from "../../utils/sportsRoot";
 import { applySportsStreamTrack } from "../../utils/sportsSourceSwitch";
@@ -232,9 +233,20 @@ export function useSportsRecovery(): void {
             return;
           }
           markSportsSourceTried(baseMatchId, baseSourceName);
+          const currentInList = list.sources.find(
+            (source) =>
+              source.id === baseSourceId ||
+              sportsSourceIdentity(source) ===
+                sportsSourceIdentity({ name: baseSourceName }),
+          );
           const next = pickNextGreenSportsSource(
             list.sources,
-            { id: baseSourceId, name: baseSourceName },
+            {
+              id: baseSourceId,
+              name: baseSourceName,
+              language:
+                currentInList?.language ?? baseTrack.sports?.language ?? null,
+            },
             getSportsTriedSourceNames(baseMatchId),
           );
           if (next === null) {

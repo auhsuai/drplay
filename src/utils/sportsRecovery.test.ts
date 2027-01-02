@@ -133,6 +133,43 @@ describe("pickNextGreenSportsSource", () => {
     ).toBeNull();
   });
 
+  it("prefers a green source with the same language when auto-switching", () => {
+    const viSource = (id: string, name: string): SportsStreamSource => ({
+      ...source(id, name, "green"),
+      language: "vi",
+    });
+    const enSource = (id: string, name: string): SportsStreamSource => ({
+      ...source(id, name, "green"),
+      language: "en",
+    });
+    const sources = [
+      enSource("en1", "Alpha"),
+      viSource("vi1", "Zulu"),
+      viSource("vi2", "Beta"),
+    ];
+    expect(
+      pickNextGreenSportsSource(
+        sources,
+        { id: "cur", name: "Current", language: "vi" },
+        new Set(),
+      )?.id,
+    ).toBe("vi2");
+    expect(
+      pickNextGreenSportsSource(
+        sources,
+        { id: "cur", name: "Current", language: "en" },
+        new Set(),
+      )?.id,
+    ).toBe("en1");
+    expect(
+      pickNextGreenSportsSource(
+        [enSource("en1", "Alpha")],
+        { id: "cur", name: "Current", language: "vi" },
+        new Set(),
+      )?.id,
+    ).toBe("en1");
+  });
+
   it("excludes the current source by name even when opaque ids refreshed", () => {
     const sources = [
       source("new-opaque-beta", "Beta", "green"),

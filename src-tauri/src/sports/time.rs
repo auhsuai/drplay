@@ -78,6 +78,62 @@ pub(crate) fn parse_iso_utc(raw: &str) -> Option<i64> {
     Some(days_from_civil(year, month, day) * SECONDS_PER_DAY + hour * 3600 + minute * 60 + second)
 }
 
+/// Parses ISO-8601 with an optional `Z` or `±HH:MM` offset (and optional
+/// fractional seconds), e.g. Thapcam `2027-01-02T19:30:00+07:00`.
+pub(crate) fn parse_iso_rfc3339(raw: &str) -> Option<i64> {
+    let s = raw.trim();
+    if s.len() < 16 {
+        return None;
+    }
+    let (core, rest) = if s.len() >= 19 && s.as_bytes()[16] == b':' {
+        (&s[..19], &s[19..])
+    } else {
+        (&s[..16], &s[16..])
+    };
+    let mut normalized = core.to_string();
+    if core.len() == 16 {
+        normalized.push_str(":00");
+    }
+    let naive = parse_iso_utc(&format!("{normalized}Z"))?;
+    let mut rest = rest;
+    if let Some(fraction) = rest.strip_prefix('.') {
+        let digits = fraction
+            .bytes()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        rest = &fraction[digits..];
+    }
+    if rest.is_empty() || rest.eq_ignore_ascii_case("z") {
+        return Some(naive);
+    }
+    let sign = match rest.as_bytes()[0] {
+        b'+' => -1i64,
+        b'-' => 1i64,
+        _ => return None,
+    };
+    let offset = rest.get(1..)?;
+    let (hours, minutes) = if let Some((h, m)) = offset.split_once(':') {
+        if h.len() != 2 || m.len() != 2 {
+            return None;
+        }
+        (h, m)
+    } else if offset.len() == 4 {
+        (&offset[..2], &offset[2..])
+    } else {
+        return None;
+    };
+    if !hours.bytes().all(|b| b.is_ascii_digit()) || !minutes.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let hours = hours.parse::<i64>().ok()?;
+    let minutes = minutes.parse::<i64>().ok()?;
+    if hours > 23 || minutes > 59 {
+        return None;
+    }
+    Some(naive + sign * (hours * 3600 + minutes * 60))
+}
+
 pub(crate) fn format_iso_utc(epoch: i64) -> String {
     let days = epoch.div_euclid(SECONDS_PER_DAY);
     let secs = epoch.rem_euclid(SECONDS_PER_DAY);

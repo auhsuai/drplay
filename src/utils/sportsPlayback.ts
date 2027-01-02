@@ -309,7 +309,11 @@ export async function closeSportsPlaybackStream(url: string): Promise<boolean> {
 /** Builds a fresh synthetic track for another source; never reuses a stream URL. */
 export function buildSportsSourceTrack(
   track: Track,
-  source: { id: string; name: string },
+  source: {
+    id: string;
+    name: string;
+    language?: "vi" | "en" | null | undefined;
+  },
 ): Track {
   const meta = track.sports;
   if (meta === undefined) {
@@ -326,6 +330,7 @@ export function buildSportsSourceTrack(
       ...meta,
       sourceId: source.id,
       sourceName: source.name,
+      language: source.language ?? null,
     },
   };
 }

@@ -1463,6 +1463,12 @@
     },
     "halftime_transition": "Half-time: {{home}} vs {{away}}. The second half will start in a few minutes.",
     "halftime_enter": "Half-time: {{home}} vs {{away}}. The second half will start in a few minutes.",
+    "language": {
+      "vi": "VN",
+      "en": "EN",
+      "vi_label": "Vietnamese commentary",
+      "en_label": "English commentary"
+    },
     "detail": {
       "loading": "Loading match…",
       "not_found": "This match is no longer available."

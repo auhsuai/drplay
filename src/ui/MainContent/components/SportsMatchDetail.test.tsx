@@ -121,6 +121,31 @@ afterEach(async () => {
 });
 
 describe("SportsMatchDetail multi-source list", () => {
+  it("shows VN/EN language badges and sorts Vietnamese green first", async () => {
+    mockedInvoke.mockResolvedValue(
+      sourcesPayload([
+        source("en1", "Alpha", "green", { language: "en" }),
+        source("vi1", "Zulu", "green", { language: "vi" }),
+      ]),
+    );
+    render(<SportsMatchDetail matchId="live1" fallbackName="Fallback" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-source-list")).toBeInTheDocument();
+    });
+    const items = screen.getAllByTestId("sports-source-item");
+    expect(items.map((item) => item.getAttribute("data-source-id"))).toEqual([
+      "vi1",
+      "en1",
+    ]);
+    expect(
+      within(items[0] as HTMLElement).getByTestId("sports-source-language")
+        .textContent,
+    ).toBe("VN");
+    expect(
+      within(items[1] as HTMLElement).getByTestId("sports-source-language")
+        .textContent,
+    ).toBe("EN");
+  });
   it("loads and renders every source sorted green -> orange -> red -> unknown with LED + quality", async () => {
     mockedInvoke.mockResolvedValue(
       sourcesPayload([

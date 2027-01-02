@@ -81,6 +81,43 @@ describe("sports API", () => {
     expect(mockedCapture).not.toHaveBeenCalled();
   });
 
+  it("normalizes source language values vi/en/null", async () => {
+    mockedInvoke.mockResolvedValue({
+      matchId: "abc123",
+      state: "available",
+      checkedAt: "2026-12-30T00:00:00Z",
+      sources: [
+        {
+          id: "s1",
+          name: "VN-A",
+          provider: "x",
+          health: "green",
+          language: "vi",
+        },
+        {
+          id: "s2",
+          name: "EN-B",
+          provider: "x",
+          health: "green",
+          language: "en",
+        },
+        {
+          id: "s3",
+          name: "Unknown",
+          provider: "x",
+          health: "red",
+          language: "fr",
+        },
+      ],
+    });
+    const sources = await sportsMatchSources("abc123");
+    expect(sources.sources.map((item) => item.language)).toEqual([
+      "vi",
+      "en",
+      undefined,
+    ]);
+  });
+
   it("sanitizes provider failure messages and health reasons", async () => {
     mockedInvoke.mockResolvedValue({
       matches: [RAW_MATCH],
@@ -201,7 +238,7 @@ describe("sports API", () => {
     const result = await sportsMatchSources("abc123");
     expect(mockedInvoke).toHaveBeenCalledWith(SPORTS_MATCH_SOURCES_COMMAND, {
       matchId: "abc123",
-          });
+    });
     expect(result).toEqual({
       matchId: "abc123",
       state: "available",
@@ -285,7 +322,7 @@ describe("sports API", () => {
     const health = await sportsProbeHealth("abc123");
     expect(mockedInvoke).toHaveBeenCalledWith(SPORTS_PROBE_HEALTH_COMMAND, {
       matchId: "abc123",
-          });
+    });
     expect(health).toEqual({
       state: "orange",
       reason: "slow_segment",

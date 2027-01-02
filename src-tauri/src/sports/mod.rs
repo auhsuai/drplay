@@ -8,6 +8,7 @@
 mod client;
 mod commands;
 pub(crate) use client::USER_AGENT;
+mod discovery;
 pub(crate) use health::parse_stream_inf;
 mod error;
 mod health;
@@ -21,6 +22,9 @@ mod types;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod c4_tests;
 
 #[allow(unused_imports)]
 pub(crate) use commands::{

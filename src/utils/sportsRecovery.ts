@@ -1,4 +1,8 @@
-import { sortSportsSources, type SportsStreamSource } from "./sportsSources";
+import {
+  sortSportsSources,
+  type SportsLanguage,
+  type SportsStreamSource,
+} from "./sportsSources";
 
 /** A confirmed paused-for-cache stall lasting this long is a dead stream. */
 export const SPORTS_BUFFER_STALL_MS = 8_000;
@@ -116,7 +120,11 @@ export function getSportsTriedSourceNames(
 
 export function pickNextGreenSportsSource(
   sources: readonly SportsStreamSource[],
-  current: { id?: string | undefined; name?: string | undefined },
+  current: {
+    id?: string | undefined;
+    name?: string | undefined;
+    language?: SportsLanguage | null | undefined;
+  },
   triedSourceNames: ReadonlySet<string>,
 ): SportsStreamSource | null {
   const currentId = current.id?.trim() ?? "";
@@ -124,15 +132,23 @@ export function pickNextGreenSportsSource(
     current.name === undefined || current.name.trim() === ""
       ? ""
       : sportsSourceIdentity({ name: current.name });
+  const eligible: SportsStreamSource[] = [];
   for (const source of sortSportsSources(sources)) {
     if (source.health !== "green") continue;
     if (source.id === currentId) continue;
     const identity = sportsSourceIdentity(source);
     if (currentName !== "" && identity === currentName) continue;
     if (triedSourceNames.has(identity)) continue;
-    return source;
+    eligible.push(source);
   }
-  return null;
+  const currentLanguage = current.language ?? null;
+  if (currentLanguage !== null) {
+    const sameLanguage = eligible.find(
+      (source) => (source.language ?? null) === currentLanguage,
+    );
+    if (sameLanguage !== undefined) return sameLanguage;
+  }
+  return eligible[0] ?? null;
 }
 
 export function notifySportsManualSwitch(matchId?: string): void {

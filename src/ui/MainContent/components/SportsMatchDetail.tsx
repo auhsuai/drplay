@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { db } from "../../../db/db";
 import { Skeleton } from "../../components/Skeleton";
 import { SkeletonTransition } from "../../components/SkeletonTransition";
+import { SportsLanguageBadge } from "../../components/SportsLanguageBadge";
 import { useSportsMatchSources } from "../../../hooks/useSportsMatchSources";
 import { useSportsNow } from "../../../hooks/useSportsNow";
 import { useActiveAccountId } from "../../../utils/activeAccount";
@@ -112,6 +113,10 @@ function SourceRow({
             {source.provider}
           </span>
         </span>
+        <SportsLanguageBadge
+          language={source.language}
+          testId="sports-source-language"
+        />
         {source.qualityHint !== undefined ? (
           <span
             data-testid="sports-source-quality"
@@ -391,6 +396,9 @@ export function SportsMatchDetail({
                         status: row.status,
                         ...(row.clock !== undefined
                           ? { clock: row.clock }
+                          : {}),
+                        ...(picked.language === "vi" || picked.language === "en"
+                          ? { language: picked.language }
                           : {}),
                       },
                     });

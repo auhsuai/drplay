@@ -199,6 +199,12 @@ pub(crate) struct SportsRecord {
     pub(crate) page_url: Option<String>,
     #[serde(default)]
     pub(crate) sources: Vec<String>,
+    #[serde(default)]
+    pub(crate) home_team: Option<String>,
+    #[serde(default)]
+    pub(crate) away_team: Option<String>,
+    #[serde(default)]
+    pub(crate) kickoff_utc: Option<String>,
 }
 
 /// Live sports source TTL: ephemeral in-memory only (never persisted to disk)
@@ -216,6 +222,19 @@ pub(crate) enum SportsSourcePlan {
     FollowPage {
         url: String,
         referer: Option<String>,
+    },
+    /// Re-resolved via the Thapcam API on every open/reconnect (signed token).
+    Thapcam {
+        match_id: String,
+        live_id: Option<String>,
+        commentator_source: Option<String>,
+        commentator: Option<String>,
+    },
+    /// Cakhia free stream id resolved to CDN 004 then 005 with Referer.
+    Cakhia {
+        stream_id: String,
+        suffix: String,
+        referer: String,
     },
 }
 
@@ -660,10 +679,16 @@ pub(crate) fn register_sports_match(
     match_id: &str,
     page_url: Option<&str>,
     sources: &[String],
+    home_team: Option<&str>,
+    away_team: Option<&str>,
+    kickoff_utc: Option<&str>,
 ) -> SportsRecord {
     let record = SportsRecord {
         page_url: page_url.map(str::to_string),
         sources: sources.to_vec(),
+        home_team: home_team.map(str::to_string),
+        away_team: away_team.map(str::to_string),
+        kickoff_utc: kickoff_utc.map(str::to_string),
     };
     with_data(|data| {
         data.sports.insert(match_id.to_string(), record.clone());
@@ -967,7 +992,14 @@ fn migrate_legacy_records(
                     .iter()
                     .map(|source| crate::log_redaction::alias_for_target(source))
                     .collect();
-                register_sports_match(match_id, record.footybite_url.as_deref(), &aliases);
+                register_sports_match(
+                    match_id,
+                    record.footybite_url.as_deref(),
+                    &aliases,
+                    None,
+                    None,
+                    None,
+                );
                 let home_logo_id = record.home_logo.as_deref().map(register_sports_logo);
                 let away_logo_id = record.away_logo.as_deref().map(register_sports_logo);
                 LegacyResult {
@@ -1053,6 +1085,7 @@ mod tests {
             SportsRecord {
                 page_url: Some("https://example.invalid/match".to_string()),
                 sources: vec!["sports-source-2".to_string()],
+                ..Default::default()
             },
         );
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1073,6 +1106,7 @@ mod tests {
             SportsRecord {
                 page_url: Some("https://example.invalid/secret-match".to_string()),
                 sources: vec!["sports-source-2".to_string()],
+                ..Default::default()
             },
         );
         write_registry_file(&path, &serde_json::to_vec(&data).unwrap()).unwrap();

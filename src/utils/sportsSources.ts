@@ -11,6 +11,8 @@ export function sportsLogoUrl(logoId: string | undefined): string | undefined {
   return drplayProtocolUrl(`sports-logo?team=${encodeURIComponent(logoId)}`);
 }
 
+export type SportsLanguage = "vi" | "en";
+
 export interface SportsStreamSource {
   id: string;
   name: string;
@@ -18,6 +20,7 @@ export interface SportsStreamSource {
   qualityHint?: string | undefined;
   health: SportsLedState | null;
   healthReason?: string | undefined;
+  language?: SportsLanguage | null | undefined;
 }
 
 export type SportsMatchSourcesState = "available" | "pre_live" | "unavailable";
@@ -32,19 +35,19 @@ export interface SportsMatchSources {
 /** Auto-refresh cadence while a match detail stays open. */
 export const SPORTS_MATCH_SOURCES_REFRESH_MS = 60_000;
 
-function healthRank(health: SportsStreamSource["health"] | undefined): number {
-  if (health === "green") return 0;
-  if (health === "orange") return 1;
-  if (health === "red") return 2;
-  return 3;
+function sourceRank(source: SportsStreamSource): number {
+  if (source.health === "green") return source.language === "vi" ? 0 : 1;
+  if (source.health === "orange") return 2;
+  if (source.health === "red") return 3;
+  return 4;
 }
 
-/** Same order as Rust: green < orange < red < unknown, name A-Z, name, id. */
+/** Same order as Rust: VN green < other green < orange < red < unknown, name A-Z, name, id. */
 export function sortSportsSources(
   sources: readonly SportsStreamSource[],
 ): SportsStreamSource[] {
   return [...sources].sort((a, b) => {
-    const rank = healthRank(a.health) - healthRank(b.health);
+    const rank = sourceRank(a) - sourceRank(b);
     if (rank !== 0) return rank;
     const lowerA = a.name.toLowerCase();
     const lowerB = b.name.toLowerCase();

@@ -150,7 +150,14 @@ fn provider_alias(source: &str) -> String {
 
 fn sanitize_match(item: &mut SportsMatch) {
     let raw_sources = std::mem::take(&mut item.sources);
-    source_registry::register_sports_match(&item.id, item.footybite_url.as_deref(), &raw_sources);
+    source_registry::register_sports_match(
+        &item.id,
+        item.footybite_url.as_deref(),
+        &raw_sources,
+        Some(item.home_team.as_str()),
+        Some(item.away_team.as_str()),
+        Some(item.kickoff_utc.as_str()),
+    );
     item.home_team_logo_id = item
         .home_team_logo
         .as_deref()
@@ -318,8 +325,28 @@ pub async fn sports_match_sources(match_id: String) -> Result<SportsMatchSources
         crate::log_redaction::redact_text(&error.to_string())
     })?;
     let now_epoch = time::now_epoch();
-    let page_url = source_registry::sports_match(&match_id).and_then(|record| record.page_url);
-    let result = sources::list_sources_with(&transport, now_epoch, &match_id, page_url.as_deref())
+    let record = source_registry::sports_match(&match_id);
+    let page_url = record.as_ref().and_then(|item| item.page_url.clone());
+    let match_info = record.as_ref().and_then(|item| {
+        let home = item.home_team.as_deref()?.trim();
+        let away = item.away_team.as_deref()?.trim();
+        let kickoff = time::parse_iso_utc(item.kickoff_utc.as_deref()?)?;
+        if home.is_empty() || away.is_empty() {
+            return None;
+        }
+        Some(sources::SportsMatchInfo {
+            home_team: home.to_string(),
+            away_team: away.to_string(),
+            kickoff_epoch: kickoff,
+        })
+    });
+    let result = sources::list_sources_with_match(
+        &transport,
+        now_epoch,
+        &match_id,
+        page_url.as_deref(),
+        match_info.as_ref(),
+    )
         .await
         .map_err(|error| {
             log::warn!("[sports] match_sources failed: {error}");

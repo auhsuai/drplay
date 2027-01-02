@@ -1399,6 +1399,8 @@ fn probe_green() -> HlsProbe {
         latency_ms: 400,
         height: Some(1080),
         bandwidth_bps: Some(8_000_000),
+        frame_rate: Some(60.0),
+        audio_ok: true,
         segment_ok: true,
         segment_bytes: 5_000_000,
         segment_ms: 2_000,
@@ -1971,6 +1973,7 @@ fn stream_source(id: &str, name: &str, health: Option<&str>) -> SportsStreamSour
         quality_hint: None,
         health: health.map(str::to_string),
         health_reason: None,
+        language: None,
         link_url: None,
         plan: None,
     }

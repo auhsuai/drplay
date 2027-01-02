@@ -1463,6 +1463,12 @@
     },
     "halftime_transition": "Nghỉ giữa hiệp: {{home}} vs {{away}}. Hiệp hai sẽ bắt đầu sau ít phút.",
     "halftime_enter": "Nghỉ giữa hiệp: {{home}} vs {{away}}. Đang ở giờ giải lao, hiệp sau sẽ bắt đầu sau ít phút.",
+    "language": {
+      "vi": "VN",
+      "en": "EN",
+      "vi_label": "Bình luận tiếng Việt",
+      "en_label": "Bình luận tiếng Anh"
+    },
     "detail": {
       "loading": "Đang tải trận đấu…",
       "not_found": "Trận đấu này không còn khả dụng."

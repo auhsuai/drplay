@@ -13,6 +13,7 @@ import {
   type SportsStreamSource,
 } from "../../../utils/sportsSources";
 import { switchSportsSourceManually } from "../../../utils/sportsSourceSwitch";
+import { SportsLanguageBadge } from "../../components/SportsLanguageBadge";
 
 const ITEM_CLASS =
   "w-full flex items-center gap-3 p-3 rounded-xl text-left transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 disabled:opacity-60 disabled:cursor-wait";
@@ -46,6 +47,9 @@ export function SportsSourcePanel({
   const isCurrent = (source: SportsStreamSource): boolean =>
     source.id === currentSourceId ||
     (!hasExactCurrent && source.name === currentSourceName);
+  const currentSource = sources.find(isCurrent);
+  const currentSourceLanguage =
+    currentSource?.language ?? sports.language ?? null;
 
   const handlePick = (source: SportsStreamSource): void => {
     if (switchingId !== null) return;
@@ -67,9 +71,15 @@ export function SportsSourcePanel({
           </h3>
           <p
             data-testid="sports-current-source"
-            className="text-xs text-gray-500 dark:text-gray-400 truncate"
+            className="flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400 truncate"
           >
-            {t("sports.playback.current_source")}: {currentSourceName}
+            <span className="truncate">
+              {t("sports.playback.current_source")}: {currentSourceName}
+            </span>
+            <SportsLanguageBadge
+              language={currentSourceLanguage}
+              testId="sports-current-source-language"
+            />
           </p>
         </div>
         <div className="shrink-0 flex items-center gap-1">
@@ -174,6 +184,10 @@ export function SportsSourcePanel({
                       {t("sports.playback.connecting")}
                     </span>
                   ) : null}
+                  <SportsLanguageBadge
+                    language={source.language}
+                    testId="sports-nowplaying-source-language"
+                  />
                   {source.qualityHint !== undefined ? (
                     <span className="shrink-0 rounded bg-brand-primary/10 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-brand-text">
                       {source.qualityHint}

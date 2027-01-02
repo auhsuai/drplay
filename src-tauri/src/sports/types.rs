@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 pub(crate) const SOURCE_ESPN: &str = "espn";
 pub(crate) const SOURCE_FOOTYBITE: &str = "footybite";
 pub(crate) const SOURCE_LIVESCORE: &str = "livescore";
+pub(crate) const LANGUAGE_VI: &str = "vi";
+pub(crate) const LANGUAGE_EN: &str = "en";
 
 /// Metadata trust order: ESPN is authoritative for live status/clock/score,
 /// Livescore is the secondary, footybite only supplies fixtures + match URLs.
@@ -140,6 +142,9 @@ pub struct SportsStreamSource {
     pub health: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health_reason: Option<String>,
+    /// `vi` | `en` | null (unknown). Serialized as-is so the frontend can
+    /// badge and sort VN commentary before other green sources.
+    pub language: Option<String>,
     #[serde(skip)]
     pub(crate) link_url: Option<String>,
     /// Internal re-resolution plan; registered into `source_registry` before
