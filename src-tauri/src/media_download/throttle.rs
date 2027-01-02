@@ -1,190 +1,125 @@
-//! Rate limiting, inter-request gaps and inter-episode cooldown for the
-//! HHPanda / SieuTamPhim downloader.
+//! Download speed pacing for the media downloader.
 //!
-//! Everything is linear (one request at a time) and paced so a multi-episode
-//! download session does not hammer the upstream CDNs and get the user's IP
-//! banned. All sleeps go through an injected [`SleepFn`] so tests can record
-//! durations without waiting real time.
+//! `slow` (k=8) and `medium` (k=12) simulate watching at k times speed: the
+//! downloader pulls at full speed to fill a 60-second content window, then
+//! rests so the window takes ~60/k real seconds (with bounded random jitter).
+//! `fast` removes all pacing. All sleeps go through an injected [`SleepFn`] so
+//! tests can record durations without waiting real time.
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rand::Rng;
 
-use super::types::MediaDownloadCooldown;
+use super::types::DownloadSpeed;
 
 pub(crate) type SleepFn =
     Arc<dyn Fn(Duration) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+pub(crate) type NowFn = Arc<dyn Fn() -> Instant + Send + Sync>;
 
 pub(crate) fn tokio_sleep_fn() -> SleepFn {
     Arc::new(|duration: Duration| Box::pin(tokio::time::sleep(duration)))
 }
 
-/// Bytes written between two pacing sleeps.
-pub(crate) const BLOCK_BYTES: usize = 64 * 1024;
-/// Hard ceiling on average write speed: each block sleeps `len / rate`, so the
-/// transfer can never run faster than this. ~1.5 MB/s finishes a 1.5 GB movie
-/// in ~17 minutes — slow enough not to look like a scraper.
-pub(crate) const MAX_BYTES_PER_SEC: u64 = 1_500_000;
-/// Random pause inserted before every request after the first (chunk, HLS
-/// segment, part, key, playlist).
-pub(crate) const REQUEST_DELAY_MIN_MS: u64 = 150;
-pub(crate) const REQUEST_DELAY_MAX_MS: u64 = 400;
-/// Random rest enforced between two episode downloads (measured from the end
-/// of the previous one), global across HHPanda and SieuTamPhim.
-pub(crate) const COOLDOWN_MIN_MS: u64 = 20_000;
-pub(crate) const COOLDOWN_MAX_MS: u64 = 40_000;
-/// Upper bound on a user-configured cooldown (one hour).
-pub(crate) const COOLDOWN_MAX_SECS: f64 = 3_600.0;
+pub(crate) fn instant_now_fn() -> NowFn {
+    Arc::new(Instant::now)
+}
 
-/// Validate a requested cooldown and convert it to the millisecond range the
-/// throttle samples from. Missing/negative/inverted/non-finite input falls back
-/// to the safe default (20–40s); a valid range has both ends clamped to one
-/// hour. `(0, 0)` means the inter-episode cooldown is off.
-pub(crate) fn cooldown_range_ms(cooldown: Option<MediaDownloadCooldown>) -> (u64, u64) {
-    let default = (COOLDOWN_MIN_MS, COOLDOWN_MAX_MS);
-    let Some(cooldown) = cooldown else {
-        return default;
+/// Simulated content window: each pacing cycle covers 60 seconds of media.
+pub(crate) const CONTENT_WINDOW: Duration = Duration::from_secs(60);
+/// Jitter window applied to the computed rest so cycles are not uniform.
+pub(crate) const JITTER_MIN_FACTOR: f64 = 0.85;
+pub(crate) const JITTER_MAX_FACTOR: f64 = 1.15;
+/// Each rate-limit response makes paced cycles this much longer (up to
+/// [`MAX_PACE_LEVEL`] steps).
+pub(crate) const PACE_SLOWDOWN_STEP: f64 = 0.5;
+pub(crate) const MAX_PACE_LEVEL: u32 = 2;
+/// After a 429, `fast` mode also paces to avoid hammering the CDN again: one
+/// second per slowdown step once a 60s content window is filled.
+const FAST_RATE_LIMIT_REST_SECS: f64 = 1.0;
+/// Sources without per-segment duration metadata (MP4 chunks, TikTok parts)
+/// estimate content time from bytes at a nominal ~4 Mbps bitrate.
+pub(crate) const FALLBACK_CONTENT_BYTES_PER_SEC: f64 = 500_000.0;
+
+/// Target wall-clock time for one 60s content window. `None` means unlimited
+/// (`fast` before any 429 slowdown).
+pub(crate) fn target_cycle(speed: DownloadSpeed, pace_level: u32) -> Option<Duration> {
+    let level = pace_level.min(MAX_PACE_LEVEL);
+    let Some(k) = speed.compression() else {
+        return (level > 0)
+            .then(|| Duration::from_secs_f64(FAST_RATE_LIMIT_REST_SECS * f64::from(level)));
     };
-    let (min_secs, max_secs) = (cooldown.min_secs, cooldown.max_secs);
-    if !min_secs.is_finite()
-        || !max_secs.is_finite()
-        || min_secs < 0.0
-        || max_secs < 0.0
-        || max_secs < min_secs
+    let base_secs = CONTENT_WINDOW.as_secs_f64() / k;
+    let multiplier = 1.0 + PACE_SLOWDOWN_STEP * f64::from(level);
+    Some(Duration::from_secs_f64(base_secs * multiplier))
+}
+
+/// Rest for one completed window: target minus actual transfer time, never
+/// negative (a transfer slower than the target sleeps zero).
+pub(crate) fn cycle_rest(speed: DownloadSpeed, elapsed: Duration, pace_level: u32) -> Duration {
+    target_cycle(speed, pace_level).map_or(Duration::ZERO, |target| target.saturating_sub(elapsed))
+}
+
+pub(crate) fn apply_jitter(base: Duration, factor: f64) -> Duration {
+    if base.is_zero() || !factor.is_finite() || factor <= 0.0 {
+        return base;
+    }
+    let nanos = (base.as_nanos() as f64 * factor).round();
+    Duration::from_nanos(nanos.min(u64::MAX as f64) as u64)
+}
+
+fn sample_jitter_factor() -> f64 {
+    rand::thread_rng().gen_range(JITTER_MIN_FACTOR..=JITTER_MAX_FACTOR)
+}
+
+pub(crate) fn fallback_content_duration(bytes: u64) -> Duration {
+    if bytes == 0 || !FALLBACK_CONTENT_BYTES_PER_SEC.is_finite() || FALLBACK_CONTENT_BYTES_PER_SEC <= 0.0
     {
-        return default;
+        return Duration::ZERO;
     }
-    let to_ms = |secs: f64| -> u64 { (secs.min(COOLDOWN_MAX_SECS) * 1000.0).round() as u64 };
-    (to_ms(min_secs), to_ms(max_secs))
+    Duration::from_secs_f64(bytes as f64 / FALLBACK_CONTENT_BYTES_PER_SEC)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ThrottleConfig {
-    pub block_bytes: usize,
-    /// `0` disables the per-block pacing sleep (tests only).
-    pub max_bytes_per_sec: u64,
-    pub request_delay_min_ms: u64,
-    pub request_delay_max_ms: u64,
-    pub cooldown_min_ms: u64,
-    pub cooldown_max_ms: u64,
-}
-
-impl ThrottleConfig {
-    pub(crate) const fn production() -> Self {
-        Self {
-            block_bytes: BLOCK_BYTES,
-            max_bytes_per_sec: MAX_BYTES_PER_SEC,
-            request_delay_min_ms: REQUEST_DELAY_MIN_MS,
-            request_delay_max_ms: REQUEST_DELAY_MAX_MS,
-            cooldown_min_ms: COOLDOWN_MIN_MS,
-            cooldown_max_ms: COOLDOWN_MAX_MS,
-        }
-    }
-
-    /// No sleeps at all — used by integration tests that only check bytes.
-    #[cfg(test)]
-    pub(crate) const fn unlimited() -> Self {
-        Self {
-            block_bytes: BLOCK_BYTES,
-            max_bytes_per_sec: 0,
-            request_delay_min_ms: 0,
-            request_delay_max_ms: 0,
-            cooldown_min_ms: 0,
-            cooldown_max_ms: 0,
-        }
-    }
-
-    pub(crate) fn block_delay(&self, bytes: usize) -> Duration {
-        if self.max_bytes_per_sec == 0 || bytes == 0 {
-            return Duration::ZERO;
-        }
-        let nanos = (bytes as u128 * 1_000_000_000u128) / u128::from(self.max_bytes_per_sec);
-        Duration::from_nanos(nanos.min(u128::from(u64::MAX)) as u64)
-    }
-
-    fn pick_between(min_ms: u64, max_ms: u64) -> u64 {
-        let low = min_ms.min(max_ms);
-        let high = max_ms.max(min_ms);
-        if low == high {
-            low
-        } else {
-            rand::thread_rng().gen_range(low..=high)
-        }
-    }
-
-    pub(crate) fn request_delay_ms(&self) -> u64 {
-        Self::pick_between(self.request_delay_min_ms, self.request_delay_max_ms)
-    }
-
-    pub(crate) fn cooldown_ms(&self) -> u64 {
-        Self::pick_between(self.cooldown_min_ms, self.cooldown_max_ms)
-    }
-}
-
-/// Last media download finish time shared across commands (and testable with
-/// a fresh local instance). `remaining` returns how long the next episode
-/// must still wait; the first ever download waits nothing.
-pub(crate) struct CooldownTracker {
-    last_finished: Mutex<Option<Instant>>,
-}
-
-impl CooldownTracker {
-    pub(crate) fn new() -> Self {
-        Self {
-            last_finished: Mutex::new(None),
-        }
-    }
-
-    pub(crate) fn mark_finished(&self) {
-        self.mark_finished_at(Instant::now());
-    }
-
-    pub(crate) fn mark_finished_at(&self, at: Instant) {
-        *self
-            .last_finished
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(at);
-    }
-
-    pub(crate) fn remaining(&self, config: &ThrottleConfig, now: Instant) -> Duration {
-        let target_ms = config.cooldown_ms();
-        if target_ms == 0 {
-            return Duration::ZERO;
-        }
-        let last = *self
-            .last_finished
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let Some(last) = last else {
-            return Duration::ZERO;
-        };
-        let elapsed = now.saturating_duration_since(last);
-        Duration::from_millis(target_ms).saturating_sub(elapsed)
-    }
-}
-
-/// Per-download pacing state. `before_request` inserts the random gap between
-/// requests; `after_block` sleeps the rate cap for each written block.
+/// Per-download pacing state.
 pub(crate) struct MediaThrottle {
-    config: ThrottleConfig,
+    speed: DownloadSpeed,
     sleep: SleepFn,
-    requests_started: usize,
+    now: NowFn,
+    window_started: Option<Instant>,
+    window_content: Duration,
+    pace_level: u32,
 }
 
 impl MediaThrottle {
-    pub(crate) fn new(config: ThrottleConfig, sleep: SleepFn) -> Self {
+    pub(crate) fn new(speed: DownloadSpeed, sleep: SleepFn) -> Self {
+        Self::with_clock(speed, sleep, instant_now_fn())
+    }
+
+    pub(crate) fn with_clock(speed: DownloadSpeed, sleep: SleepFn, now: NowFn) -> Self {
+        let started = now();
         Self {
-            config,
+            speed,
             sleep,
-            requests_started: 0,
+            now,
+            window_started: Some(started),
+            window_content: Duration::ZERO,
+            pace_level: 0,
         }
     }
 
-    pub(crate) fn config(&self) -> &ThrottleConfig {
-        &self.config
+    pub(crate) fn speed(&self) -> DownloadSpeed {
+        self.speed
+    }
+
+    pub(crate) fn pace_level(&self) -> u32 {
+        self.pace_level
+    }
+
+    /// Called after a 429 response: lengthens future pacing cycles.
+    pub(crate) fn reduce_pace(&mut self) {
+        self.pace_level = (self.pace_level + 1).min(MAX_PACE_LEVEL);
     }
 
     pub(crate) async fn sleep(&self, duration: Duration) {
@@ -193,162 +128,178 @@ impl MediaThrottle {
         }
     }
 
-    /// Sleeps a random `request_delay_min_ms..=request_delay_max_ms` before
-    /// every request except the first one of this download.
-    pub(crate) async fn before_request(&mut self) {
-        if self.requests_started > 0 {
-            let delay_ms = self.config.request_delay_ms();
-            self.sleep(Duration::from_millis(delay_ms)).await;
+    /// Records one downloaded segment/chunk. `content` is the EXTINF duration
+    /// when known; otherwise the chunk bytes are converted with the fallback
+    /// bitrate. When the 60s window is full, rests for the remaining cycle time
+    /// (if positive) before opening the next window.
+    pub(crate) async fn after_content(&mut self, content: Option<Duration>, bytes: u64) {
+        if self.speed == DownloadSpeed::Fast && self.pace_level == 0 {
+            return;
         }
-        self.requests_started += 1;
-    }
-
-    /// Paces one written block: sleeps `bytes / max_bytes_per_sec`.
-    pub(crate) async fn after_block(&self, bytes: usize) {
-        let delay = self.config.block_delay(bytes);
-        self.sleep(delay).await;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn requests_started(&self) -> usize {
-        self.requests_started
+        let content = content
+            .filter(|duration| !duration.is_zero())
+            .unwrap_or_else(|| fallback_content_duration(bytes));
+        if content.is_zero() {
+            return;
+        }
+        let now = (self.now)();
+        let started = *self.window_started.get_or_insert(now);
+        self.window_content = self.window_content.saturating_add(content);
+        if self.window_content < CONTENT_WINDOW {
+            return;
+        }
+        let elapsed = now.saturating_duration_since(started);
+        let rest = cycle_rest(self.speed, elapsed, self.pace_level);
+        if !rest.is_zero() {
+            let jittered = apply_jitter(rest, sample_jitter_factor());
+            self.sleep(jittered).await;
+        }
+        self.window_started = Some((self.now)());
+        self.window_content = Duration::ZERO;
     }
 }
 
 #[cfg(test)]
-mod tests {
+mod speed_pacing_tests {
     use super::*;
+    use std::sync::Mutex;
 
-    fn recording_sleep() -> (SleepFn, Arc<Mutex<Vec<Duration>>>) {
+    #[test]
+    fn default_speed_is_medium_and_cycle_targets_match_k() {
+        assert_eq!(DownloadSpeed::default(), DownloadSpeed::Medium);
+        assert_eq!(
+            target_cycle(DownloadSpeed::Slow, 0),
+            Some(Duration::from_millis(7_500))
+        );
+        assert_eq!(
+            target_cycle(DownloadSpeed::Medium, 0),
+            Some(Duration::from_millis(5_000))
+        );
+        assert_eq!(target_cycle(DownloadSpeed::Fast, 0), None);
+        assert_eq!(
+            cycle_rest(DownloadSpeed::Slow, Duration::from_secs(1), 0),
+            Duration::from_millis(6_500)
+        );
+        assert_eq!(
+            cycle_rest(DownloadSpeed::Medium, Duration::from_secs(6), 0),
+            Duration::ZERO,
+            "actual transfer slower than target must sleep 0"
+        );
+        assert_eq!(
+            cycle_rest(DownloadSpeed::Fast, Duration::ZERO, 0),
+            Duration::ZERO
+        );
+        assert_eq!(
+            target_cycle(DownloadSpeed::Medium, 1),
+            Some(Duration::from_millis(7_500))
+        );
+        assert_eq!(
+            target_cycle(DownloadSpeed::Fast, 1),
+            Some(Duration::from_secs(1))
+        );
+    }
+
+    #[test]
+    fn jitter_bounds_scale_the_rest() {
+        assert_eq!(
+            apply_jitter(Duration::from_secs(4), JITTER_MIN_FACTOR),
+            Duration::from_millis(3_400)
+        );
+        assert_eq!(
+            apply_jitter(Duration::from_secs(4), JITTER_MAX_FACTOR),
+            Duration::from_millis(4_600)
+        );
+        for _ in 0..100 {
+            let factor = sample_jitter_factor();
+            assert!((JITTER_MIN_FACTOR..=JITTER_MAX_FACTOR).contains(&factor));
+        }
+    }
+
+    fn fake_clock_throttle(
+        speed: DownloadSpeed,
+    ) -> (MediaThrottle, Arc<Mutex<Vec<Duration>>>, Arc<Mutex<Instant>>) {
+        let clock = Arc::new(Mutex::new(Instant::now()));
         let recorded = Arc::new(Mutex::new(Vec::new()));
-        let sink = Arc::clone(&recorded);
+        let now_clock = Arc::clone(&clock);
+        let now: NowFn = Arc::new(move || *now_clock.lock().unwrap());
+        let sleep_clock = Arc::clone(&clock);
+        let sleep_sink = Arc::clone(&recorded);
         let sleep: SleepFn = Arc::new(move |duration| {
-            sink.lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .push(duration);
+            sleep_sink.lock().unwrap().push(duration);
+            *sleep_clock.lock().unwrap() += duration;
             Box::pin(async {})
         });
-        (sleep, recorded)
+        (
+            MediaThrottle::with_clock(speed, sleep, now),
+            recorded,
+            clock,
+        )
     }
 
-    #[test]
-    fn production_defaults_match_the_documented_limits() {
-        let config = ThrottleConfig::production();
-        assert_eq!(config.block_bytes, 64 * 1024);
-        assert_eq!(config.max_bytes_per_sec, 1_500_000);
-        assert_eq!(config.request_delay_min_ms, 150);
-        assert_eq!(config.request_delay_max_ms, 400);
-        assert_eq!(config.cooldown_min_ms, 20_000);
-        assert_eq!(config.cooldown_max_ms, 40_000);
-    }
-
-    #[test]
-    fn block_delay_caps_rate_at_one_point_five_megabytes_per_second() {
-        let config = ThrottleConfig::production();
-        let delay = config.block_delay(64 * 1024);
-        // 65536 / 1_500_000 = 0.04369 s
-        assert!(delay >= Duration::from_millis(43));
-        assert!(delay <= Duration::from_millis(44));
-        let total: Duration = (0..20).map(|_| config.block_delay(64 * 1024)).sum();
-        assert!(total >= Duration::from_millis(870));
-        assert_eq!(
-            ThrottleConfig::unlimited().block_delay(64 * 1024),
-            Duration::ZERO
-        );
-        assert_eq!(config.block_delay(0), Duration::ZERO);
-    }
-
-    #[test]
-    fn request_delay_and_cooldown_stay_inside_their_ranges() {
-        let config = ThrottleConfig {
-            request_delay_min_ms: 150,
-            request_delay_max_ms: 400,
-            cooldown_min_ms: 20_000,
-            cooldown_max_ms: 40_000,
-            ..ThrottleConfig::unlimited()
-        };
-        for _ in 0..100 {
-            let request = config.request_delay_ms();
-            assert!((150..=400).contains(&request));
-            let cooldown = config.cooldown_ms();
-            assert!((20_000..=40_000).contains(&cooldown));
+    #[tokio::test]
+    async fn medium_sleeps_after_sixty_seconds_of_content_with_jitter() {
+        let (mut throttle, recorded, _clock) = fake_clock_throttle(DownloadSpeed::Medium);
+        for _ in 0..14 {
+            throttle
+                .after_content(Some(Duration::from_secs(4)), 0)
+                .await;
         }
-        let fixed = ThrottleConfig {
-            request_delay_min_ms: 150,
-            request_delay_max_ms: 150,
-            cooldown_min_ms: 20_000,
-            cooldown_max_ms: 20_000,
-            ..ThrottleConfig::unlimited()
-        };
-        assert_eq!(fixed.request_delay_ms(), 150);
-        assert_eq!(fixed.cooldown_ms(), 20_000);
-        let unlimited = ThrottleConfig::unlimited();
-        assert_eq!(unlimited.request_delay_ms(), 0);
-        assert_eq!(unlimited.cooldown_ms(), 0);
-    }
-
-    #[test]
-    fn cooldown_remaining_is_zero_for_first_download_then_counts_down_to_zero() {
-        let config = ThrottleConfig {
-            cooldown_min_ms: 20_000,
-            cooldown_max_ms: 20_000,
-            ..ThrottleConfig::unlimited()
-        };
-        let tracker = CooldownTracker::new();
-        let now = Instant::now();
-        assert_eq!(tracker.remaining(&config, now), Duration::ZERO);
-        tracker.mark_finished_at(now);
-        assert_eq!(
-            tracker.remaining(&config, now),
-            Duration::from_millis(20_000)
-        );
-        assert_eq!(
-            tracker.remaining(&config, now + Duration::from_millis(5_000)),
-            Duration::from_millis(15_000)
-        );
-        assert_eq!(
-            tracker.remaining(&config, now + Duration::from_millis(20_000)),
-            Duration::ZERO
-        );
-        assert_eq!(
-            tracker.remaining(&config, now + Duration::from_millis(60_000)),
-            Duration::ZERO
-        );
-        let off = ThrottleConfig::unlimited();
-        assert_eq!(tracker.remaining(&off, now), Duration::ZERO);
+        assert!(recorded.lock().unwrap().is_empty(), "window not full yet");
+        throttle
+            .after_content(Some(Duration::from_secs(4)), 0)
+            .await;
+        let sleeps = recorded.lock().unwrap().clone();
+        assert_eq!(sleeps.len(), 1);
+        assert!(sleeps[0] >= Duration::from_millis(4_250));
+        assert!(sleeps[0] <= Duration::from_millis(5_750));
     }
 
     #[tokio::test]
-    async fn before_request_skips_first_request_and_delays_every_later_one() {
-        let (sleep, recorded) = recording_sleep();
-        let config = ThrottleConfig {
-            request_delay_min_ms: 150,
-            request_delay_max_ms: 150,
-            ..ThrottleConfig::unlimited()
-        };
-        let mut throttle = MediaThrottle::new(config, sleep);
-        throttle.before_request().await;
+    async fn slow_is_slower_than_medium_and_fast_never_sleeps() {
+        let (mut slow, slow_recorded, _clock) = fake_clock_throttle(DownloadSpeed::Slow);
+        slow.after_content(Some(Duration::from_secs(60)), 0).await;
+        let slow_sleep = slow_recorded.lock().unwrap()[0];
+        assert!(slow_sleep >= Duration::from_millis(6_375));
+        assert!(slow_sleep <= Duration::from_millis(8_625));
+
+        let (mut fast, fast_recorded, _clock) = fake_clock_throttle(DownloadSpeed::Fast);
+        fast.after_content(Some(Duration::from_secs(600)), 0).await;
+        assert!(fast_recorded.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn no_sleep_when_transfer_was_already_slower_than_target() {
+        let (mut throttle, recorded, clock) = fake_clock_throttle(DownloadSpeed::Medium);
+        *clock.lock().unwrap() += Duration::from_secs(10);
+        throttle
+            .after_content(Some(Duration::from_secs(60)), 0)
+            .await;
         assert!(recorded.lock().unwrap().is_empty());
-        throttle.before_request().await;
-        throttle.before_request().await;
-        let sleeps = recorded.lock().unwrap().clone();
-        assert_eq!(
-            sleeps,
-            vec![Duration::from_millis(150), Duration::from_millis(150)]
-        );
-        assert_eq!(throttle.requests_started(), 3);
     }
 
     #[tokio::test]
-    async fn after_block_sleeps_the_rate_cap_per_block() {
-        let (sleep, recorded) = recording_sleep();
-        let throttle = MediaThrottle::new(ThrottleConfig::production(), sleep);
-        throttle.after_block(64 * 1024).await;
-        throttle.after_block(32 * 1024).await;
-        let sleeps = recorded.lock().unwrap().clone();
-        assert_eq!(sleeps.len(), 2);
-        let total: Duration = sleeps.iter().copied().sum();
-        assert!(total >= Duration::from_millis(65));
-        assert!(total <= Duration::from_millis(66));
+    async fn bytes_fallback_paces_when_content_duration_is_unknown() {
+        let (mut throttle, recorded, _clock) = fake_clock_throttle(DownloadSpeed::Medium);
+        // 15 MB at the 500 KB/s fallback rate == 30s; 30 MB == 60s.
+        let bytes = (FALLBACK_CONTENT_BYTES_PER_SEC as u64) * 60;
+        throttle.after_content(None, bytes).await;
+        assert_eq!(recorded.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn rate_limit_reduce_pace_lengthens_the_cycle() {
+        let (mut throttle, recorded, _clock) = fake_clock_throttle(DownloadSpeed::Medium);
+        throttle.reduce_pace();
+        assert_eq!(throttle.pace_level(), 1);
+        assert_eq!(
+            target_cycle(DownloadSpeed::Medium, throttle.pace_level()),
+            Some(Duration::from_millis(7_500))
+        );
+        throttle
+            .after_content(Some(Duration::from_secs(60)), 0)
+            .await;
+        let sleep = recorded.lock().unwrap()[0];
+        assert!(sleep >= Duration::from_millis(6_375));
+        assert!(sleep <= Duration::from_millis(8_625));
     }
 }

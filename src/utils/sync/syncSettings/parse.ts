@@ -1,11 +1,11 @@
 import {
   HHPANDA_PREFERENCES_KEY,
   LANGUAGE_KEY,
-  MEDIA_DOWNLOAD_COOLDOWN_KEY,
+  MEDIA_DOWNLOAD_SPEED_KEY,
   ROOT_FOLDERS_KEY,
 } from "../../storageKeys";
 import { parseHhpandaPreferencesValue } from "../../hhpandaPreferences";
-import { parseMediaDownloadCooldownValue } from "../../mediaDownloadCooldown";
+import { parseMediaDownloadSpeedValue } from "../../mediaDownloadSpeed";
 import { RESUME_PLAYBACK_KEY } from "../../displaySettings";
 import { METADATA_FETCH_STORAGE_KEY } from "../../metadata/settings";
 import { THEME_STORAGE_KEY } from "../../themeKeys";
@@ -143,8 +143,8 @@ export function classifySettingValue(
     return parseHhpandaPreferencesValue(value) === null ? "invalid" : "live";
   }
 
-  if (key === MEDIA_DOWNLOAD_COOLDOWN_KEY) {
-    return parseMediaDownloadCooldownValue(value) === null ? "invalid" : "live";
+  if (key === MEDIA_DOWNLOAD_SPEED_KEY) {
+    return parseMediaDownloadSpeedValue(value) === null ? "invalid" : "live";
   }
 
   for (const entry of WATCH_BAR_MEDIA_ENTRIES) {

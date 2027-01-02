@@ -17,10 +17,7 @@ mod tests;
 
 #[cfg(test)]
 #[allow(unused_imports)]
-pub(crate) use engine::wait_cooldown;
-#[cfg(test)]
-#[allow(unused_imports)]
-pub(crate) use throttle::{CooldownTracker, MediaThrottle, SleepFn, ThrottleConfig};
+pub(crate) use throttle::{MediaThrottle, SleepFn};
 
 #[allow(unused_imports)]
 pub use commands::{

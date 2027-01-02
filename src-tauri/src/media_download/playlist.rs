@@ -15,9 +15,11 @@ pub(crate) struct HlsKey {
     pub iv: Option<[u8; 16]>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct HlsPlan {
     pub segments: Vec<String>,
+    /// EXTINF duration (seconds) aligned with `segments`; `0.0` when absent.
+    pub segment_durations_secs: Vec<f64>,
     pub key: Option<HlsKey>,
     pub map: Option<String>,
     pub media_sequence: u64,
@@ -127,10 +129,12 @@ pub(crate) fn parse_hls_playlist(
     let base = Url::parse(base_url).map_err(|_| unsupported("invalid playlist URL"))?;
     let mut plan = HlsPlan {
         segments: Vec::new(),
+        segment_durations_secs: Vec::new(),
         key: None,
         map: None,
         media_sequence: 0,
     };
+    let mut pending_duration_secs = 0.0f64;
     for raw_line in text.lines() {
         let line = raw_line.trim();
         if line.is_empty() {
@@ -141,6 +145,13 @@ pub(crate) fn parse_hls_playlist(
                 .trim()
                 .parse::<u64>()
                 .map_err(|_| unsupported("invalid EXT-X-MEDIA-SEQUENCE"))?;
+        } else if let Some(rest) = line.strip_prefix("#EXTINF:") {
+            pending_duration_secs = rest
+                .split(',')
+                .next()
+                .and_then(|value| value.trim().parse::<f64>().ok())
+                .filter(|value| value.is_finite() && *value > 0.0)
+                .unwrap_or(0.0);
         } else if line.starts_with("#EXT-X-BYTERANGE") {
             return Err(unsupported("EXT-X-BYTERANGE playlists are not supported"));
         } else if let Some(rest) = line.strip_prefix("#EXT-X-MAP:") {
@@ -199,6 +210,8 @@ pub(crate) fn parse_hls_playlist(
             continue;
         } else {
             plan.segments.push(resolve_reference(&base, line)?);
+            plan.segment_durations_secs.push(pending_duration_secs);
+            pending_duration_secs = 0.0;
         }
     }
     if plan.segments.is_empty() {
@@ -308,6 +321,7 @@ mod tests {
                 "http://127.0.0.1:4567/stream/cap/v1/sid/seg/1",
             ]
         );
+        assert_eq!(plan.segment_durations_secs, vec![4.0, 4.0]);
         assert!(plan.key.is_none());
         assert!(plan.map.is_none());
         assert!(!plan.is_fmp4());

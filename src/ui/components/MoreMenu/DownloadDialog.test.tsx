@@ -198,24 +198,6 @@ describe("DownloadDialog progress (streaming download)", () => {
     expect(screen.queryByText(/%/)).toBeNull();
   });
 
-  it("shows the cooldown message with the remaining seconds instead of a progress bar", () => {
-    render(
-      <DownloadDialog
-        {...progressProps({
-          downloadProgress: {
-            downloaded: 0,
-            stage: "cooldown",
-            paused: false,
-            cooldownRemainingSecs: 25,
-          },
-        })}
-      />,
-    );
-
-    expect(screen.getByText("menu.download_cooldown")).toBeInTheDocument();
-    expect(screen.queryByText("0%")).toBeNull();
-  });
-
   it("shows the verifying stage instead of the percent", () => {
     render(
       <DownloadDialog

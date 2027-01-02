@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { UploadChunkDropdown } from "./UploadChunkDropdown";
 import { UploadConflictDropdown } from "./UploadConflictDropdown";
 import { UploadFabBehaviorDropdown } from "./UploadFabBehaviorDropdown";
-import { MediaDownloadCooldownSection } from "./MediaDownloadCooldownSection";
+import { MediaDownloadSpeedSection } from "./MediaDownloadSpeedSection";
 import { SportsRecordingsFolderRow } from "../../components/SportsRecordingsFolderRow";
 import {
   SETTINGS_GROUP_CLASS,
@@ -263,7 +263,7 @@ export function UploadSettingsSection() {
       </div>
 
       {/* Hidden together with the HHPanda/STP gate; the stored preference stays. */}
-      <MediaDownloadCooldownSection />
+      <MediaDownloadSpeedSection />
     </div>
   );
 }

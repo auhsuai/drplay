@@ -4,32 +4,24 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
 
 use tauri::ipc::Channel;
 
 use super::engine::{
-    download_hls, download_hls_with_recovery, download_hx, download_parts, download_subtitle_vtt,
-    media_http_client, wait_cooldown, DownloadCtx, DownloadOutcome, HlsRecovery,
+    download_hls_with_recovery, download_hx, download_parts, download_subtitle_vtt,
+    media_http_client, DownloadCtx, DownloadOutcome, HlsRecovery,
 };
 use super::source3::{default_source3_file_base, source3_recovery_retryable};
-use super::throttle::{
-    cooldown_range_ms, tokio_sleep_fn, CooldownTracker, MediaThrottle, ThrottleConfig,
-};
+use super::throttle::{tokio_sleep_fn, MediaThrottle};
 use super::types::{
-    HhpandaDownloadCandidate, HhpandaDownloadRequest, MediaDownloadCooldown, MediaDownloadError,
+    DownloadSpeed, HhpandaDownloadCandidate, HhpandaDownloadRequest, MediaDownloadError,
     MediaDownloadProgress, MediaDownloadResult, Source3DownloadRequest, StpDownloadRequest,
 };
 use crate::file_download;
 
 const KNOWN_MEDIA_EXTENSIONS: [&str; 5] = ["mp4", "ts", "mkv", "m4v", "webm"];
 
-static COOLDOWN: OnceLock<CooldownTracker> = OnceLock::new();
 static MEDIA_ACTIVE: AtomicBool = AtomicBool::new(false);
-
-fn cooldown() -> &'static CooldownTracker {
-    COOLDOWN.get_or_init(CooldownTracker::new)
-}
 
 /// Drops the global single-download flag when the command ends.
 #[derive(Debug)]
@@ -122,31 +114,6 @@ where
     ))
 }
 
-/// Marks the shared cooldown when a download actually started (armed after the
-/// pre-download cooldown finished, so cancelling during the rest does not
-/// extend the rest).
-struct CooldownFinishGuard {
-    active: bool,
-}
-
-impl CooldownFinishGuard {
-    fn new() -> Self {
-        Self { active: false }
-    }
-
-    fn arm(&mut self) {
-        self.active = true;
-    }
-}
-
-impl Drop for CooldownFinishGuard {
-    fn drop(&mut self) {
-        if self.active {
-            cooldown().mark_finished();
-        }
-    }
-}
-
 enum MediaSource {
     Hhpanda {
         candidates: Vec<HhpandaDownloadCandidate>,
@@ -173,7 +140,6 @@ enum OpenSession {
         resolved: crate::sieutamphim::StpResolveResult,
     },
     Source3 {
-        episode_id: String,
         url: String,
         subtitle_url: Option<String>,
     },
@@ -205,7 +171,6 @@ async fn open_source3_episode_session(
         .await
         .map_err(MediaDownloadError::media_unavailable)?;
     Ok(OpenSession::Source3 {
-        episode_id: episode_id.to_string(),
         url: handle.url,
         subtitle_url: handle.subtitle_url,
     })
@@ -278,36 +243,52 @@ async fn open_session(
     }
 }
 
-fn close_session(app: &tauri::AppHandle, session: &OpenSession) {
-    match session {
-        OpenSession::Hhpanda { url, .. } => {
-            let result = crate::stream_proxy::video_source_1_close_stream(app.clone(), url.clone());
-            if let Err(error) = result {
-                let clean = crate::log_redaction::redact_text(&error);
-                log::warn!("[media_download] close relay session failed: {clean}");
-            }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SessionKind {
+    Hhpanda,
+    Stp,
+    Source3,
+}
+
+fn close_session_by_kind(app: &tauri::AppHandle, kind: SessionKind, url: &str) {
+    let result = match kind {
+        SessionKind::Hhpanda => {
+            crate::stream_proxy::video_source_1_close_stream(app.clone(), url.to_string())
         }
-        OpenSession::Stp { url, .. } => {
-            let result = crate::stream_proxy::video_source_2_close_stream(app.clone(), url.clone());
-            if let Err(error) = result {
-                let clean = crate::log_redaction::redact_text(&error);
-                log::warn!("[media_download] close relay session failed: {clean}");
-            }
+        SessionKind::Stp => {
+            crate::stream_proxy::video_source_2_close_stream(app.clone(), url.to_string())
         }
-        OpenSession::Source3 { url, .. } => close_source3_session(app, url),
+        SessionKind::Source3 => {
+            close_source3_session(app, url);
+            return;
+        }
+    };
+    if let Err(error) = result {
+        let clean = crate::log_redaction::redact_text(&error);
+        log::warn!("[media_download] close relay session failed: {clean}");
     }
 }
 
-/// Re-opens the source3 relay session from the registry when a segment/token
-/// failure says the current session is dead, closing the old session first.
-struct Source3SessionRecovery<'a> {
+fn close_session(app: &tauri::AppHandle, session: &OpenSession) {
+    match session {
+        OpenSession::Hhpanda { url, .. } => close_session_by_kind(app, SessionKind::Hhpanda, url),
+        OpenSession::Stp { url, .. } => close_session_by_kind(app, SessionKind::Stp, url),
+        OpenSession::Source3 { url, .. } => close_session_by_kind(app, SessionKind::Source3, url),
+    }
+}
+
+/// Re-opens the relay session when a segment/token failure says the current
+/// session is dead, closing the old session first. Source 3 refreshes on
+/// session/token failures; existing HLS sources only re-resolve once on 403.
+struct SessionRecovery<'a> {
     app: &'a tauri::AppHandle,
-    episode_id: String,
+    source: &'a MediaSource,
+    kind: SessionKind,
     url: String,
     subtitle_url: Option<String>,
 }
 
-impl Source3SessionRecovery<'_> {
+impl SessionRecovery<'_> {
     fn session_url(&self) -> &str {
         &self.url
     }
@@ -317,28 +298,31 @@ impl Source3SessionRecovery<'_> {
     }
 }
 
-impl HlsRecovery for Source3SessionRecovery<'_> {
+impl HlsRecovery for SessionRecovery<'_> {
     fn should_retry(&self, error: &MediaDownloadError) -> bool {
-        source3_recovery_retryable(error)
+        match self.kind {
+            SessionKind::Source3 => source3_recovery_retryable(error),
+            SessionKind::Hhpanda | SessionKind::Stp => error.status == Some(403),
+        }
     }
 
     fn recover<'a>(
         &'a mut self,
     ) -> Pin<Box<dyn Future<Output = Result<String, MediaDownloadError>> + Send + 'a>> {
         Box::pin(async move {
-            close_source3_session(self.app, &self.url);
-            let refreshed = open_source3_episode_session(self.app, &self.episode_id).await?;
-            let OpenSession::Source3 {
-                url, subtitle_url, ..
-            } = refreshed
-            else {
-                return Err(MediaDownloadError::media_unavailable(
-                    "unexpected source3 session type",
-                ));
+            close_session_by_kind(self.app, self.kind, &self.url);
+            let refreshed = open_session(self.app, self.source).await?;
+            let (kind, url, subtitle_url) = match refreshed {
+                OpenSession::Hhpanda { url, .. } => (SessionKind::Hhpanda, url, None),
+                OpenSession::Stp { url, .. } => (SessionKind::Stp, url, None),
+                OpenSession::Source3 { url, subtitle_url } => {
+                    (SessionKind::Source3, url, subtitle_url)
+                }
             };
+            self.kind = kind;
             self.url = url.clone();
             self.subtitle_url = subtitle_url;
-            log::info!("[media_download] video-source-3 relay session refreshed");
+            log::info!("[media_download] relay session refreshed");
             Ok(url)
         })
     }
@@ -376,13 +360,15 @@ fn resolve_source3_dest_base(
 async fn run_engine(
     ctx: &mut DownloadCtx,
     session: &OpenSession,
+    recovery: Option<&mut dyn HlsRecovery>,
 ) -> Result<DownloadOutcome, MediaDownloadError> {
+    let mut recovery = recovery;
     match session {
         OpenSession::Hhpanda { url, resolved } => {
             if resolved.engine == "parts" {
                 download_parts(ctx, url, resolved.parts.len()).await
             } else {
-                download_hls(ctx, url).await
+                download_hls_with_recovery(ctx, url, recovery.take()).await
             }
         }
         OpenSession::Stp { url, resolved } => match resolved.engine.as_str() {
@@ -392,12 +378,14 @@ async fn run_engine(
                 })?;
                 download_hx(ctx, url, size, resolved.chunk_size).await
             }
-            "kp" => download_hls(ctx, url).await,
+            "kp" => download_hls_with_recovery(ctx, url, recovery.take()).await,
             other => Err(MediaDownloadError::unsupported(format!(
                 "unsupported engine {other:?}"
             ))),
         },
-        OpenSession::Source3 { url, .. } => download_hls(ctx, url).await,
+        OpenSession::Source3 { url, .. } => {
+            download_hls_with_recovery(ctx, url, recovery.take()).await
+        }
     }
 }
 
@@ -407,7 +395,7 @@ async fn execute_media(
     dest_path: String,
     channel: &Channel<MediaDownloadProgress>,
     source: MediaSource,
-    cooldown_config: Option<MediaDownloadCooldown>,
+    speed: DownloadSpeed,
 ) -> Result<MediaDownloadResult, MediaDownloadError> {
     let _active = try_acquire_active(&MEDIA_ACTIVE)?;
     let control = file_download::try_register(&download_id).ok_or_else(|| {
@@ -428,37 +416,13 @@ async fn execute_media(
             }
             _ => validate_dest_base(&dest_path)?,
         };
-        // Only the inter-episode cooldown is configurable: the linear
-        // single-request download, per-request delay and rate cap stay on.
-        let (cooldown_min_ms, cooldown_max_ms) = cooldown_range_ms(cooldown_config);
-        let throttle = MediaThrottle::new(
-            ThrottleConfig {
-                cooldown_min_ms,
-                cooldown_max_ms,
-                ..ThrottleConfig::production()
-            },
-            tokio_sleep_fn(),
-        );
+        let throttle = MediaThrottle::new(speed, tokio_sleep_fn());
         let client = media_http_client()?;
         let channel_for_progress = channel.clone();
-        let mut on_progress: Box<dyn FnMut(MediaDownloadProgress) + Send> =
+        let on_progress: Box<dyn FnMut(MediaDownloadProgress) + Send> =
             Box::new(move |event| {
                 let _ = channel_for_progress.send(event);
             });
-
-        // Cooldown before any upstream request (resolve included); cancelable
-        // through the shared `cancel_file_download` command.
-        wait_cooldown(
-            &download_id,
-            &control,
-            &throttle,
-            cooldown(),
-            &mut *on_progress,
-        )
-        .await?;
-
-        let mut cooldown_guard = CooldownFinishGuard::new();
-        cooldown_guard.arm();
 
         let session = open_session(app, &source).await?;
         let mut ctx = DownloadCtx::new(
@@ -470,31 +434,39 @@ async fn execute_media(
             on_progress,
         );
         let mut recovery = match &session {
-            OpenSession::Source3 {
-                episode_id,
-                url,
-                subtitle_url,
-            } => Some(Source3SessionRecovery {
+            OpenSession::Hhpanda { url, resolved } if resolved.engine != "parts" => {
+                Some(SessionRecovery {
+                    app,
+                    source: &source,
+                    kind: SessionKind::Hhpanda,
+                    url: url.clone(),
+                    subtitle_url: None,
+                })
+            }
+            OpenSession::Stp { url, resolved } if resolved.engine == "kp" => Some(SessionRecovery {
                 app,
-                episode_id: episode_id.clone(),
+                source: &source,
+                kind: SessionKind::Stp,
+                url: url.clone(),
+                subtitle_url: None,
+            }),
+            OpenSession::Source3 { url, subtitle_url } => Some(SessionRecovery {
+                app,
+                source: &source,
+                kind: SessionKind::Source3,
                 url: url.clone(),
                 subtitle_url: subtitle_url.clone(),
             }),
             _ => None,
         };
-        let result = match &session {
-            OpenSession::Source3 { url, .. } => {
-                download_hls_with_recovery(
-                    &mut ctx,
-                    url,
-                    recovery
-                        .as_mut()
-                        .map(|hook| hook as &mut dyn HlsRecovery),
-                )
-                .await
-            }
-            _ => run_engine(&mut ctx, &session).await,
-        };
+        let result = run_engine(
+            &mut ctx,
+            &session,
+            recovery
+                .as_mut()
+                .map(|hook| hook as &mut dyn HlsRecovery),
+        )
+        .await;
         let result = match result {
             Ok(outcome) => {
                 let subtitle_url = recovery
@@ -515,7 +487,7 @@ async fn execute_media(
             Err(error) => Err(error),
         };
         if let Some(hook) = recovery.as_ref() {
-            close_source3_session(app, hook.session_url());
+            close_session_by_kind(app, hook.kind, hook.session_url());
         } else {
             close_session(app, &session);
         }
@@ -531,12 +503,22 @@ async fn execute_media(
     })
 }
 
+fn log_command_failure(label: &str, speed: DownloadSpeed, error: &MediaDownloadError) {
+    let detail = crate::log_redaction::redact_text(&error.detail);
+    log::warn!(
+        "[media_download] {label} download failed: code={} speed={} detail={detail}",
+        error.code,
+        speed.as_str()
+    );
+}
+
 #[tauri::command]
 pub async fn video_source_1_download_media(
     app: tauri::AppHandle,
     request: HhpandaDownloadRequest,
     on_progress: Channel<MediaDownloadProgress>,
 ) -> Result<MediaDownloadResult, String> {
+    let speed = request.speed;
     let result = execute_media(
         &app,
         request.download_id,
@@ -545,11 +527,11 @@ pub async fn video_source_1_download_media(
         MediaSource::Hhpanda {
             candidates: request.candidates,
         },
-        request.cooldown,
+        speed,
     )
     .await;
     result.map_err(|error| {
-        log::warn!("[media_download] hhpanda download failed: {error}");
+        log_command_failure("hhpanda", speed, &error);
         error.to_wire()
     })
 }
@@ -560,6 +542,7 @@ pub async fn video_source_2_download_media(
     request: StpDownloadRequest,
     on_progress: Channel<MediaDownloadProgress>,
 ) -> Result<MediaDownloadResult, String> {
+    let speed = request.speed;
     let result = execute_media(
         &app,
         request.download_id,
@@ -571,11 +554,11 @@ pub async fn video_source_2_download_media(
             server: request.server,
             quality: request.quality,
         },
-        request.cooldown,
+        speed,
     )
     .await;
     result.map_err(|error| {
-        log::warn!("[media_download] video-source-2 download failed: {error}");
+        log_command_failure("video-source-2", speed, &error);
         error.to_wire()
     })
 }
@@ -586,6 +569,7 @@ pub async fn video_source_3_download_media(
     request: Source3DownloadRequest,
     on_progress: Channel<MediaDownloadProgress>,
 ) -> Result<MediaDownloadResult, String> {
+    let speed = request.speed;
     let result = execute_media(
         &app,
         request.download_id,
@@ -595,11 +579,11 @@ pub async fn video_source_3_download_media(
             episode_id: request.episode_id,
             show_title: request.show_title,
         },
-        request.cooldown,
+        speed,
     )
     .await;
     result.map_err(|error| {
-        log::warn!("[media_download] video-source-3 download failed: {error}");
+        log_command_failure("video-source-3", speed, &error);
         error.to_wire()
     })
 }

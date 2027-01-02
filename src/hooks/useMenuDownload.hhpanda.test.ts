@@ -9,9 +9,9 @@ import { buildHhpandaDownloadCandidates } from "../utils/hhpandaPlayback";
 import {
   HHPANDA_GATE_ENABLED_KEY,
   HHPANDA_PREFERENCES_KEY,
-  MEDIA_DOWNLOAD_COOLDOWN_KEY,
+  MEDIA_DOWNLOAD_SPEED_KEY,
 } from "../utils/storageKeys";
-import { setMediaDownloadCooldown } from "../utils/mediaDownloadCooldown";
+import { setMediaDownloadSpeed } from "../utils/mediaDownloadSpeed";
 import {
   mockedInvoke,
   mockedGetValidToken,
@@ -431,18 +431,6 @@ describe("useMenuDownload SieuTamPhim episode flow", () => {
       stage: "downloading",
     });
 
-    act(() => {
-      channel.onmessage({
-        stage: "cooldown",
-        downloadId: request.downloadId as string,
-        remainingSecs: 25,
-      });
-    });
-    expect(result.current.downloadProgress).toMatchObject({
-      stage: "cooldown",
-      cooldownRemainingSecs: 25,
-    });
-
     await act(async () => {
       await result.current.pauseDownload();
     });
@@ -478,59 +466,39 @@ describe("useMenuDownload SieuTamPhim episode flow", () => {
   });
 });
 
-describe("useMenuDownload media download cooldown payload", () => {
-  it("sends the explicit random 20–40s range by default for both sources", async () => {
+describe("useMenuDownload media download speed payload", () => {
+  it("sends medium by default for both sources and never sends legacy cooldown", async () => {
     await runDownload(hhpandaTrack());
-    expect(
-      mediaStartCall("video_source_1_download_media").request.cooldown,
-    ).toEqual({
-      minSecs: 20,
-      maxSecs: 40,
-    });
+    const hhpanda = mediaStartCall("video_source_1_download_media").request;
+    expect(hhpanda.speed).toBe("medium");
+    expect(hhpanda.cooldown).toBeUndefined();
 
     mockedInvoke.mockClear();
     await runDownload(stpTrack());
-    expect(
-      mediaStartCall("video_source_2_download_media").request.cooldown,
-    ).toEqual({ minSecs: 20, maxSecs: 40 });
+    const stp = mediaStartCall("video_source_2_download_media").request;
+    expect(stp.speed).toBe("medium");
+    expect(stp.cooldown).toBeUndefined();
   });
 
-  it("sends a fixed custom delay and a decimal range from storage", async () => {
+  it("sends slow/fast from storage", async () => {
     localStorage.setItem(
-      MEDIA_DOWNLOAD_COOLDOWN_KEY,
-      JSON.stringify({ mode: "custom", minSecs: 20.5, maxSecs: 20.5 }),
+      MEDIA_DOWNLOAD_SPEED_KEY,
+      JSON.stringify({ speed: "slow" }),
     );
     await runDownload(hhpandaTrack());
-    expect(
-      mediaStartCall("video_source_1_download_media").request.cooldown,
-    ).toEqual({
-      minSecs: 20.5,
-      maxSecs: 20.5,
-    });
+    expect(mediaStartCall("video_source_1_download_media").request.speed).toBe(
+      "slow",
+    );
 
     localStorage.setItem(
-      MEDIA_DOWNLOAD_COOLDOWN_KEY,
-      JSON.stringify({ mode: "custom", minSecs: 12.5, maxSecs: 30.5 }),
+      MEDIA_DOWNLOAD_SPEED_KEY,
+      JSON.stringify({ speed: "fast" }),
     );
     mockedInvoke.mockClear();
     await runDownload(stpTrack());
-    expect(
-      mediaStartCall("video_source_2_download_media").request.cooldown,
-    ).toEqual({ minSecs: 12.5, maxSecs: 30.5 });
-  });
-
-  it("sends 0/0 for the off mode while still starting the command", async () => {
-    localStorage.setItem(
-      MEDIA_DOWNLOAD_COOLDOWN_KEY,
-      JSON.stringify({ mode: "off" }),
+    expect(mediaStartCall("video_source_2_download_media").request.speed).toBe(
+      "fast",
     );
-    await runDownload(hhpandaTrack());
-    expect(
-      mediaStartCall("video_source_1_download_media").request.cooldown,
-    ).toEqual({
-      minSecs: 0,
-      maxSecs: 0,
-    });
   });
 
   it("follows a reactive setting change between two downloads without remounting", async () => {
@@ -549,28 +517,18 @@ describe("useMenuDownload media download cooldown payload", () => {
     };
 
     await start();
-    expect(
-      mediaStartCall("video_source_1_download_media").request.cooldown,
-    ).toEqual({
-      minSecs: 20,
-      maxSecs: 40,
-    });
+    expect(mediaStartCall("video_source_1_download_media").request.speed).toBe(
+      "medium",
+    );
 
     mockedInvoke.mockClear();
     act(() => {
-      setMediaDownloadCooldown({
-        mode: "custom",
-        minSecs: 12.5,
-        maxSecs: 30.5,
-      });
+      setMediaDownloadSpeed("slow");
     });
     await start();
-    expect(
-      mediaStartCall("video_source_1_download_media").request.cooldown,
-    ).toEqual({
-      minSecs: 12.5,
-      maxSecs: 30.5,
-    });
+    expect(mediaStartCall("video_source_1_download_media").request.speed).toBe(
+      "slow",
+    );
   });
 });
 

@@ -15,8 +15,8 @@ use tokio::io::{AsyncSeekExt, AsyncWriteExt, SeekFrom};
 use crate::file_download::DownloadControl;
 
 use super::playlist::{decrypt_aes128_cbc_pkcs7, parse_hls_playlist, segment_iv, HlsKey, HlsPlan};
-use super::throttle::{CooldownTracker, MediaThrottle};
-use super::types::{MediaDownloadError, MediaDownloadProgress};
+use super::throttle::MediaThrottle;
+use super::types::{DownloadSpeed, MediaDownloadError, MediaDownloadProgress};
 
 /// Bound on the wait for response headers from the local relay.
 pub(crate) const HEADER_TIMEOUT: Duration = Duration::from_secs(20);
@@ -30,14 +30,18 @@ pub(crate) const MAX_HLS_SEGMENT_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_HX_CHUNK_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_PARTS: usize = 512;
 const KEY_BYTES_MAX: u64 = 64;
+const WRITE_BLOCK_BYTES: usize = 64 * 1024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 const PAUSE_POLL: Duration = Duration::from_millis(200);
-const COOLDOWN_TICK: Duration = Duration::from_millis(250);
 const RENAME_RETRIES: u32 = 3;
 const RENAME_RETRY_DELAY: Duration = Duration::from_millis(100);
 /// Maximum session re-resolves allowed for one HLS download before failing
 /// with the last error instead of looping.
 pub(crate) const MAX_HLS_RECOVERIES: usize = 3;
+/// Retries after the initial request when the relay answers HTTP 429.
+pub(crate) const MAX_RATE_LIMIT_RETRIES: usize = 3;
+const RATE_LIMIT_DEFAULT_BACKOFF: Duration = Duration::from_secs(1);
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(300);
 const MAX_SUBTITLE_VTT_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,63 +162,95 @@ impl DownloadCtx {
         }
     }
 
-    /// Sends one GET (optionally ranged) to the relay with the throttle's
-    /// inter-request delay and the header/idle timeouts. Only one request is
-    /// ever in flight because every caller awaits the full body first.
+    /// Sends one GET (optionally ranged) to the relay with the header/idle
+    /// timeouts. Only one request is ever in flight because every caller awaits
+    /// the full body first. HTTP 429 is retried with the server's Retry-After
+    /// (bounded) while reducing the pacing speed for later windows.
     async fn get_response(
         &mut self,
         url: &str,
         range: Option<(u64, u64)>,
     ) -> Result<reqwest::Response, MediaDownloadError> {
-        self.wait_if_paused().await?;
-        self.check_cancel()?;
-        self.throttle.before_request().await;
-        self.check_cancel()?;
-        let mut request = self.client.get(url);
-        if let Some((start, end)) = range {
-            request = request.header(reqwest::header::RANGE, format!("bytes={start}-{end}"));
-        }
-        let response = match tokio::time::timeout(HEADER_TIMEOUT, request.send()).await {
-            Err(_) => {
-                return Err(MediaDownloadError::new(
-                    "idle_timeout",
-                    "the media server did not respond in time",
-                ));
+        let mut rate_limit_retries = 0usize;
+        loop {
+            self.wait_if_paused().await?;
+            self.check_cancel()?;
+            let mut request = self.client.get(url);
+            if let Some((start, end)) = range {
+                request = request.header(reqwest::header::RANGE, format!("bytes={start}-{end}"));
             }
-            Ok(Err(error)) => {
-                if error.is_timeout() {
+            let response = match tokio::time::timeout(HEADER_TIMEOUT, request.send()).await {
+                Err(_) => {
+                    log_media_error("idle_timeout", None, self.throttle.speed());
                     return Err(MediaDownloadError::new(
                         "idle_timeout",
-                        "the media request timed out",
+                        "the media server did not respond in time",
                     ));
                 }
-                return Err(MediaDownloadError::new(
-                    "network",
-                    crate::log_redaction::redact_text(&format!(
-                        "media request failed: {}",
-                        error.without_url()
-                    )),
+                Ok(Err(error)) => {
+                    if error.is_timeout() {
+                        log_media_error("idle_timeout", None, self.throttle.speed());
+                        return Err(MediaDownloadError::new(
+                            "idle_timeout",
+                            "the media request timed out",
+                        ));
+                    }
+                    log_media_error("network", None, self.throttle.speed());
+                    return Err(MediaDownloadError::new(
+                        "network",
+                        crate::log_redaction::redact_text(&format!(
+                            "media request failed: {}",
+                            error.without_url()
+                        )),
+                    ));
+                }
+                Ok(Ok(response)) => response,
+            };
+            let status = response.status();
+            if status.is_success() {
+                return Ok(response);
+            }
+            let code = status.as_u16();
+            if code == 429 && rate_limit_retries < MAX_RATE_LIMIT_RETRIES {
+                rate_limit_retries += 1;
+                let wait = parse_retry_after(response.headers()).unwrap_or_else(|| {
+                    RATE_LIMIT_DEFAULT_BACKOFF
+                        .saturating_mul(1u32 << (rate_limit_retries - 1) as u32)
+                });
+                let wait = wait.min(MAX_RETRY_AFTER);
+                self.throttle.reduce_pace();
+                log::warn!(
+                    "[media_download] rate limited code=429 speed={} retry={}/{} wait_ms={}",
+                    self.throttle.speed().as_str(),
+                    rate_limit_retries,
+                    MAX_RATE_LIMIT_RETRIES,
+                    wait.as_millis()
+                );
+                self.throttle.sleep(wait).await;
+                continue;
+            }
+            log_media_error(
+                if code == 404 || code == 410 {
+                    "media_unavailable"
+                } else {
+                    "http_status"
+                },
+                Some(code),
+                self.throttle.speed(),
+            );
+            if code == 404 || code == 410 {
+                return Err(MediaDownloadError::with_http_status(
+                    "media_unavailable",
+                    format!("media relay reported HTTP {code}"),
+                    code,
                 ));
             }
-            Ok(Ok(response)) => response,
-        };
-        let status = response.status();
-        if status.is_success() {
-            return Ok(response);
-        }
-        let code = status.as_u16();
-        if code == 404 || code == 410 {
             return Err(MediaDownloadError::with_http_status(
-                "media_unavailable",
-                format!("media relay reported HTTP {code}"),
+                "http_status",
+                format!("media relay returned HTTP {code}"),
                 code,
             ));
         }
-        Err(MediaDownloadError::with_http_status(
-            "http_status",
-            format!("media relay returned HTTP {code}"),
-            code,
-        ))
     }
 
     async fn pump_response_into_file(
@@ -223,7 +259,7 @@ impl DownloadCtx {
         file: &mut tokio::fs::File,
         expected_len: Option<u64>,
     ) -> Result<u64, MediaDownloadError> {
-        let block_bytes = self.throttle.config().block_bytes.max(1);
+        let block_bytes = WRITE_BLOCK_BYTES.max(1);
         let mut written = 0u64;
         loop {
             self.wait_if_paused().await?;
@@ -249,7 +285,6 @@ impl DownloadCtx {
                 })?;
                 written += block.len() as u64;
                 self.downloaded += block.len() as u64;
-                self.throttle.after_block(block.len()).await;
                 self.check_cancel()?;
                 self.emit(false);
             }
@@ -270,7 +305,7 @@ impl DownloadCtx {
         file: &mut tokio::fs::File,
         data: &[u8],
     ) -> Result<(), MediaDownloadError> {
-        let block_bytes = self.throttle.config().block_bytes.max(1);
+        let block_bytes = WRITE_BLOCK_BYTES.max(1);
         for block in data.chunks(block_bytes) {
             self.wait_if_paused().await?;
             self.check_cancel()?;
@@ -278,7 +313,6 @@ impl DownloadCtx {
                 .await
                 .map_err(|error| MediaDownloadError::io(format!("write media file: {error}")))?;
             self.downloaded += block.len() as u64;
-            self.throttle.after_block(block.len()).await;
             self.check_cancel()?;
             self.emit(false);
         }
@@ -300,39 +334,31 @@ pub(crate) fn media_http_client() -> Result<reqwest::Client, MediaDownloadError>
         })
 }
 
-/// Sleeps the inter-episode cooldown in short cancelable ticks, emitting
-/// `Cooldown` progress with the remaining whole seconds.
-pub(crate) async fn wait_cooldown(
-    download_id: &str,
-    control: &DownloadControl,
-    throttle: &MediaThrottle,
-    tracker: &CooldownTracker,
-    on_progress: &mut (dyn FnMut(MediaDownloadProgress) + Send),
-) -> Result<(), MediaDownloadError> {
-    let mut remaining = tracker.remaining(throttle.config(), Instant::now());
-    if remaining.is_zero() {
-        return Ok(());
+/// Structured media error log: code + speed level only, never URLs/tokens.
+fn log_media_error(code: &str, status: Option<u16>, speed: DownloadSpeed) {
+    match status {
+        Some(status) => log::warn!(
+            "[media_download] media error code={} status={} speed={}",
+            code,
+            status,
+            speed.as_str()
+        ),
+        None => log::warn!(
+            "[media_download] media error code={} speed={}",
+            code,
+            speed.as_str()
+        ),
     }
-    loop {
-        if control.cancelled.load(Ordering::SeqCst) {
-            return Err(MediaDownloadError::cancelled());
-        }
-        let remaining_secs = (remaining.as_millis() as u64).div_ceil(1000).max(1);
-        on_progress(MediaDownloadProgress::Cooldown {
-            download_id: download_id.to_string(),
-            remaining_secs,
-        });
-        let chunk = remaining.min(COOLDOWN_TICK);
-        throttle.sleep(chunk).await;
-        remaining = remaining.saturating_sub(chunk);
-        if remaining.is_zero() {
-            break;
-        }
-    }
-    if control.cancelled.load(Ordering::SeqCst) {
-        return Err(MediaDownloadError::cancelled());
-    }
-    Ok(())
+}
+
+/// Numeric `Retry-After` (delta-seconds), matching the relay's own parser.
+fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    let value = headers
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?;
+    let seconds: u64 = value.trim().parse().ok()?;
+    Some(Duration::from_secs(seconds))
 }
 
 async fn read_response_limited(
@@ -476,6 +502,7 @@ pub(crate) async fn download_hx(
                     format!("expected {expected} bytes in range but received {written}"),
                 ));
             }
+            ctx.throttle.after_content(None, written).await;
             offset += expected;
         }
         file.flush()
@@ -622,6 +649,7 @@ pub(crate) async fn download_hls_with_recovery(
         }
         let mut key_data = fetch_hls_key(ctx, &plan).await?;
         let mut index = 0usize;
+        let mut forbidden_recovered = false;
         while index < plan.segments.len() {
             ctx.wait_if_paused().await?;
             ctx.check_cancel()?;
@@ -648,16 +676,39 @@ pub(crate) async fn download_hls_with_recovery(
             .await;
             match segment_result {
                 Ok(()) => {
+                    let segment_bytes = ctx.downloaded.saturating_sub(bytes_before_segment);
+                    let content = plan
+                        .segment_durations_secs
+                        .get(index)
+                        .copied()
+                        .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+                        .map(Duration::from_secs_f64);
+                    ctx.throttle.after_content(content, segment_bytes).await;
                     index += 1;
                 }
                 Err(error) => {
                     rollback_segment(&mut file, ctx, bytes_before_segment).await?;
+                    log_media_error(error.code, error.status, ctx.throttle.speed());
                     let retryable = recovery
                         .as_deref()
                         .map(|hook| hook.should_retry(&error))
                         .unwrap_or(false);
-                    if !retryable || recoveries_used >= MAX_HLS_RECOVERIES {
+                    if !retryable {
                         return Err(error);
+                    }
+                    let is_forbidden = error.status == Some(403);
+                    if is_forbidden && forbidden_recovered {
+                        log::warn!(
+                            "[media_download] forbidden after resolve retry code=403 speed={} stopping",
+                            ctx.throttle.speed().as_str()
+                        );
+                        return Err(error);
+                    }
+                    if recoveries_used >= MAX_HLS_RECOVERIES {
+                        return Err(error);
+                    }
+                    if is_forbidden {
+                        forbidden_recovered = true;
                     }
                     recoveries_used += 1;
                     ctx.wait_if_paused().await?;
@@ -820,6 +871,7 @@ pub(crate) async fn download_parts(
             file.flush()
                 .await
                 .map_err(|error| MediaDownloadError::io(format!("flush part file: {error}")))?;
+            ctx.throttle.after_content(None, written).await;
             Ok(())
         }
         .await;

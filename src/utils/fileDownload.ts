@@ -32,12 +32,6 @@ export type FileDownloadProgressEvent =
       downloadId: string;
       downloaded: number;
       total?: number | undefined;
-    }
-  | {
-      /** HHPanda/STP downloader resting between two episodes (IP-ban guard). */
-      stage: "cooldown";
-      downloadId: string;
-      remainingSecs: number;
     };
 
 /// The progress state the download dialog renders.
@@ -46,22 +40,13 @@ export type DownloadProgressState = {
   total?: number | undefined;
   percent?: number | undefined;
   speedBytesPerSec?: number | undefined;
-  stage: "downloading" | "verifying" | "cooldown";
+  stage: "downloading" | "verifying";
   paused: boolean;
-  cooldownRemainingSecs?: number | undefined;
 };
 
 export function toDownloadProgressState(
   event: FileDownloadProgressEvent,
 ): DownloadProgressState {
-  if (event.stage === "cooldown") {
-    return {
-      downloaded: 0,
-      stage: "cooldown",
-      paused: false,
-      cooldownRemainingSecs: event.remainingSecs,
-    };
-  }
   if (event.stage === "verifying") {
     return {
       downloaded: event.downloaded,

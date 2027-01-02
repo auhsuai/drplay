@@ -1,11 +1,40 @@
-//! Wire types and errors for the HHPanda / SieuTamPhim media downloader.
+//! Wire types and errors for the HHPanda / SieuTamPhim / Rophim downloader.
 //!
 //! Serialized shapes mirror `file_download`'s wire contract (camelCase fields,
 //! `stage`-tagged progress events) so the existing DownloadDialog/Channel
-//! plumbing works unchanged; the only new event is `cooldown`, emitted while
-//! the downloader rests between two episodes to avoid upstream IP bans.
+//! plumbing works unchanged.
 
 use serde::{Deserialize, Serialize};
+
+/// User-selected download speed. Paced modes simulate watching at `k` times
+/// speed (`slow` k=8, `medium` k=12); `fast` removes every pacing sleep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DownloadSpeed {
+    Slow,
+    #[default]
+    Medium,
+    Fast,
+}
+
+impl DownloadSpeed {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Slow => "slow",
+            Self::Medium => "medium",
+            Self::Fast => "fast",
+        }
+    }
+
+    /// Watch-speed multiplier for paced modes; `None` means unlimited.
+    pub(crate) const fn compression(self) -> Option<f64> {
+        match self {
+            Self::Slow => Some(8.0),
+            Self::Medium => Some(12.0),
+            Self::Fast => None,
+        }
+    }
+}
 
 /// One ordered resolve attempt for an HHPanda episode (the frontend sends the
 /// same preference/fallback chain playback uses: stored source+quality first,
@@ -17,15 +46,6 @@ pub struct HhpandaDownloadCandidate {
     pub quality: String,
 }
 
-/// User-configured inter-episode cooldown, in seconds (decimals allowed).
-/// One fixed delay is `min_secs == max_secs`; `0 / 0` turns the cooldown off.
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MediaDownloadCooldown {
-    pub min_secs: f64,
-    pub max_secs: f64,
-}
-
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HhpandaDownloadRequest {
@@ -33,9 +53,9 @@ pub struct HhpandaDownloadRequest {
     /// Destination base path (the command picks `.ts` / `.mp4` / `.partNN.mp4`).
     pub dest_path: String,
     pub candidates: Vec<HhpandaDownloadCandidate>,
-    /// Missing/invalid falls back to the default random 20–40s cooldown.
+    /// Missing/legacy payload falls back to the default `medium` speed.
     #[serde(default)]
-    pub cooldown: Option<MediaDownloadCooldown>,
+    pub speed: DownloadSpeed,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -52,9 +72,9 @@ pub struct StpDownloadRequest {
     /// `None` lets the Rust resolver pick the best quality (1080 → 720 → 360).
     #[serde(default)]
     pub quality: Option<String>,
-    /// Missing/invalid falls back to the default random 20–40s cooldown.
+    /// Missing/legacy payload falls back to the default `medium` speed.
     #[serde(default)]
-    pub cooldown: Option<MediaDownloadCooldown>,
+    pub speed: DownloadSpeed,
 }
 
 /// Video source 3 (Rophim) episode download request. An empty/omitted
@@ -70,9 +90,9 @@ pub struct Source3DownloadRequest {
     /// Show title used only by the default file name.
     #[serde(default)]
     pub show_title: Option<String>,
-    /// Missing/invalid falls back to the default random 20–40s cooldown.
+    /// Missing/legacy payload falls back to the default `medium` speed.
     #[serde(default)]
-    pub cooldown: Option<MediaDownloadCooldown>,
+    pub speed: DownloadSpeed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -105,11 +125,6 @@ pub enum MediaDownloadProgress {
         downloaded: u64,
         #[serde(skip_serializing_if = "Option::is_none")]
         total: Option<u64>,
-    },
-    #[serde(rename_all = "camelCase")]
-    Cooldown {
-        download_id: String,
-        remaining_secs: u64,
     },
 }
 

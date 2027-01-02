@@ -8,21 +8,20 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::commands::{resolve_hhpanda_first, resolve_output_base, try_acquire_active};
 use super::engine::{
     download_hls, download_hls_with_recovery, download_hx, download_parts, download_subtitle_vtt,
-    media_http_client, wait_cooldown, DownloadCtx, DownloadOutcome, HlsRecovery,
-    MAX_HLS_RECOVERIES,
+    media_http_client, DownloadCtx, DownloadOutcome, HlsRecovery, MAX_HLS_RECOVERIES,
 };
 use super::playlist::encrypt_aes128_cbc_pkcs7;
 use super::source3::{
     default_source3_file_base, sanitize_windows_file_component, source3_recovery_retryable,
 };
-use super::throttle::{cooldown_range_ms, CooldownTracker, MediaThrottle, SleepFn, ThrottleConfig};
+use super::throttle::{MediaThrottle, SleepFn};
 use super::types::{
-    HhpandaDownloadCandidate, HhpandaDownloadRequest, MediaDownloadCooldown, MediaDownloadError,
+    DownloadSpeed, HhpandaDownloadCandidate, HhpandaDownloadRequest, MediaDownloadError,
     MediaDownloadProgress, Source3DownloadRequest, StpDownloadRequest,
 };
 use crate::file_download::{self, DownloadAction, DownloadControl};
@@ -252,7 +251,7 @@ fn make_ctx(
     dir: &TestDir,
     download_id: String,
     control: Arc<DownloadControl>,
-    config: ThrottleConfig,
+    speed: DownloadSpeed,
     sleep: SleepFn,
     events: Arc<Mutex<Vec<MediaDownloadProgress>>>,
 ) -> DownloadCtx {
@@ -267,7 +266,7 @@ fn make_ctx(
         download_id,
         dir.base(),
         control,
-        MediaThrottle::new(config, sleep),
+        MediaThrottle::new(speed, sleep),
         client,
         on_progress,
     )
@@ -300,7 +299,7 @@ async fn download_hx_is_linear_exact_and_reports_progress() {
         &dir,
         id.clone(),
         control,
-        ThrottleConfig::unlimited(),
+        DownloadSpeed::Fast,
         sleep,
         Arc::clone(&events),
     );
@@ -368,7 +367,7 @@ async fn download_hx_rejects_short_body_and_cleans_up_part_file() {
         &dir,
         id.clone(),
         control,
-        ThrottleConfig::unlimited(),
+        DownloadSpeed::Fast,
         sleep,
         Arc::new(Mutex::new(Vec::new())),
     );
@@ -405,7 +404,7 @@ async fn download_hx_maps_http_failure_to_http_status_and_cleans_up() {
         &dir,
         id.clone(),
         control,
-        ThrottleConfig::unlimited(),
+        DownloadSpeed::Fast,
         sleep,
         Arc::new(Mutex::new(Vec::new())),
     );
@@ -422,27 +421,20 @@ async fn download_hx_maps_http_failure_to_http_status_and_cleans_up() {
 #[tokio::test]
 async fn download_hx_cancel_removes_the_part_file() {
     let dir = TestDir::new();
-    let content = vec![7u8; 20];
-    let server = MockServer::start(hx_handler(content));
     let (id, control) = fresh_control("hx-cancel");
+    let content = vec![7u8; 20];
+    let base_handler = hx_handler(content);
     let cancel_control = Arc::clone(&control);
-    let sleep: SleepFn = Arc::new(move |_duration| {
+    let server = MockServer::start(Arc::new(move |req| {
         cancel_control.cancelled.store(true, Ordering::SeqCst);
-        Box::pin(async {})
-    });
-    let config = ThrottleConfig {
-        block_bytes: 4,
-        max_bytes_per_sec: 40,
-        request_delay_min_ms: 0,
-        request_delay_max_ms: 0,
-        cooldown_min_ms: 0,
-        cooldown_max_ms: 0,
-    };
+        base_handler(req)
+    }));
+    let (sleep, _) = recording_sleep();
     let mut ctx = make_ctx(
         &dir,
         id.clone(),
         control,
-        config,
+        DownloadSpeed::Fast,
         sleep,
         Arc::new(Mutex::new(Vec::new())),
     );
@@ -463,51 +455,6 @@ async fn download_hx_cancel_removes_the_part_file() {
 }
 
 #[tokio::test]
-async fn download_hx_paces_blocks_and_inserts_request_delays() {
-    let dir = TestDir::new();
-    let content: Vec<u8> = (0u8..12).collect();
-    let server = MockServer::start(hx_handler(content.clone()));
-    let (id, control) = fresh_control("hx-pace");
-    let (sleep, recorded) = recording_sleep();
-    let config = ThrottleConfig {
-        block_bytes: 4,
-        max_bytes_per_sec: 40, // 4 bytes -> 100ms per block
-        request_delay_min_ms: 150,
-        request_delay_max_ms: 150,
-        cooldown_min_ms: 0,
-        cooldown_max_ms: 0,
-    };
-    let mut ctx = make_ctx(
-        &dir,
-        id.clone(),
-        control,
-        config,
-        sleep,
-        Arc::new(Mutex::new(Vec::new())),
-    );
-
-    download_hx(&mut ctx, &server.url("/video.mp4"), 12, Some(4))
-        .await
-        .expect("download");
-    assert_eq!(server.paths().len(), 3);
-    assert_eq!(server.max_in_flight(), 1);
-    let sleeps = sleep_durations(&recorded);
-    // A request may stream in several network chunks, so each chunk is sliced
-    // into 4-byte blocks; the total block sleep must equal bytes/rate.
-    let total: Duration = sleeps.iter().copied().sum();
-    assert_eq!(total, Duration::from_millis(300 + 300));
-    let request_delays = sleeps
-        .iter()
-        .filter(|duration| **duration == Duration::from_millis(150))
-        .count();
-    assert_eq!(
-        request_delays, 2,
-        "one delay before each request after the first"
-    );
-    file_download::unregister(&id);
-}
-
-#[tokio::test]
 async fn download_hx_waits_while_paused_and_resumes_on_the_shared_command() {
     let dir = TestDir::new();
     let content: Vec<u8> = (0u8..8).collect();
@@ -519,7 +466,7 @@ async fn download_hx_waits_while_paused_and_resumes_on_the_shared_command() {
         &dir,
         id.clone(),
         Arc::clone(&control),
-        ThrottleConfig::unlimited(),
+        DownloadSpeed::Fast,
         sleep,
         Arc::new(Mutex::new(Vec::new())),
     );
@@ -574,7 +521,7 @@ async fn download_hls_concatenates_plain_ts_segments_linearly() {
         &dir,
         id.clone(),
         control,
-        ThrottleConfig::unlimited(),
+        DownloadSpeed::Fast,
         sleep,
         Arc::clone(&events),
     );
@@ -620,7 +567,7 @@ async fn download_hls_decrypts_aes128_segments_with_explicit_iv() {
         &dir,
         id.clone(),
         control,
-        ThrottleConfig::unlimited(),
+        DownloadSpeed::Fast,
         sleep,
         Arc::new(Mutex::new(Vec::new())),
     );
@@ -656,7 +603,7 @@ async fn download_hls_with_ext_x_map_writes_an_mp4_fmp4_file() {
         &dir,
         id.clone(),
         control,
-        ThrottleConfig::unlimited(),
+        DownloadSpeed::Fast,
         sleep,
         Arc::new(Mutex::new(Vec::new())),
     );
@@ -688,7 +635,7 @@ async fn download_hls_cleans_up_when_a_segment_fails() {
         &dir,
         id.clone(),
         control,
-        ThrottleConfig::unlimited(),
+        DownloadSpeed::Fast,
         sleep,
         Arc::new(Mutex::new(Vec::new())),
     );
@@ -722,7 +669,7 @@ async fn download_parts_saves_each_part_as_a_complete_mp4_file() {
         &dir,
         id.clone(),
         control,
-        ThrottleConfig::unlimited(),
+        DownloadSpeed::Fast,
         sleep,
         Arc::new(Mutex::new(Vec::new())),
     );
@@ -778,7 +725,7 @@ async fn download_parts_removes_created_files_when_a_later_part_fails() {
         &dir,
         id.clone(),
         control,
-        ThrottleConfig::unlimited(),
+        DownloadSpeed::Fast,
         sleep,
         Arc::new(Mutex::new(Vec::new())),
     );
@@ -795,32 +742,25 @@ async fn download_parts_removes_created_files_when_a_later_part_fails() {
 }
 
 #[tokio::test]
-async fn download_parts_cancel_during_request_delay_cleans_up_without_more_requests() {
+async fn download_parts_cancel_mid_part_cleans_up_without_more_requests() {
     let dir = TestDir::new();
-    let server = MockServer::start(route_handler(vec![
-        ("/base/part/0", MockReply::ok(b"P0".to_vec())),
-        ("/base/part/1", MockReply::ok(b"P1".to_vec())),
-        ("/base/part/2", MockReply::ok(b"P2".to_vec())),
-    ]));
     let (id, control) = fresh_control("parts-cancel");
     let cancel_control = Arc::clone(&control);
-    let sleep: SleepFn = Arc::new(move |_duration| {
-        cancel_control.cancelled.store(true, Ordering::SeqCst);
-        Box::pin(async {})
-    });
-    let config = ThrottleConfig {
-        block_bytes: 64 * 1024,
-        max_bytes_per_sec: 0,
-        request_delay_min_ms: 150,
-        request_delay_max_ms: 150,
-        cooldown_min_ms: 0,
-        cooldown_max_ms: 0,
-    };
+    let server = MockServer::start(Arc::new(move |req| match req.path.as_str() {
+        "/base/part/0" => {
+            cancel_control.cancelled.store(true, Ordering::SeqCst);
+            MockReply::ok(b"P0".to_vec())
+        }
+        "/base/part/1" => MockReply::ok(b"P1".to_vec()),
+        "/base/part/2" => MockReply::ok(b"P2".to_vec()),
+        _ => MockReply::status(404, "missing"),
+    }));
+    let (sleep, _) = recording_sleep();
     let mut ctx = make_ctx(
         &dir,
         id.clone(),
         control,
-        config,
+        DownloadSpeed::Fast,
         sleep,
         Arc::new(Mutex::new(Vec::new())),
     );
@@ -834,300 +774,33 @@ async fn download_parts_cancel_during_request_delay_cleans_up_without_more_reque
     file_download::unregister(&id);
 }
 
-// ---------------------------------------------------------------------------
-// Cooldown between episodes
-// ---------------------------------------------------------------------------
-
-#[tokio::test]
-async fn cooldown_waits_between_two_episodes_and_reports_remaining_seconds() {
-    let (sleep, recorded) = recording_sleep();
-    let config = ThrottleConfig {
-        block_bytes: 64 * 1024,
-        max_bytes_per_sec: 0,
-        request_delay_min_ms: 0,
-        request_delay_max_ms: 0,
-        cooldown_min_ms: 5_000,
-        cooldown_max_ms: 5_000,
-    };
-    let throttle = MediaThrottle::new(config, sleep);
-    let tracker = CooldownTracker::new();
-    let (id, control) = fresh_control("cooldown");
-    let mut events = Vec::new();
-
-    // First episode: no cooldown, no sleeps.
-    wait_cooldown(&id, &control, &throttle, &tracker, &mut |e| events.push(e))
-        .await
-        .expect("first download waits nothing");
-    assert!(sleep_durations(&recorded).is_empty());
-    assert!(events.is_empty());
-
-    // Second episode immediately after the first: rests 5 seconds.
-    tracker.mark_finished();
-    let mut events2 = Vec::new();
-    wait_cooldown(&id, &control, &throttle, &tracker, &mut |e| events2.push(e))
-        .await
-        .expect("cooldown completes");
-    let sleeps = sleep_durations(&recorded);
-    let total: Duration = sleeps.iter().copied().sum();
-    // mark_finished() then remaining() loses a few microseconds of elapsed time.
-    assert!(total >= Duration::from_millis(4_990));
-    assert!(total <= Duration::from_millis(5_000));
-    assert!(total >= Duration::from_millis(config.cooldown_min_ms) - Duration::from_millis(10));
-    assert!(sleeps.iter().all(|d| *d <= Duration::from_millis(250)));
-    let first = events2.first().expect("cooldown progress emitted");
-    match first {
-        MediaDownloadProgress::Cooldown {
-            download_id,
-            remaining_secs,
-        } => {
-            assert_eq!(download_id, &id);
-            assert_eq!(*remaining_secs, 5);
-        }
-        other => panic!("expected Cooldown event, got {other:?}"),
-    }
-
-    // A third episode 10s after the last finish: cooldown already elapsed.
-    tracker.mark_finished_at(Instant::now() - Duration::from_secs(10));
-    let mut events3 = Vec::new();
-    wait_cooldown(&id, &control, &throttle, &tracker, &mut |e| events3.push(e))
-        .await
-        .expect("elapsed cooldown waits nothing");
-    assert!(events3.is_empty());
-    assert_eq!(sleep_durations(&recorded).len(), sleeps.len());
-    file_download::unregister(&id);
-}
-
-#[tokio::test]
-async fn cooldown_can_be_cancelled_while_waiting() {
-    let (id, control) = fresh_control("cooldown-cancel");
-    let cancel_control = Arc::clone(&control);
-    let sleep: SleepFn = Arc::new(move |_duration| {
-        cancel_control.cancelled.store(true, Ordering::SeqCst);
-        Box::pin(async {})
-    });
-    let config = ThrottleConfig {
-        block_bytes: 64 * 1024,
-        max_bytes_per_sec: 0,
-        request_delay_min_ms: 0,
-        request_delay_max_ms: 0,
-        cooldown_min_ms: 5_000,
-        cooldown_max_ms: 5_000,
-    };
-    let throttle = MediaThrottle::new(config, sleep);
-    let tracker = CooldownTracker::new();
-    tracker.mark_finished();
-    let mut events = Vec::new();
-
-    let error = wait_cooldown(&id, &control, &throttle, &tracker, &mut |e| events.push(e))
-        .await
-        .expect_err("cancel during cooldown");
-    assert_eq!(error.code, "cancelled");
-    assert!(events.iter().any(|e| matches!(
-        e,
-        MediaDownloadProgress::Cooldown {
-            remaining_secs: 5,
-            ..
-        }
-    )));
-    file_download::unregister(&id);
-}
-
-// ---------------------------------------------------------------------------
-// Configurable cooldown (random default, custom fixed/range, off)
-// ---------------------------------------------------------------------------
-
 #[test]
-fn cooldown_range_validates_clamps_and_falls_back_to_default() {
-    let custom = |min_secs: f64, max_secs: f64| Some(MediaDownloadCooldown { min_secs, max_secs });
-    assert_eq!(cooldown_range_ms(None), (20_000, 40_000));
-    assert_eq!(cooldown_range_ms(custom(12.5, 12.5)), (12_500, 12_500));
-    assert_eq!(cooldown_range_ms(custom(12.5, 30.5)), (12_500, 30_500));
-    assert_eq!(cooldown_range_ms(custom(10.0, 25.0)), (10_000, 25_000));
-    assert_eq!(cooldown_range_ms(custom(0.0, 0.0)), (0, 0));
-    assert_eq!(cooldown_range_ms(custom(0.0, 3600.0)), (0, 3_600_000));
-
-    // Clamp the upper bound to one hour, including when min itself is larger.
-    assert_eq!(cooldown_range_ms(custom(0.0, 9_999.0)), (0, 3_600_000));
-    assert_eq!(
-        cooldown_range_ms(custom(4_000.0, 5_000.0)),
-        (3_600_000, 3_600_000)
-    );
-
-    // Negative, inverted and non-finite input fall back to the safe 20–40s default.
-    for invalid in [
-        custom(-1.0, 10.0),
-        custom(0.0, -1.0),
-        custom(30.0, 10.0),
-        custom(f64::NAN, 10.0),
-        custom(10.0, f64::NAN),
-        custom(f64::INFINITY, 10.0),
-        custom(10.0, f64::NEG_INFINITY),
-    ] {
-        assert_eq!(cooldown_range_ms(invalid), (20_000, 40_000));
-    }
-}
-
-#[tokio::test]
-async fn cooldown_custom_fixed_decimal_waits_exact_delay_and_reports_progress() {
-    let (min_ms, max_ms) = cooldown_range_ms(Some(MediaDownloadCooldown {
-        min_secs: 12.5,
-        max_secs: 12.5,
-    }));
-    let config = ThrottleConfig {
-        cooldown_min_ms: min_ms,
-        cooldown_max_ms: max_ms,
-        ..ThrottleConfig::unlimited()
-    };
-    let (sleep, recorded) = recording_sleep();
-    let throttle = MediaThrottle::new(config, sleep);
-    let tracker = CooldownTracker::new();
-    let (id, control) = fresh_control("cooldown-fixed-decimal");
-    let mut events = Vec::new();
-    tracker.mark_finished();
-
-    wait_cooldown(&id, &control, &throttle, &tracker, &mut |e| events.push(e))
-        .await
-        .expect("fixed decimal cooldown completes");
-
-    let sleeps = sleep_durations(&recorded);
-    let total: Duration = sleeps.iter().copied().sum();
-    assert!(total >= Duration::from_millis(12_490), "total {total:?}");
-    assert!(total <= Duration::from_millis(12_500), "total {total:?}");
-    assert!(sleeps.iter().all(|d| *d <= Duration::from_millis(250)));
-    match events.first().expect("cooldown progress emitted") {
-        MediaDownloadProgress::Cooldown {
-            download_id,
-            remaining_secs,
-        } => {
-            assert_eq!(download_id, &id);
-            assert_eq!(*remaining_secs, 13);
-        }
-        other => panic!("expected Cooldown event, got {other:?}"),
-    }
-    file_download::unregister(&id);
-}
-
-#[tokio::test]
-async fn cooldown_custom_range_picks_inside_decimal_bounds() {
-    let (min_ms, max_ms) = cooldown_range_ms(Some(MediaDownloadCooldown {
-        min_secs: 12.5,
-        max_secs: 30.5,
-    }));
-    let config = ThrottleConfig {
-        cooldown_min_ms: min_ms,
-        cooldown_max_ms: max_ms,
-        ..ThrottleConfig::unlimited()
-    };
-    for _ in 0..100 {
-        assert!((12_500..=30_500).contains(&config.cooldown_ms()));
-    }
-
-    let (sleep, recorded) = recording_sleep();
-    let throttle = MediaThrottle::new(config, sleep);
-    let tracker = CooldownTracker::new();
-    let (id, control) = fresh_control("cooldown-custom-range");
-    let mut events = Vec::new();
-    tracker.mark_finished();
-
-    wait_cooldown(&id, &control, &throttle, &tracker, &mut |e| events.push(e))
-        .await
-        .expect("range cooldown completes");
-
-    let total: Duration = sleep_durations(&recorded).iter().copied().sum();
-    assert!(total >= Duration::from_millis(12_490), "total {total:?}");
-    assert!(total <= Duration::from_millis(30_500), "total {total:?}");
-    match events.first().expect("cooldown progress emitted") {
-        MediaDownloadProgress::Cooldown { remaining_secs, .. } => {
-            assert!((13..=31).contains(remaining_secs));
-        }
-        other => panic!("expected Cooldown event, got {other:?}"),
-    }
-    file_download::unregister(&id);
-}
-
-#[tokio::test]
-async fn cooldown_off_waits_nothing_even_right_after_a_finished_download() {
-    let (min_ms, max_ms) = cooldown_range_ms(Some(MediaDownloadCooldown {
-        min_secs: 0.0,
-        max_secs: 0.0,
-    }));
-    let config = ThrottleConfig {
-        cooldown_min_ms: min_ms,
-        cooldown_max_ms: max_ms,
-        ..ThrottleConfig::unlimited()
-    };
-    let (sleep, recorded) = recording_sleep();
-    let throttle = MediaThrottle::new(config, sleep);
-    let tracker = CooldownTracker::new();
-    let (id, control) = fresh_control("cooldown-off");
-    let mut events = Vec::new();
-    tracker.mark_finished();
-
-    wait_cooldown(&id, &control, &throttle, &tracker, &mut |e| events.push(e))
-        .await
-        .expect("off cooldown returns immediately");
-
-    assert!(sleep_durations(&recorded).is_empty());
-    assert!(events.is_empty());
-    file_download::unregister(&id);
-}
-
-#[tokio::test]
-async fn cooldown_custom_fixed_decimal_can_be_cancelled_while_waiting() {
-    let (id, control) = fresh_control("cooldown-fixed-cancel");
-    let cancel_control = Arc::clone(&control);
-    let sleep: SleepFn = Arc::new(move |_duration| {
-        cancel_control.cancelled.store(true, Ordering::SeqCst);
-        Box::pin(async {})
-    });
-    let config = ThrottleConfig {
-        cooldown_min_ms: 12_500,
-        cooldown_max_ms: 12_500,
-        ..ThrottleConfig::unlimited()
-    };
-    let throttle = MediaThrottle::new(config, sleep);
-    let tracker = CooldownTracker::new();
-    tracker.mark_finished();
-    let mut events = Vec::new();
-
-    let error = wait_cooldown(&id, &control, &throttle, &tracker, &mut |e| events.push(e))
-        .await
-        .expect_err("cancel during custom cooldown");
-    assert_eq!(error.code, "cancelled");
-    assert!(events.iter().any(|e| matches!(
-        e,
-        MediaDownloadProgress::Cooldown {
-            remaining_secs: 13,
-            ..
-        }
-    )));
-    file_download::unregister(&id);
-}
-
-#[test]
-fn download_requests_deserialize_optional_cooldown() {
+fn download_requests_default_speed_and_ignore_legacy_cooldown() {
     let hhpanda_without: HhpandaDownloadRequest = serde_json::from_value(serde_json::json!({
         "downloadId": "d1",
         "destPath": "C:/tmp/episode",
         "candidates": [{ "episodeId": "ve1_1234567890abcdef12345678", "quality": "4k" }]
     }))
-    .expect("hhpanda request without cooldown parses");
-    assert_eq!(hhpanda_without.cooldown, None);
+    .expect("hhpanda request without speed parses");
+    assert_eq!(hhpanda_without.speed, DownloadSpeed::Medium);
 
-    let hhpanda_with: HhpandaDownloadRequest = serde_json::from_value(serde_json::json!({
+    let hhpanda_legacy: HhpandaDownloadRequest = serde_json::from_value(serde_json::json!({
         "downloadId": "d1",
         "destPath": "C:/tmp/episode",
         "candidates": [],
         "cooldown": { "minSecs": 12.5, "maxSecs": 30.5 }
     }))
-    .expect("hhpanda request with cooldown parses");
-    assert_eq!(
-        hhpanda_with.cooldown,
-        Some(MediaDownloadCooldown {
-            min_secs: 12.5,
-            max_secs: 30.5
-        })
-    );
+    .expect("legacy cooldown field is ignored");
+    assert_eq!(hhpanda_legacy.speed, DownloadSpeed::Medium);
+
+    let hhpanda_slow: HhpandaDownloadRequest = serde_json::from_value(serde_json::json!({
+        "downloadId": "d1",
+        "destPath": "C:/tmp/episode",
+        "candidates": [],
+        "speed": "slow"
+    }))
+    .expect("speed parses");
+    assert_eq!(hhpanda_slow.speed, DownloadSpeed::Slow);
 
     let stp_without: StpDownloadRequest = serde_json::from_value(serde_json::json!({
         "downloadId": "d2",
@@ -1135,24 +808,18 @@ fn download_requests_deserialize_optional_cooldown() {
         "showId": "vs2_1234567890abcdef12345678",
         "ep": "tap-5"
     }))
-    .expect("stp request without cooldown parses");
-    assert_eq!(stp_without.cooldown, None);
+    .expect("stp request without speed parses");
+    assert_eq!(stp_without.speed, DownloadSpeed::Medium);
 
-    let stp_with: StpDownloadRequest = serde_json::from_value(serde_json::json!({
+    let stp_fast: StpDownloadRequest = serde_json::from_value(serde_json::json!({
         "downloadId": "d2",
         "destPath": "C:/tmp/episode",
         "showId": "vs2_1234567890abcdef12345678",
         "ep": "tap-5",
-        "cooldown": { "minSecs": 0, "maxSecs": 0 }
+        "speed": "fast"
     }))
-    .expect("stp request with cooldown parses");
-    assert_eq!(
-        stp_with.cooldown,
-        Some(MediaDownloadCooldown {
-            min_secs: 0.0,
-            max_secs: 0.0
-        })
-    );
+    .expect("stp speed parses");
+    assert_eq!(stp_fast.speed, DownloadSpeed::Fast);
 }
 
 // ---------------------------------------------------------------------------
@@ -1309,6 +976,185 @@ fn outcome_type_check(outcome: &DownloadOutcome) -> &PathBuf {
     &outcome.path
 }
 
+#[tokio::test]
+async fn rate_limit_429_respects_retry_after_and_retries_bounded() {
+    use super::engine::MAX_RATE_LIMIT_RETRIES;
+
+    let dir = TestDir::new();
+    let entry_hits = Arc::new(AtomicUsize::new(0));
+    let entry_hits_handler = Arc::clone(&entry_hits);
+    let playlist = "#EXTM3U\n#EXTINF:2.0,\n/seg/0\n#EXT-X-ENDLIST\n";
+    let server = MockServer::start(Arc::new(move |req| match req.path.as_str() {
+        "/entry.m3u8" => {
+            if entry_hits_handler.fetch_add(1, Ordering::SeqCst) == 0 {
+                MockReply::status(429, "slow down").header("Retry-After", "3")
+            } else {
+                MockReply::ok(playlist.as_bytes().to_vec())
+            }
+        }
+        "/seg/0" => MockReply::ok(b"AAA".to_vec()),
+        _ => MockReply::status(404, "missing"),
+    }));
+    let (id, control) = fresh_control("hls-429-retry");
+    let (sleep, recorded) = recording_sleep();
+    let mut ctx = make_ctx(
+        &dir,
+        id.clone(),
+        control,
+        DownloadSpeed::Fast,
+        sleep,
+        Arc::new(Mutex::new(Vec::new())),
+    );
+    let outcome = download_hls(&mut ctx, &server.url("/entry.m3u8"))
+        .await
+        .expect("429 then success");
+    assert_eq!(std::fs::read(&outcome.path).unwrap(), b"AAA");
+    assert_eq!(entry_hits.load(Ordering::SeqCst), 2);
+    let sleeps = sleep_durations(&recorded);
+    assert!(
+        sleeps.iter().any(|d| *d >= Duration::from_secs(3)),
+        "Retry-After must be honored: {sleeps:?}"
+    );
+    file_download::unregister(&id);
+
+    let always_429 = MockServer::start(route_handler(vec![(
+        "/entry.m3u8",
+        MockReply::status(429, "slow").header("Retry-After", "1"),
+    )]));
+    let fail_dir = TestDir::new();
+    let (id, control) = fresh_control("hls-429-bounded");
+    let (sleep, recorded) = recording_sleep();
+    let mut ctx = make_ctx(
+        &fail_dir,
+        id.clone(),
+        control,
+        DownloadSpeed::Fast,
+        sleep,
+        Arc::new(Mutex::new(Vec::new())),
+    );
+    let error = download_hls(&mut ctx, &always_429.url("/entry.m3u8"))
+        .await
+        .expect_err("429 retries exhausted");
+    assert_eq!(error.code, "http_status");
+    assert_eq!(error.status, Some(429));
+    assert_eq!(
+        always_429.paths().len(),
+        1 + MAX_RATE_LIMIT_RETRIES,
+        "bounded retries"
+    );
+    let sleeps = sleep_durations(&recorded);
+    assert_eq!(sleeps.len(), MAX_RATE_LIMIT_RETRIES);
+    assert!(sleeps.iter().all(|d| *d >= Duration::from_secs(1)));
+    assert!(temp_files_left(&fail_dir).is_empty());
+    file_download::unregister(&id);
+}
+
+#[tokio::test]
+async fn http_403_re_resolves_exactly_once_then_stops() {
+    let dir = TestDir::new();
+    let playlist =
+        "#EXTM3U\n#EXTINF:2.0,\n/seg/0\n#EXTINF:2.0,\n/seg/1\n#EXT-X-ENDLIST\n";
+    let server = MockServer::start(route_handler(vec![
+        ("/entry.m3u8", MockReply::ok(playlist)),
+        ("/seg/0", MockReply::ok(b"AAA".to_vec())),
+        ("/seg/1", MockReply::status(403, "forbidden")),
+    ]));
+    let (id, control) = fresh_control("hls-403");
+    let (sleep, _) = recording_sleep();
+    let mut ctx = make_ctx(
+        &dir,
+        id.clone(),
+        control,
+        DownloadSpeed::Fast,
+        sleep,
+        Arc::new(Mutex::new(Vec::new())),
+    );
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut recovery = FakeRecovery {
+        playlist_url: server.url("/entry.m3u8"),
+        calls: Arc::clone(&calls),
+        fail_with: None,
+    };
+    let error =
+        download_hls_with_recovery(&mut ctx, &server.url("/entry.m3u8"), Some(&mut recovery))
+            .await
+            .expect_err("403 stops after one re-resolve");
+    assert_eq!(error.code, "http_status");
+    assert_eq!(error.status, Some(403));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        server
+            .paths()
+            .iter()
+            .filter(|path| *path == "/seg/1")
+            .count(),
+        2,
+        "one original attempt + one attempt after re-resolve"
+    );
+    assert!(temp_files_left(&dir).is_empty());
+    file_download::unregister(&id);
+}
+
+#[tokio::test]
+async fn download_hls_paces_slow_and_medium_by_content_window_and_fast_never_sleeps() {
+    let playlist = "#EXTM3U\n#EXTINF:60.0,\n/seg/0\n#EXT-X-ENDLIST\n";
+    for (speed, min_ms, max_ms) in [
+        (DownloadSpeed::Slow, 6_375, 8_625),
+        (DownloadSpeed::Medium, 4_250, 5_750),
+    ] {
+        let dir = TestDir::new();
+        let server = MockServer::start(route_handler(vec![
+            ("/entry.m3u8", MockReply::ok(playlist)),
+            ("/seg/0", MockReply::ok(b"AAA".to_vec())),
+        ]));
+        let (id, control) = fresh_control("hls-pace");
+        let (sleep, recorded) = recording_sleep();
+        let mut ctx = make_ctx(
+            &dir,
+            id.clone(),
+            control,
+            speed,
+            sleep,
+            Arc::new(Mutex::new(Vec::new())),
+        );
+        download_hls(&mut ctx, &server.url("/entry.m3u8"))
+            .await
+            .expect("download");
+        let sleeps = sleep_durations(&recorded);
+        assert_eq!(sleeps.len(), 1, "one 60s content window => one rest");
+        assert!(
+            sleeps[0] >= Duration::from_millis(min_ms),
+            "{speed:?} {sleeps:?}"
+        );
+        assert!(
+            sleeps[0] <= Duration::from_millis(max_ms),
+            "{speed:?} {sleeps:?}"
+        );
+        file_download::unregister(&id);
+    }
+
+    let dir = TestDir::new();
+    let server = MockServer::start(route_handler(vec![
+        ("/entry.m3u8", MockReply::ok(playlist)),
+        ("/seg/0", MockReply::ok(b"AAA".to_vec())),
+    ]));
+    let (id, control) = fresh_control("hls-fast");
+    let (sleep, recorded) = recording_sleep();
+    let mut ctx = make_ctx(
+        &dir,
+        id.clone(),
+        control,
+        DownloadSpeed::Fast,
+        sleep,
+        Arc::new(Mutex::new(Vec::new())),
+    );
+    download_hls(&mut ctx, &server.url("/entry.m3u8"))
+        .await
+        .expect("fast download");
+    assert!(sleep_durations(&recorded).is_empty());
+    file_download::unregister(&id);
+}
+
 // ---------------------------------------------------------------------------
 // Video source 3 (Rophim) download support
 // ---------------------------------------------------------------------------
@@ -1324,7 +1170,7 @@ fn source3_download_request_deserializes_defaults_and_fields() {
     assert_eq!(minimal.episode_id, "ve3_1234567890abcdef12345678");
     assert_eq!(minimal.dest_path, "");
     assert_eq!(minimal.show_title, None);
-    assert_eq!(minimal.cooldown, None);
+    assert_eq!(minimal.speed, DownloadSpeed::Medium);
 
     let full: Source3DownloadRequest = serde_json::from_value(serde_json::json!({
         "downloadId": "d3",
@@ -1333,16 +1179,10 @@ fn source3_download_request_deserializes_defaults_and_fields() {
         "showTitle": "Đấu La Đại Lục",
         "cooldown": { "minSecs": 0, "maxSecs": 0 }
     }))
-    .expect("source3 request with fields parses");
+    .expect("source3 request with fields parses (legacy cooldown ignored)");
     assert_eq!(full.dest_path, "C:/tmp/tap-11");
     assert_eq!(full.show_title.as_deref(), Some("Đấu La Đại Lục"));
-    assert_eq!(
-        full.cooldown,
-        Some(MediaDownloadCooldown {
-            min_secs: 0.0,
-            max_secs: 0.0
-        })
-    );
+    assert_eq!(full.speed, DownloadSpeed::Medium);
 }
 
 #[test]
@@ -1469,7 +1309,7 @@ async fn download_hls_with_recovery_resumes_the_failed_segment_without_restartin
         &dir,
         id.clone(),
         control,
-        ThrottleConfig::unlimited(),
+        DownloadSpeed::Fast,
         sleep,
         Arc::new(Mutex::new(Vec::new())),
     );
@@ -1518,7 +1358,7 @@ async fn download_hls_with_recovery_stops_after_the_budget_and_cleans_up() {
         &dir,
         id.clone(),
         control,
-        ThrottleConfig::unlimited(),
+        DownloadSpeed::Fast,
         sleep,
         Arc::new(Mutex::new(Vec::new())),
     );
@@ -1568,7 +1408,7 @@ async fn download_hls_with_recovery_does_not_retry_non_session_errors() {
         &dir,
         id.clone(),
         control,
-        ThrottleConfig::unlimited(),
+        DownloadSpeed::Fast,
         sleep,
         Arc::new(Mutex::new(Vec::new())),
     );
@@ -1607,7 +1447,7 @@ async fn download_hls_with_recovery_returns_recovery_failure_controlled() {
         &dir,
         id.clone(),
         control,
-        ThrottleConfig::unlimited(),
+        DownloadSpeed::Fast,
         sleep,
         Arc::new(Mutex::new(Vec::new())),
     );
@@ -1648,7 +1488,7 @@ async fn download_hls_with_recovery_rejects_a_changed_playlist() {
         &dir,
         id.clone(),
         control,
-        ThrottleConfig::unlimited(),
+        DownloadSpeed::Fast,
         sleep,
         Arc::new(Mutex::new(Vec::new())),
     );
@@ -1686,7 +1526,7 @@ async fn download_subtitle_vtt_writes_sibling_vtt_and_skips_missing_or_empty() {
         &dir,
         id.clone(),
         control,
-        ThrottleConfig::unlimited(),
+        DownloadSpeed::Fast,
         sleep,
         Arc::new(Mutex::new(Vec::new())),
     );
@@ -1925,7 +1765,7 @@ async fn download_hls_over_source3_relay_produces_monotonic_ts_across_discontinu
         &dir,
         id.clone(),
         control,
-        ThrottleConfig::unlimited(),
+        DownloadSpeed::Fast,
         sleep,
         Arc::new(Mutex::new(Vec::new())),
     );

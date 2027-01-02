@@ -38,8 +38,7 @@ import { isStpTrack } from "../utils/sieutamphimRoot";
 import { isSource3Track } from "../utils/source3Root";
 import { sourceLabelKey } from "../utils/sourceLabels";
 import { buildHhpandaDownloadCandidates } from "../utils/hhpandaPlayback";
-import { toMediaDownloadCooldownPayload } from "../utils/mediaDownloadCooldown";
-import { useMediaDownloadCooldownConfig } from "./useMediaDownloadCooldown";
+import { useMediaDownloadSpeed } from "./useMediaDownloadSpeed";
 
 // Streaming download, Rust-first: the bytes never pass through the
 // WebView. The Rust command (`start_file_download`) streams the Drive file
@@ -108,8 +107,8 @@ export function useMenuDownload(t: TFunction) {
   const [downloadProgress, setDownloadProgress] =
     useState<DownloadProgressState | null>(null);
   const [downloadPaused, setDownloadPaused] = useState(false);
-  // Reactive media cooldown preference (Settings can change it mid-session).
-  const mediaCooldownConfig = useMediaDownloadCooldownConfig();
+  // Reactive media download speed preference (Settings can change it mid-session).
+  const mediaDownloadSpeed = useMediaDownloadSpeed();
 
   // The id of the in-flight download: what pause/resume/cancel address.
   // Minted fresh per download (never reused), so a stale cancel for a
@@ -301,8 +300,8 @@ export function useMenuDownload(t: TFunction) {
     try {
       if (isHhpandaTrack(track)) {
         // HHPanda / SieuTamPhim episode: Rust resolves server-side, streams
-        // linearly through the localhost relay with rate limiting + cooldown,
-        // and reuses the shared cancel/pause registry addressed by downloadId.
+        // linearly through the localhost relay at the configured download
+        // speed, and reuses the shared cancel/pause registry by downloadId.
         if (!isHhpandaGateEnabled()) {
           throw new Error("media_unavailable: the feature is disabled");
         }
@@ -328,7 +327,7 @@ export function useMenuDownload(t: TFunction) {
         );
         const destPath = await join(dir, baseName);
         const channel = createProgressChannel();
-        const cooldown = toMediaDownloadCooldownPayload(mediaCooldownConfig);
+        const speed = mediaDownloadSpeed;
         let result: FileDownloadResult;
         if (isStpTrack(track)) {
           const meta = track.stp;
@@ -340,7 +339,7 @@ export function useMenuDownload(t: TFunction) {
           result = await invoke<FileDownloadResult>(
             "video_source_2_download_media",
             {
-              request: { downloadId, destPath, showId, ep, cooldown },
+              request: { downloadId, destPath, showId, ep, speed },
               onProgress: channel,
             },
           );
@@ -352,7 +351,7 @@ export function useMenuDownload(t: TFunction) {
           result = await invoke<FileDownloadResult>(
             "video_source_1_download_media",
             {
-              request: { downloadId, destPath, candidates, cooldown },
+              request: { downloadId, destPath, candidates, speed },
               onProgress: channel,
             },
           );

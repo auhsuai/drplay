@@ -163,48 +163,38 @@ export function DownloadDialog({
             >
               <div className="flex items-center justify-between text-sm text-gray-700 dark:text-gray-300">
                 <span>
-                  {downloadProgress.stage === "cooldown"
-                    ? t("menu.download_cooldown", {
-                        seconds: downloadProgress.cooldownRemainingSecs ?? 0,
-                      })
-                    : downloadProgress.stage === "verifying"
-                      ? t("menu.download_verifying")
-                      : downloadPaused
-                        ? t("menu.download_paused")
-                        : t("menu.downloading")}
+                  {downloadProgress.stage === "verifying"
+                    ? t("menu.download_verifying")
+                    : downloadPaused
+                      ? t("menu.download_paused")
+                      : t("menu.downloading")}
                 </span>
-                {downloadProgress.stage !== "cooldown" && (
-                  <span>
-                    {downloadProgress.percent !== undefined
-                      ? `${String(downloadProgress.percent)}%`
-                      : formatBytes(downloadProgress.downloaded)}
-                  </span>
-                )}
+                <span>
+                  {downloadProgress.percent !== undefined
+                    ? `${String(downloadProgress.percent)}%`
+                    : formatBytes(downloadProgress.downloaded)}
+                </span>
               </div>
-              {downloadProgress.stage !== "cooldown" && (
-                <>
-                  <div className="w-full h-2 rounded-full bg-gray-200 dark:bg-[#2c2d32] overflow-hidden">
-                    <div
-                      className="h-full bg-brand-primary rounded-full transition-all duration-200"
-                      style={{
-                        width:
-                          downloadProgress.percent !== undefined
-                            ? `${String(downloadProgress.percent)}%`
-                            : "100%",
-                      }}
-                    />
-                  </div>
-                  <div className="text-xs text-gray-500 dark:text-gray-400">
-                    {downloadProgress.total !== undefined
-                      ? `${formatBytes(downloadProgress.downloaded)} / ${formatBytes(downloadProgress.total)}`
-                      : formatBytes(downloadProgress.downloaded)}
-                    {downloadProgress.speedBytesPerSec !== undefined &&
-                      downloadProgress.stage === "downloading" &&
-                      !downloadPaused &&
-                      ` · ${formatBytes(downloadProgress.speedBytesPerSec)}/s`}
-                  </div>
-                </>
-              )}
+              <div className="w-full h-2 rounded-full bg-gray-200 dark:bg-[#2c2d32] overflow-hidden">
+                <div
+                  className="h-full bg-brand-primary rounded-full transition-all duration-200"
+                  style={{
+                    width:
+                      downloadProgress.percent !== undefined
+                        ? `${String(downloadProgress.percent)}%`
+                        : "100%",
+                  }}
+                />
+              </div>
+              <div className="text-xs text-gray-500 dark:text-gray-400">
+                {downloadProgress.total !== undefined
+                  ? `${formatBytes(downloadProgress.downloaded)} / ${formatBytes(downloadProgress.total)}`
+                  : formatBytes(downloadProgress.downloaded)}
+                {downloadProgress.speedBytesPerSec !== undefined &&
+                  downloadProgress.stage === "downloading" &&
+                  !downloadPaused &&
+                  ` · ${formatBytes(downloadProgress.speedBytesPerSec)}/s`}
+              </div>
             </div>
           )}
 
