@@ -497,6 +497,7 @@ pub fn run() {
             file_download::ensure_download_directory,
             media_download::video_source_1_download_media,
             media_download::video_source_2_download_media,
+            media_download::video_source_3_download_media,
             file_upload::commands::start_file_upload,
             file_upload::commands::pause_upload,
             file_upload::commands::resume_upload,

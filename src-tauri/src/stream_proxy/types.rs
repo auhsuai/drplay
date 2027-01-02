@@ -79,7 +79,7 @@ pub(crate) const IDLE_ABORT_STATUS: u16 = 499;
 /// ceiling for a numeric upstream `Retry-After` (production: 5s). A struct so
 /// tests can shrink the waits instead of sleeping real backoffs.
 #[derive(Clone, Copy)]
-pub(super) struct RetryPolicy {
+pub(crate) struct RetryPolicy {
     pub(super) backoffs: [Duration; 2],
     pub(super) retry_after_cap: Duration,
 }

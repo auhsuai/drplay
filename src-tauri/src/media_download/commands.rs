@@ -2,21 +2,23 @@
 
 use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
 use tauri::ipc::Channel;
 
 use super::engine::{
-    download_hls, download_hx, download_parts, media_http_client, wait_cooldown, DownloadCtx,
-    DownloadOutcome,
+    download_hls, download_hls_with_recovery, download_hx, download_parts, download_subtitle_vtt,
+    media_http_client, wait_cooldown, DownloadCtx, DownloadOutcome, HlsRecovery,
 };
+use super::source3::{default_source3_file_base, source3_recovery_retryable};
 use super::throttle::{
     cooldown_range_ms, tokio_sleep_fn, CooldownTracker, MediaThrottle, ThrottleConfig,
 };
 use super::types::{
     HhpandaDownloadCandidate, HhpandaDownloadRequest, MediaDownloadCooldown, MediaDownloadError,
-    MediaDownloadProgress, MediaDownloadResult, StpDownloadRequest,
+    MediaDownloadProgress, MediaDownloadResult, Source3DownloadRequest, StpDownloadRequest,
 };
 use crate::file_download;
 
@@ -155,6 +157,10 @@ enum MediaSource {
         server: Option<String>,
         quality: Option<String>,
     },
+    Source3 {
+        episode_id: String,
+        show_title: Option<String>,
+    },
 }
 
 enum OpenSession {
@@ -165,6 +171,11 @@ enum OpenSession {
     Stp {
         url: String,
         resolved: crate::sieutamphim::StpResolveResult,
+    },
+    Source3 {
+        episode_id: String,
+        url: String,
+        subtitle_url: Option<String>,
     },
 }
 
@@ -182,6 +193,31 @@ fn map_file_download_error(error: file_download::FileDownloadError) -> MediaDown
     let prefix = format!("{code}: ");
     let detail = full.strip_prefix(&prefix).unwrap_or(&full).to_string();
     MediaDownloadError::new(code, detail)
+}
+
+async fn open_source3_episode_session(
+    app: &tauri::AppHandle,
+    episode_id: &str,
+) -> Result<OpenSession, MediaDownloadError> {
+    let record = crate::stream_proxy::lookup_source3_episode_for_open_stream(episode_id)
+        .map_err(MediaDownloadError::media_unavailable)?;
+    let handle = crate::stream_proxy::open_source3_resolved_stream(app, &record)
+        .await
+        .map_err(MediaDownloadError::media_unavailable)?;
+    Ok(OpenSession::Source3 {
+        episode_id: episode_id.to_string(),
+        url: handle.url,
+        subtitle_url: handle.subtitle_url,
+    })
+}
+
+fn close_source3_session(app: &tauri::AppHandle, url: &str) {
+    if let Err(error) =
+        crate::stream_proxy::video_source_3_close_stream(app.clone(), url.to_string())
+    {
+        let clean = crate::log_redaction::redact_text(&error);
+        log::warn!("[media_download] close source3 relay session failed: {clean}");
+    }
 }
 
 async fn open_session(
@@ -236,22 +272,105 @@ async fn open_session(
                 resolved,
             })
         }
+        MediaSource::Source3 { episode_id, .. } => {
+            open_source3_episode_session(app, episode_id).await
+        }
     }
 }
 
 fn close_session(app: &tauri::AppHandle, session: &OpenSession) {
-    let result = match session {
+    match session {
         OpenSession::Hhpanda { url, .. } => {
-            crate::stream_proxy::video_source_1_close_stream(app.clone(), url.clone())
+            let result = crate::stream_proxy::video_source_1_close_stream(app.clone(), url.clone());
+            if let Err(error) = result {
+                let clean = crate::log_redaction::redact_text(&error);
+                log::warn!("[media_download] close relay session failed: {clean}");
+            }
         }
         OpenSession::Stp { url, .. } => {
-            crate::stream_proxy::video_source_2_close_stream(app.clone(), url.clone())
+            let result = crate::stream_proxy::video_source_2_close_stream(app.clone(), url.clone());
+            if let Err(error) = result {
+                let clean = crate::log_redaction::redact_text(&error);
+                log::warn!("[media_download] close relay session failed: {clean}");
+            }
+        }
+        OpenSession::Source3 { url, .. } => close_source3_session(app, url),
+    }
+}
+
+/// Re-opens the source3 relay session from the registry when a segment/token
+/// failure says the current session is dead, closing the old session first.
+struct Source3SessionRecovery<'a> {
+    app: &'a tauri::AppHandle,
+    episode_id: String,
+    url: String,
+    subtitle_url: Option<String>,
+}
+
+impl Source3SessionRecovery<'_> {
+    fn session_url(&self) -> &str {
+        &self.url
+    }
+
+    fn subtitle_url(&self) -> Option<&str> {
+        self.subtitle_url.as_deref()
+    }
+}
+
+impl HlsRecovery for Source3SessionRecovery<'_> {
+    fn should_retry(&self, error: &MediaDownloadError) -> bool {
+        source3_recovery_retryable(error)
+    }
+
+    fn recover<'a>(
+        &'a mut self,
+    ) -> Pin<Box<dyn Future<Output = Result<String, MediaDownloadError>> + Send + 'a>> {
+        Box::pin(async move {
+            close_source3_session(self.app, &self.url);
+            let refreshed = open_source3_episode_session(self.app, &self.episode_id).await?;
+            let OpenSession::Source3 {
+                url, subtitle_url, ..
+            } = refreshed
+            else {
+                return Err(MediaDownloadError::media_unavailable(
+                    "unexpected source3 session type",
+                ));
+            };
+            self.url = url.clone();
+            self.subtitle_url = subtitle_url;
+            log::info!("[media_download] video-source-3 relay session refreshed");
+            Ok(url)
+        })
+    }
+}
+
+fn resolve_source3_dest_base(
+    show_title: Option<&str>,
+    episode_id: &str,
+) -> Result<String, MediaDownloadError> {
+    let record = match crate::source_registry::source3_episode_lookup(episode_id) {
+        Ok(record) => record,
+        Err(crate::source_registry::LookupError::InvalidIdFormat) => {
+            return Err(MediaDownloadError::media_unavailable(
+                "invalid source3 episode id",
+            ))
+        }
+        Err(crate::source_registry::LookupError::UnknownId) => {
+            return Err(MediaDownloadError::media_unavailable(
+                "source3 episode not in registry",
+            ))
+        }
+        Err(crate::source_registry::LookupError::RegistryUnavailable) => {
+            return Err(MediaDownloadError::media_unavailable(
+                "source registry unavailable",
+            ))
         }
     };
-    if let Err(error) = result {
-        let clean = crate::log_redaction::redact_text(&error);
-        log::warn!("[media_download] close relay session failed: {clean}");
-    }
+    let name = default_source3_file_base(show_title, &record.episode_key, &record.episode_label);
+    let root = file_download::download_root().ok_or_else(|| {
+        MediaDownloadError::new("invalid_path", "no download folder is registered")
+    })?;
+    Ok(root.join(name).to_string_lossy().into_owned())
 }
 
 async fn run_engine(
@@ -278,6 +397,7 @@ async fn run_engine(
                 "unsupported engine {other:?}"
             ))),
         },
+        OpenSession::Source3 { url, .. } => download_hls(ctx, url).await,
     }
 }
 
@@ -298,7 +418,16 @@ async fn execute_media(
     })?;
 
     let outcome = async {
-        let base_path = validate_dest_base(&dest_path)?;
+        let base_path = match &source {
+            MediaSource::Source3 {
+                episode_id,
+                show_title,
+            } if dest_path.trim().is_empty() => {
+                let default_dest = resolve_source3_dest_base(show_title.as_deref(), episode_id)?;
+                validate_dest_base(&default_dest)?
+            }
+            _ => validate_dest_base(&dest_path)?,
+        };
         // Only the inter-episode cooldown is configurable: the linear
         // single-request download, per-request delay and rate cap stay on.
         let (cooldown_min_ms, cooldown_max_ms) = cooldown_range_ms(cooldown_config);
@@ -340,8 +469,56 @@ async fn execute_media(
             client,
             on_progress,
         );
-        let result = run_engine(&mut ctx, &session).await;
-        close_session(app, &session);
+        let mut recovery = match &session {
+            OpenSession::Source3 {
+                episode_id,
+                url,
+                subtitle_url,
+            } => Some(Source3SessionRecovery {
+                app,
+                episode_id: episode_id.clone(),
+                url: url.clone(),
+                subtitle_url: subtitle_url.clone(),
+            }),
+            _ => None,
+        };
+        let result = match &session {
+            OpenSession::Source3 { url, .. } => {
+                download_hls_with_recovery(
+                    &mut ctx,
+                    url,
+                    recovery
+                        .as_mut()
+                        .map(|hook| hook as &mut dyn HlsRecovery),
+                )
+                .await
+            }
+            _ => run_engine(&mut ctx, &session).await,
+        };
+        let result = match result {
+            Ok(outcome) => {
+                let subtitle_url = recovery
+                    .as_ref()
+                    .and_then(|hook| hook.subtitle_url())
+                    .map(str::to_string);
+                if let Some(subtitle_url) = subtitle_url {
+                    match download_subtitle_vtt(&mut ctx, &subtitle_url, &outcome.path).await {
+                        Ok(Some(_)) => log::info!("[media_download] source3 subtitle saved"),
+                        Ok(None) => {}
+                        Err(error) => {
+                            log::warn!("[media_download] source3 subtitle skipped: {error}")
+                        }
+                    }
+                }
+                Ok(outcome)
+            }
+            Err(error) => Err(error),
+        };
+        if let Some(hook) = recovery.as_ref() {
+            close_source3_session(app, hook.session_url());
+        } else {
+            close_session(app, &session);
+        }
         result
     }
     .await;
@@ -399,6 +576,30 @@ pub async fn video_source_2_download_media(
     .await;
     result.map_err(|error| {
         log::warn!("[media_download] video-source-2 download failed: {error}");
+        error.to_wire()
+    })
+}
+
+#[tauri::command]
+pub async fn video_source_3_download_media(
+    app: tauri::AppHandle,
+    request: Source3DownloadRequest,
+    on_progress: Channel<MediaDownloadProgress>,
+) -> Result<MediaDownloadResult, String> {
+    let result = execute_media(
+        &app,
+        request.download_id,
+        request.dest_path,
+        &on_progress,
+        MediaSource::Source3 {
+            episode_id: request.episode_id,
+            show_title: request.show_title,
+        },
+        request.cooldown,
+    )
+    .await;
+    result.map_err(|error| {
+        log::warn!("[media_download] video-source-3 download failed: {error}");
         error.to_wire()
     })
 }

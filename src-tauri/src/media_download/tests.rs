@@ -3,24 +3,33 @@
 //! the rate/delay assertions run instantly.
 
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::commands::{resolve_hhpanda_first, resolve_output_base, try_acquire_active};
 use super::engine::{
-    download_hls, download_hx, download_parts, media_http_client, wait_cooldown, DownloadCtx,
-    DownloadOutcome,
+    download_hls, download_hls_with_recovery, download_hx, download_parts, download_subtitle_vtt,
+    media_http_client, wait_cooldown, DownloadCtx, DownloadOutcome, HlsRecovery,
+    MAX_HLS_RECOVERIES,
 };
 use super::playlist::encrypt_aes128_cbc_pkcs7;
+use super::source3::{
+    default_source3_file_base, sanitize_windows_file_component, source3_recovery_retryable,
+};
 use super::throttle::{cooldown_range_ms, CooldownTracker, MediaThrottle, SleepFn, ThrottleConfig};
 use super::types::{
     HhpandaDownloadCandidate, HhpandaDownloadRequest, MediaDownloadCooldown, MediaDownloadError,
-    MediaDownloadProgress, StpDownloadRequest,
+    MediaDownloadProgress, Source3DownloadRequest, StpDownloadRequest,
 };
 use crate::file_download::{self, DownloadAction, DownloadControl};
 use crate::hhpanda::HhpandaResolveResult;
+use crate::source_registry::Source3EpisodeRecord;
+use crate::stream_proxy::server::{spawn_proxy_with_source3_and_retry, ErrorSink, RetryPolicy};
+use crate::stream_proxy::{Source3StreamHub, TokenSource};
 
 // ---------------------------------------------------------------------------
 // Mock relay server
@@ -1298,4 +1307,644 @@ fn error_wire_format_is_code_colon_detail() {
 #[allow(dead_code)]
 fn outcome_type_check(outcome: &DownloadOutcome) -> &PathBuf {
     &outcome.path
+}
+
+// ---------------------------------------------------------------------------
+// Video source 3 (Rophim) download support
+// ---------------------------------------------------------------------------
+
+#[test]
+fn source3_download_request_deserializes_defaults_and_fields() {
+    let minimal: Source3DownloadRequest = serde_json::from_value(serde_json::json!({
+        "downloadId": "d3",
+        "episodeId": "ve3_1234567890abcdef12345678"
+    }))
+    .expect("source3 request with defaults parses");
+    assert_eq!(minimal.download_id, "d3");
+    assert_eq!(minimal.episode_id, "ve3_1234567890abcdef12345678");
+    assert_eq!(minimal.dest_path, "");
+    assert_eq!(minimal.show_title, None);
+    assert_eq!(minimal.cooldown, None);
+
+    let full: Source3DownloadRequest = serde_json::from_value(serde_json::json!({
+        "downloadId": "d3",
+        "destPath": "C:/tmp/tap-11",
+        "episodeId": "ve3_1234567890abcdef12345678",
+        "showTitle": "Đấu La Đại Lục",
+        "cooldown": { "minSecs": 0, "maxSecs": 0 }
+    }))
+    .expect("source3 request with fields parses");
+    assert_eq!(full.dest_path, "C:/tmp/tap-11");
+    assert_eq!(full.show_title.as_deref(), Some("Đấu La Đại Lục"));
+    assert_eq!(
+        full.cooldown,
+        Some(MediaDownloadCooldown {
+            min_secs: 0.0,
+            max_secs: 0.0
+        })
+    );
+}
+
+#[test]
+fn source3_default_file_name_uses_required_format_and_handles_missing_parts() {
+    assert_eq!(
+        default_source3_file_base(Some("Đấu La Đại Lục"), "11", "Tập 11"),
+        "Tập 11 - Đấu La Đại Lục - Rophim"
+    );
+    assert_eq!(
+        default_source3_file_base(Some("  "), "11", "Tập 11"),
+        "Tập 11 - Rophim"
+    );
+    assert_eq!(
+        default_source3_file_base(None, "", "Tập 11"),
+        "Tập 11 - Rophim"
+    );
+    assert_eq!(
+        default_source3_file_base(Some("Phim A"), "", ""),
+        "Phim A - Rophim"
+    );
+    assert_eq!(default_source3_file_base(None, "", ""), "Rophim");
+}
+
+#[test]
+fn source3_file_name_sanitizer_is_windows_safe_and_keeps_vietnamese_utf8() {
+    assert_eq!(
+        sanitize_windows_file_component(r#"A<B>:C"D/E\F|G?H*I"#),
+        "A B C D E F G H I"
+    );
+    assert_eq!(sanitize_windows_file_component("  Tập 11...  "), "Tập 11");
+    assert_eq!(sanitize_windows_file_component("CON"), "_CON");
+    assert_eq!(sanitize_windows_file_component("nul.ts"), "_nul.ts");
+    assert_eq!(
+        sanitize_windows_file_component("\u{0007}Tên\tphim\n"),
+        "Tên phim"
+    );
+    assert_eq!(sanitize_windows_file_component(""), "video");
+    let long = "á".repeat(300);
+    let capped = sanitize_windows_file_component(&long);
+    assert!(capped.chars().count() <= 120);
+    assert!(capped.chars().all(|ch| ch == 'á'));
+}
+
+#[test]
+fn source3_recovery_only_retries_session_token_or_transient_errors() {
+    for status in [401, 403, 404, 410, 502, 503] {
+        let error = MediaDownloadError::with_http_status("http_status", "relay", status);
+        assert!(
+            source3_recovery_retryable(&error),
+            "HTTP {status} must be recoverable"
+        );
+    }
+    assert!(source3_recovery_retryable(&MediaDownloadError::new(
+        "network",
+        "transient"
+    )));
+    assert!(source3_recovery_retryable(&MediaDownloadError::new(
+        "idle_timeout",
+        "stalled"
+    )));
+
+    for error in [
+        MediaDownloadError::with_http_status("http_status", "bad request", 400),
+        MediaDownloadError::new("io", "disk full"),
+        MediaDownloadError::cancelled(),
+        MediaDownloadError::already_exists(),
+        MediaDownloadError::unsupported("bad playlist"),
+        MediaDownloadError::new("size_mismatch", "short"),
+        MediaDownloadError::new("media_unavailable", "no bytes"),
+    ] {
+        assert!(
+            !source3_recovery_retryable(&error),
+            "non-session error must not trigger re-resolve: {error}"
+        );
+    }
+}
+
+struct FakeRecovery {
+    playlist_url: String,
+    calls: Arc<AtomicUsize>,
+    fail_with: Option<&'static str>,
+}
+
+impl HlsRecovery for FakeRecovery {
+    fn should_retry(&self, error: &MediaDownloadError) -> bool {
+        source3_recovery_retryable(error)
+    }
+
+    fn recover<'a>(
+        &'a mut self,
+    ) -> Pin<Box<dyn Future<Output = Result<String, MediaDownloadError>> + Send + 'a>> {
+        Box::pin(async move {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if let Some(detail) = self.fail_with {
+                return Err(MediaDownloadError::media_unavailable(detail));
+            }
+            Ok(self.playlist_url.clone())
+        })
+    }
+}
+
+#[tokio::test]
+async fn download_hls_with_recovery_resumes_the_failed_segment_without_restarting() {
+    let dir = TestDir::new();
+    let playlist = "#EXTM3U\n#EXTINF:2.0,\n/seg/0\n#EXTINF:2.0,\n/seg/1\n#EXTINF:2.0,\n/seg/2\n#EXT-X-ENDLIST\n";
+    let seg1_hits = Arc::new(AtomicUsize::new(0));
+    let seg1_hits_handler = Arc::clone(&seg1_hits);
+    let server = MockServer::start(Arc::new(move |req| match req.path.as_str() {
+        "/entry.m3u8" => MockReply::ok(playlist.as_bytes().to_vec()),
+        "/seg/0" => MockReply::ok(b"AAA".to_vec()),
+        "/seg/1" => {
+            if seg1_hits_handler.fetch_add(1, Ordering::SeqCst) == 0 {
+                MockReply::status(404, "session expired")
+            } else {
+                MockReply::ok(b"BBB".to_vec())
+            }
+        }
+        "/seg/2" => MockReply::ok(b"CCC".to_vec()),
+        _ => MockReply::status(404, "missing"),
+    }));
+    let (id, control) = fresh_control("hls-recover");
+    let (sleep, _) = recording_sleep();
+    let mut ctx = make_ctx(
+        &dir,
+        id.clone(),
+        control,
+        ThrottleConfig::unlimited(),
+        sleep,
+        Arc::new(Mutex::new(Vec::new())),
+    );
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut recovery = FakeRecovery {
+        playlist_url: server.url("/entry.m3u8"),
+        calls: Arc::clone(&calls),
+        fail_with: None,
+    };
+
+    let outcome =
+        download_hls_with_recovery(&mut ctx, &server.url("/entry.m3u8"), Some(&mut recovery))
+            .await
+            .expect("recovers and finishes");
+
+    assert_eq!(outcome.path, dir.file("Episode.ts"));
+    assert_eq!(std::fs::read(&outcome.path).unwrap(), b"AAABBBCCC");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(seg1_hits.load(Ordering::SeqCst), 2);
+    let paths = server.paths();
+    assert_eq!(
+        paths.iter().filter(|path| *path == "/seg/0").count(),
+        1,
+        "must continue from the failed segment, not restart"
+    );
+    assert_eq!(paths.iter().filter(|path| *path == "/seg/1").count(), 2);
+    assert_eq!(paths.iter().filter(|path| *path == "/seg/2").count(), 1);
+    assert_eq!(paths.iter().filter(|path| *path == "/entry.m3u8").count(), 2);
+    assert_eq!(temp_files_left(&dir), vec!["Episode.ts".to_string()]);
+    file_download::unregister(&id);
+}
+
+#[tokio::test]
+async fn download_hls_with_recovery_stops_after_the_budget_and_cleans_up() {
+    let dir = TestDir::new();
+    let playlist =
+        "#EXTM3U\n#EXTINF:2.0,\n/seg/0\n#EXTINF:2.0,\n/seg/1\n#EXT-X-ENDLIST\n";
+    let server = MockServer::start(route_handler(vec![
+        ("/entry.m3u8", MockReply::ok(playlist)),
+        ("/seg/0", MockReply::ok(b"AAA".to_vec())),
+        ("/seg/1", MockReply::status(502, "upstream token expired")),
+    ]));
+    let (id, control) = fresh_control("hls-budget");
+    let (sleep, _) = recording_sleep();
+    let mut ctx = make_ctx(
+        &dir,
+        id.clone(),
+        control,
+        ThrottleConfig::unlimited(),
+        sleep,
+        Arc::new(Mutex::new(Vec::new())),
+    );
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut recovery = FakeRecovery {
+        playlist_url: server.url("/entry.m3u8"),
+        calls: Arc::clone(&calls),
+        fail_with: None,
+    };
+
+    let error =
+        download_hls_with_recovery(&mut ctx, &server.url("/entry.m3u8"), Some(&mut recovery))
+            .await
+            .expect_err("budget exhausted must fail");
+
+    assert_eq!(error.code, "http_status");
+    assert_eq!(error.status, Some(502));
+    assert_eq!(calls.load(Ordering::SeqCst), MAX_HLS_RECOVERIES);
+    assert_eq!(
+        server
+            .paths()
+            .iter()
+            .filter(|path| *path == "/seg/1")
+            .count(),
+        1 + MAX_HLS_RECOVERIES
+    );
+    assert!(
+        temp_files_left(&dir).is_empty(),
+        "failed download must remove the part file"
+    );
+    file_download::unregister(&id);
+}
+
+#[tokio::test]
+async fn download_hls_with_recovery_does_not_retry_non_session_errors() {
+    let dir = TestDir::new();
+    let playlist =
+        "#EXTM3U\n#EXTINF:2.0,\n/seg/0\n#EXTINF:2.0,\n/seg/1\n#EXT-X-ENDLIST\n";
+    let server = MockServer::start(route_handler(vec![
+        ("/entry.m3u8", MockReply::ok(playlist)),
+        ("/seg/0", MockReply::ok(b"AAA".to_vec())),
+        ("/seg/1", MockReply::status(400, "bad request")),
+    ]));
+    let (id, control) = fresh_control("hls-no-retry");
+    let (sleep, _) = recording_sleep();
+    let mut ctx = make_ctx(
+        &dir,
+        id.clone(),
+        control,
+        ThrottleConfig::unlimited(),
+        sleep,
+        Arc::new(Mutex::new(Vec::new())),
+    );
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut recovery = FakeRecovery {
+        playlist_url: server.url("/entry.m3u8"),
+        calls: Arc::clone(&calls),
+        fail_with: None,
+    };
+
+    let error =
+        download_hls_with_recovery(&mut ctx, &server.url("/entry.m3u8"), Some(&mut recovery))
+            .await
+            .expect_err("400 must fail immediately");
+
+    assert_eq!(error.code, "http_status");
+    assert_eq!(error.status, Some(400));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(temp_files_left(&dir).is_empty());
+    file_download::unregister(&id);
+}
+
+#[tokio::test]
+async fn download_hls_with_recovery_returns_recovery_failure_controlled() {
+    let dir = TestDir::new();
+    let playlist =
+        "#EXTM3U\n#EXTINF:2.0,\n/seg/0\n#EXTINF:2.0,\n/seg/1\n#EXT-X-ENDLIST\n";
+    let server = MockServer::start(route_handler(vec![
+        ("/entry.m3u8", MockReply::ok(playlist)),
+        ("/seg/0", MockReply::ok(b"AAA".to_vec())),
+        ("/seg/1", MockReply::status(502, "upstream token expired")),
+    ]));
+    let (id, control) = fresh_control("hls-recover-fail");
+    let (sleep, _) = recording_sleep();
+    let mut ctx = make_ctx(
+        &dir,
+        id.clone(),
+        control,
+        ThrottleConfig::unlimited(),
+        sleep,
+        Arc::new(Mutex::new(Vec::new())),
+    );
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut recovery = FakeRecovery {
+        playlist_url: server.url("/entry.m3u8"),
+        calls: Arc::clone(&calls),
+        fail_with: Some("session refresh failed"),
+    };
+
+    let error =
+        download_hls_with_recovery(&mut ctx, &server.url("/entry.m3u8"), Some(&mut recovery))
+            .await
+            .expect_err("recovery failure must fail the download");
+
+    assert_eq!(error.code, "media_unavailable");
+    assert_eq!(error.detail, "session refresh failed");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(temp_files_left(&dir).is_empty());
+    file_download::unregister(&id);
+}
+
+#[tokio::test]
+async fn download_hls_with_recovery_rejects_a_changed_playlist() {
+    let dir = TestDir::new();
+    let playlist =
+        "#EXTM3U\n#EXTINF:2.0,\n/seg/0\n#EXTINF:2.0,\n/seg/1\n#EXTINF:2.0,\n/seg/2\n#EXT-X-ENDLIST\n";
+    let changed = "#EXTM3U\n#EXTINF:2.0,\n/seg/0\n#EXTINF:2.0,\n/seg/1\n#EXT-X-ENDLIST\n";
+    let server = MockServer::start(route_handler(vec![
+        ("/entry.m3u8", MockReply::ok(playlist)),
+        ("/changed.m3u8", MockReply::ok(changed)),
+        ("/seg/0", MockReply::ok(b"AAA".to_vec())),
+        ("/seg/1", MockReply::status(502, "upstream token expired")),
+    ]));
+    let (id, control) = fresh_control("hls-recover-changed");
+    let (sleep, _) = recording_sleep();
+    let mut ctx = make_ctx(
+        &dir,
+        id.clone(),
+        control,
+        ThrottleConfig::unlimited(),
+        sleep,
+        Arc::new(Mutex::new(Vec::new())),
+    );
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut recovery = FakeRecovery {
+        playlist_url: server.url("/changed.m3u8"),
+        calls: Arc::clone(&calls),
+        fail_with: None,
+    };
+
+    let error =
+        download_hls_with_recovery(&mut ctx, &server.url("/entry.m3u8"), Some(&mut recovery))
+            .await
+            .expect_err("changed playlist must fail controlled");
+
+    assert_eq!(error.code, "media_unavailable");
+    assert!(error.detail.contains("segment count changed"), "{error}");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(temp_files_left(&dir).is_empty());
+    file_download::unregister(&id);
+}
+
+#[tokio::test]
+async fn download_subtitle_vtt_writes_sibling_vtt_and_skips_missing_or_empty() {
+    let dir = TestDir::new();
+    let vtt = "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nXin chào\n".as_bytes().to_vec();
+    let server = MockServer::start(route_handler(vec![
+        ("/subtitle.vtt", MockReply::ok(vtt.clone())),
+        ("/empty.vtt", MockReply::ok(Vec::new())),
+        ("/header-only.vtt", MockReply::ok(b"WEBVTT\n".to_vec())),
+    ]));
+    let (id, control) = fresh_control("subtitle");
+    let (sleep, _) = recording_sleep();
+    let mut ctx = make_ctx(
+        &dir,
+        id.clone(),
+        control,
+        ThrottleConfig::unlimited(),
+        sleep,
+        Arc::new(Mutex::new(Vec::new())),
+    );
+    let video = dir.file("Tập 11 - Phim - Rophim.ts");
+    std::fs::write(&video, b"video").expect("write video");
+
+    let saved = download_subtitle_vtt(&mut ctx, &server.url("/subtitle.vtt"), &video)
+        .await
+        .expect("subtitle download")
+        .expect("subtitle saved");
+    assert_eq!(saved, dir.file("Tập 11 - Phim - Rophim.vtt"));
+    assert_eq!(std::fs::read(&saved).unwrap(), vtt);
+
+    let missing = download_subtitle_vtt(&mut ctx, &server.url("/missing.vtt"), &video)
+        .await
+        .expect("404 subtitle is optional");
+    assert!(missing.is_none());
+
+    let empty = download_subtitle_vtt(&mut ctx, &server.url("/empty.vtt"), &video)
+        .await
+        .expect("empty subtitle is optional");
+    assert!(empty.is_none());
+
+    let header_only = download_subtitle_vtt(&mut ctx, &server.url("/header-only.vtt"), &video)
+        .await
+        .expect("header-only subtitle is optional");
+    assert!(header_only.is_none());
+
+    assert!(!dir.file("Tập 11 - Phim - Rophim.vtt.part").exists());
+    file_download::unregister(&id);
+}
+
+struct TestProxyTokens;
+
+impl TokenSource for TestProxyTokens {
+    fn current(&self) -> Option<String> {
+        None
+    }
+
+    fn refresh(
+        self: Arc<Self>,
+        _force: bool,
+    ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> {
+        Box::pin(async { Err("drive token must not be used for source3".to_string()) })
+    }
+}
+
+fn dl_encode_test_pes_ts(prefix: u8, ticks: u64) -> [u8; 5] {
+    let ticks = ticks & ((1u64 << 33) - 1);
+    [
+        (prefix << 4) | ((((ticks >> 30) & 0x07) as u8) << 1) | 0x01,
+        ((ticks >> 22) & 0xFF) as u8,
+        ((((ticks >> 15) & 0x7F) as u8) << 1) | 0x01,
+        ((ticks >> 7) & 0xFF) as u8,
+        (((ticks & 0x7F) as u8) << 1) | 0x01,
+    ]
+}
+
+fn dl_make_pes_packet(
+    pid: u16,
+    stream_id: u8,
+    pts: u64,
+    dts: Option<u64>,
+    pcr: Option<u64>,
+    cc: u8,
+) -> [u8; 188] {
+    let mut packet = [0u8; 188];
+    packet[0] = 0x47;
+    packet[1] = 0x40 | (((pid >> 8) as u8) & 0x1F);
+    packet[2] = pid as u8;
+    packet[3] = if pcr.is_some() {
+        0x30 | (cc & 0x0F)
+    } else {
+        0x10 | (cc & 0x0F)
+    };
+    let payload_start = if let Some(pcr) = pcr {
+        packet[4] = 7;
+        packet[5] = 0x10;
+        let base = pcr & ((1u64 << 33) - 1);
+        packet[6] = (base >> 25) as u8;
+        packet[7] = (base >> 17) as u8;
+        packet[8] = (base >> 9) as u8;
+        packet[9] = (base >> 1) as u8;
+        packet[10] = (((base & 1) as u8) << 7) | 0x7E;
+        packet[11] = 0;
+        12
+    } else {
+        4
+    };
+    let p = &mut packet[payload_start..];
+    p[0..3].copy_from_slice(&[0, 0, 1]);
+    p[3] = stream_id;
+    p[4] = 0;
+    p[5] = 0;
+    p[6] = 0x80;
+    p[7] = if dts.is_some() { 0xC0 } else { 0x80 };
+    p[8] = if dts.is_some() { 10 } else { 5 };
+    let pts_prefix = if dts.is_some() { 0x3 } else { 0x2 };
+    p[9..14].copy_from_slice(&dl_encode_test_pes_ts(pts_prefix, pts));
+    if let Some(dts) = dts {
+        p[14..19].copy_from_slice(&dl_encode_test_pes_ts(0x1, dts));
+    }
+    packet
+}
+
+fn dl_make_continuation_packet(pid: u16, cc: u8, fill: u8) -> [u8; 188] {
+    let mut packet = [fill; 188];
+    packet[0] = 0x47;
+    packet[1] = ((pid >> 8) as u8) & 0x1F;
+    packet[2] = pid as u8;
+    packet[3] = 0x10 | (cc & 0x0F);
+    packet
+}
+
+fn dl_make_timestamped_ts(base_ticks: u64, fill: u8) -> Vec<u8> {
+    let video = dl_make_pes_packet(
+        0x100,
+        0xE0,
+        base_ticks + 5_400,
+        Some(base_ticks + 1_800),
+        Some(base_ticks + 900),
+        0,
+    );
+    let audio = dl_make_pes_packet(0x101, 0xC0, base_ticks, None, None, 0);
+    let cont = dl_make_continuation_packet(0x100, 1, fill);
+    let audio2 = dl_make_pes_packet(0x101, 0xC0, base_ticks + 1_920, None, None, 1);
+    let mut out = Vec::with_capacity(188 * 4);
+    for packet in [video, audio, cont, audio2] {
+        out.extend_from_slice(&packet);
+    }
+    out
+}
+
+fn dl_decode_test_pes_ts(field: &[u8]) -> u64 {
+    (((field[0] & 0x0E) as u64) << 29)
+        | ((field[1] as u64) << 22)
+        | (((field[2] & 0xFE) as u64) << 14)
+        | ((field[3] as u64) << 7)
+        | ((field[4] as u64) >> 1)
+}
+
+fn dl_parse_ts_pes_dts(bytes: &[u8]) -> Vec<u64> {
+    assert_eq!(bytes.len() % 188, 0, "TS length must be packet aligned");
+    let mut pes = Vec::new();
+    for packet in bytes.chunks_exact(188) {
+        assert_eq!(packet[0], 0x47, "TS sync byte");
+        let afc = (packet[3] >> 4) & 3;
+        let mut payload_start = 4usize;
+        if afc == 2 || afc == 3 {
+            let af_len = packet[4] as usize;
+            payload_start = 5 + af_len;
+        }
+        if !(afc == 1 || afc == 3) || packet[1] & 0x40 == 0 {
+            continue;
+        }
+        let payload = &packet[payload_start..];
+        if payload.len() < 9 || payload[0..3] != [0, 0, 1] || payload[6] & 0xC0 != 0x80 {
+            continue;
+        }
+        let flags = (payload[7] >> 6) & 3;
+        if flags == 2 || flags == 3 {
+            pes.push(dl_decode_test_pes_ts(&payload[9..14]));
+            if flags == 3 {
+                pes.push(dl_decode_test_pes_ts(&payload[14..19]));
+            }
+        }
+    }
+    pes
+}
+
+#[tokio::test]
+async fn download_hls_over_source3_relay_produces_monotonic_ts_across_discontinuity() {
+    const SEC: u64 = 90_000;
+    let s0 = dl_make_timestamped_ts(10 * SEC, 1);
+    let s1 = dl_make_timestamped_ts(14 * SEC, 2);
+    let s2 = dl_make_timestamped_ts(126_000, 3);
+    let s3 = dl_make_timestamped_ts(486_000, 4);
+    let (u0, u1, u2, u3) = (s0, s1, s2, s3);
+    let playlist = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:4.0,\nseg0.ts\n#EXTINF:4.0,\nseg1.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:4.0,\nseg2.ts\n#EXTINF:4.0,\nseg3.ts\n#EXT-X-ENDLIST\n";
+    let upstream = MockServer::start(Arc::new(move |req| match req.path.as_str() {
+        "/kk/disc/master.m3u8" => MockReply::ok(playlist.as_bytes().to_vec())
+            .header("Content-Type", "application/vnd.apple.mpegurl"),
+        "/kk/disc/seg0.ts" => MockReply::ok(u0.clone()),
+        "/kk/disc/seg1.ts" => MockReply::ok(u1.clone()),
+        "/kk/disc/seg2.ts" => MockReply::ok(u2.clone()),
+        "/kk/disc/seg3.ts" => MockReply::ok(u3.clone()),
+        _ => MockReply::status(404, "missing"),
+    }));
+
+    let hub = Source3StreamHub::with_test_options(
+        Duration::from_secs(30),
+        4,
+        2,
+        1_000_000,
+        4096,
+    )
+    .expect("hub");
+    let record = Source3EpisodeRecord {
+        show_id: "vs3_0123456789abcdef01234567".to_string(),
+        show_slug: "source3-disc-test".to_string(),
+        source_kind: "kk".to_string(),
+        server_key: "kk:vietsub".to_string(),
+        server_label: "KK - Vietsub".to_string(),
+        episode_key: "11".to_string(),
+        episode_slug: "tap-11".to_string(),
+        episode_label: "Tập 11".to_string(),
+        media_kind: "hls".to_string(),
+        m3u8_url: Some(upstream.url("/kk/disc/master.m3u8")),
+        embed_url: None,
+        subtitle_url: None,
+    };
+    let handle = hub
+        .open_stream(&record, 0, "dl-disc-capability")
+        .await
+        .expect("open relay session");
+    let sink: ErrorSink = Arc::new(|_, _| {});
+    let proxy_port = spawn_proxy_with_source3_and_retry(
+        sink,
+        "http://127.0.0.1:9".to_string(),
+        Arc::new(TestProxyTokens),
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+        "dl-disc-capability".to_string(),
+        Arc::clone(&hub),
+        RetryPolicy::default(),
+    )
+    .expect("proxy");
+    let entry_url = handle
+        .url
+        .replace("http://127.0.0.1:0", &format!("http://127.0.0.1:{proxy_port}"));
+
+    let dir = TestDir::new();
+    let (id, control) = fresh_control("hls-disc");
+    let (sleep, _) = recording_sleep();
+    let mut ctx = make_ctx(
+        &dir,
+        id.clone(),
+        control,
+        ThrottleConfig::unlimited(),
+        sleep,
+        Arc::new(Mutex::new(Vec::new())),
+    );
+    let outcome = download_hls(&mut ctx, &entry_url)
+        .await
+        .expect("download relay playlist");
+
+    assert_eq!(outcome.path, dir.file("Episode.ts"));
+    let bytes = std::fs::read(&outcome.path).unwrap();
+    assert_eq!(bytes.len(), 4 * 188 * 4);
+    let pes = dl_parse_ts_pes_dts(&bytes);
+    assert_eq!(pes.len(), 16);
+    let segment_min: Vec<u64> = pes
+        .chunks(4)
+        .map(|chunk| *chunk.iter().min().expect("min timestamp"))
+        .collect();
+    assert_eq!(segment_min, vec![0, 4 * SEC, 8 * SEC, 12 * SEC]);
+    for pair in segment_min.windows(2) {
+        assert_eq!(pair[1] - pair[0], 4 * SEC, "4s EXTINF boundary");
+    }
+    file_download::unregister(&id);
 }

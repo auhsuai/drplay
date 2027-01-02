@@ -24,7 +24,7 @@ use super::sieutamphim::SieutamphimStreamHub;
 use super::source3::Source3StreamHub;
 use super::sports::SportsStreamHub;
 use super::timing::{self, SharedTiming, TimingEnd, TimingRecord};
-pub(super) use super::types::RetryPolicy;
+pub(crate) use super::types::RetryPolicy;
 use super::types::{ProxyBody, ProxyContext, TelegramStreamSource};
 use super::upstream::{build_upstream_url, fetch_upstream, is_valid_file_id};
 use super::TokenSource;
@@ -243,7 +243,7 @@ pub(super) fn spawn_proxy_with_sieutamphim_and_retry(
 /// Test entry point for the Video source 3 relay: injected hub, shrunk retry.
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
-pub(super) fn spawn_proxy_with_source3_and_retry(
+pub(crate) fn spawn_proxy_with_source3_and_retry(
     sink: ErrorSink,
     drive_base_url: String,
     tokens: Arc<dyn TokenSource>,

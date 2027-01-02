@@ -533,6 +533,32 @@ pub(crate) async fn open_sieutamphim_resolved_stream(
         .map_err(|error| crate::log_redaction::redact_text(&error))
 }
 
+/// Opens a Video source 3 relay session for an already-resolved registry
+/// record, starting the localhost proxy first when needed (idempotent). Used
+/// by the media downloader, which resolves server-side without touching
+/// playback state.
+pub(crate) async fn open_source3_resolved_stream(
+    app: &tauri::AppHandle,
+    record: &crate::source_registry::Source3EpisodeRecord,
+) -> Result<Source3StreamHandle, String> {
+    stream_proxy_start(app.clone()).await?;
+    let state = proxy_state(app);
+    let (port, capability, hub) = {
+        let guard = lock_state(&state)?;
+        let started = guard
+            .as_ref()
+            .ok_or_else(|| "stream proxy is not started".to_string())?;
+        (
+            started.port,
+            started.capability.clone(),
+            Arc::clone(&started.source3),
+        )
+    };
+    hub.open_stream(record, port, &capability)
+        .await
+        .map_err(|error| crate::log_redaction::redact_text(&error))
+}
+
 /// Extracts `{sid}` from `http://127.0.0.1:{port}/stream/{capability}/v1/{sid}/...`.
 fn hhpanda_session_id_from_url(url: &str) -> Option<&str> {
     let (_, tail) = url.split_once("/v1/")?;

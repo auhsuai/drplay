@@ -3,16 +3,18 @@
 //! sent; blocks are paced by [`MediaThrottle`]; `.part` files are renamed only
 //! after the complete output is verified, and removed on cancel/error.
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncSeekExt, AsyncWriteExt, SeekFrom};
 
 use crate::file_download::DownloadControl;
 
-use super::playlist::{decrypt_aes128_cbc_pkcs7, parse_hls_playlist, segment_iv};
+use super::playlist::{decrypt_aes128_cbc_pkcs7, parse_hls_playlist, segment_iv, HlsKey, HlsPlan};
 use super::throttle::{CooldownTracker, MediaThrottle};
 use super::types::{MediaDownloadError, MediaDownloadProgress};
 
@@ -33,11 +35,25 @@ const PAUSE_POLL: Duration = Duration::from_millis(200);
 const COOLDOWN_TICK: Duration = Duration::from_millis(250);
 const RENAME_RETRIES: u32 = 3;
 const RENAME_RETRY_DELAY: Duration = Duration::from_millis(100);
+/// Maximum session re-resolves allowed for one HLS download before failing
+/// with the last error instead of looping.
+pub(crate) const MAX_HLS_RECOVERIES: usize = 3;
+const MAX_SUBTITLE_VTT_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DownloadOutcome {
     pub path: PathBuf,
     pub size: u64,
+}
+
+/// Hook used by a source whose relay session/token can expire mid-download
+/// (Video source 3): decides whether a segment error is recoverable and
+/// refreshes the session, returning the new playlist URL.
+pub(crate) trait HlsRecovery: Send {
+    fn should_retry(&self, error: &MediaDownloadError) -> bool;
+    fn recover<'a>(
+        &'a mut self,
+    ) -> Pin<Box<dyn Future<Output = Result<String, MediaDownloadError>> + Send + 'a>>;
 }
 
 /// Per-download state shared by the engine helpers: progress counters, the
@@ -188,14 +204,16 @@ impl DownloadCtx {
         }
         let code = status.as_u16();
         if code == 404 || code == 410 {
-            return Err(MediaDownloadError::new(
+            return Err(MediaDownloadError::with_http_status(
                 "media_unavailable",
                 format!("media relay reported HTTP {code}"),
+                code,
             ));
         }
-        Err(MediaDownloadError::new(
+        Err(MediaDownloadError::with_http_status(
             "http_status",
             format!("media relay returned HTTP {code}"),
+            code,
         ))
     }
 
@@ -442,9 +460,11 @@ pub(crate) async fn download_hx(
             let status = response.status();
             let full_single = offset == 0 && end == size - 1 && status == reqwest::StatusCode::OK;
             if status != reqwest::StatusCode::PARTIAL_CONTENT && !full_single {
-                return Err(MediaDownloadError::new(
+                let code = status.as_u16();
+                return Err(MediaDownloadError::with_http_status(
                     "http_status",
-                    format!("media relay answered HTTP {}", status.as_u16()),
+                    format!("media relay answered HTTP {code}"),
+                    code,
                 ));
             }
             let written = ctx
@@ -488,6 +508,79 @@ pub(crate) async fn download_hx(
     })
 }
 
+async fn fetch_hls_plan(
+    ctx: &mut DownloadCtx,
+    playlist_url: &str,
+) -> Result<HlsPlan, MediaDownloadError> {
+    let response = ctx.get_response(playlist_url, None).await?;
+    let bytes =
+        read_response_limited(response, MAX_PLAYLIST_BYTES as u64, "media playlist").await?;
+    let text = String::from_utf8(bytes)
+        .map_err(|_| MediaDownloadError::unsupported("media playlist is not UTF-8"))?;
+    parse_hls_playlist(&text, playlist_url)
+}
+
+async fn fetch_hls_key(
+    ctx: &mut DownloadCtx,
+    plan: &HlsPlan,
+) -> Result<Option<(HlsKey, Vec<u8>)>, MediaDownloadError> {
+    let Some(key) = &plan.key else {
+        return Ok(None);
+    };
+    ctx.wait_if_paused().await?;
+    let response = ctx.get_response(&key.uri, None).await?;
+    let key_bytes = read_response_limited(response, KEY_BYTES_MAX, "media key").await?;
+    if key_bytes.len() != 16 {
+        return Err(MediaDownloadError::unsupported(
+            "AES-128 key must be 16 bytes",
+        ));
+    }
+    Ok(Some((key.clone(), key_bytes)))
+}
+
+/// Rewinds the part file and byte counter after a failed segment so a retry
+/// never duplicates partial bytes.
+async fn rollback_segment(
+    file: &mut tokio::fs::File,
+    ctx: &mut DownloadCtx,
+    bytes_before_segment: u64,
+) -> Result<(), MediaDownloadError> {
+    file.set_len(bytes_before_segment)
+        .await
+        .map_err(|error| MediaDownloadError::io(format!("rewind part file: {error}")))?;
+    file.seek(SeekFrom::Start(bytes_before_segment))
+        .await
+        .map_err(|error| MediaDownloadError::io(format!("rewind part file: {error}")))?;
+    ctx.downloaded = bytes_before_segment;
+    Ok(())
+}
+
+fn validate_refreshed_plan(
+    original: &HlsPlan,
+    refreshed: &HlsPlan,
+    resume_index: usize,
+) -> Result<(), MediaDownloadError> {
+    if original.is_fmp4() != refreshed.is_fmp4() || original.key.is_some() != refreshed.key.is_some()
+    {
+        return Err(MediaDownloadError::media_unavailable(
+            "media playlist structure changed after session refresh",
+        ));
+    }
+    if original.media_sequence != refreshed.media_sequence {
+        return Err(MediaDownloadError::media_unavailable(
+            "media playlist sequence changed after session refresh",
+        ));
+    }
+    if original.segments.len() != refreshed.segments.len()
+        || refreshed.segments.len() <= resume_index
+    {
+        return Err(MediaDownloadError::media_unavailable(
+            "media playlist segment count changed after session refresh",
+        ));
+    }
+    Ok(())
+}
+
 /// HLS (HHPanda `mse`/`native`, STP `kp`): parses the rewritten playlist,
 /// fetches map/key/segments one by one, writes `base.ts` (MPEG-TS) or
 /// `base.mp4` (fMP4 with `#EXT-X-MAP`), decrypting AES-128 segments.
@@ -495,12 +588,18 @@ pub(crate) async fn download_hls(
     ctx: &mut DownloadCtx,
     playlist_url: &str,
 ) -> Result<DownloadOutcome, MediaDownloadError> {
-    let response = ctx.get_response(playlist_url, None).await?;
-    let bytes =
-        read_response_limited(response, MAX_PLAYLIST_BYTES as u64, "media playlist").await?;
-    let text = String::from_utf8(bytes)
-        .map_err(|_| MediaDownloadError::unsupported("media playlist is not UTF-8"))?;
-    let plan = parse_hls_playlist(&text, playlist_url)?;
+    download_hls_with_recovery(ctx, playlist_url, None).await
+}
+
+/// Same linear HLS downloader with an optional bounded session-recovery hook:
+/// on a retryable segment failure the current segment is rolled back, the
+/// session is refreshed and the loop resumes at the same segment index.
+pub(crate) async fn download_hls_with_recovery(
+    ctx: &mut DownloadCtx,
+    playlist_url: &str,
+    mut recovery: Option<&mut dyn HlsRecovery>,
+) -> Result<DownloadOutcome, MediaDownloadError> {
+    let mut plan = fetch_hls_plan(ctx, playlist_url).await?;
     let extension = if plan.is_fmp4() { "mp4" } else { "ts" };
     let final_path = ctx.base_path.with_extension(extension);
     ensure_not_exists(&final_path)?;
@@ -509,6 +608,7 @@ pub(crate) async fn download_hls(
     ctx.total = None;
     ctx.downloaded = 0;
     ctx.started = Some(Instant::now());
+    let mut recoveries_used = 0usize;
 
     let result = async {
         let mut file = tokio::fs::File::create(&temp_path)
@@ -520,36 +620,62 @@ pub(crate) async fn download_hls(
             ctx.pump_response_into_file(response, &mut file, None)
                 .await?;
         }
-        let key_data = match &plan.key {
-            Some(key) => {
-                ctx.wait_if_paused().await?;
-                let response = ctx.get_response(&key.uri, None).await?;
-                let key_bytes = read_response_limited(response, KEY_BYTES_MAX, "media key").await?;
-                if key_bytes.len() != 16 {
-                    return Err(MediaDownloadError::unsupported(
-                        "AES-128 key must be 16 bytes",
-                    ));
-                }
-                Some((key.clone(), key_bytes))
-            }
-            None => None,
-        };
-        for (index, segment_url) in plan.segments.iter().enumerate() {
+        let mut key_data = fetch_hls_key(ctx, &plan).await?;
+        let mut index = 0usize;
+        while index < plan.segments.len() {
             ctx.wait_if_paused().await?;
             ctx.check_cancel()?;
-            let response = ctx.get_response(segment_url, None).await?;
-            match &key_data {
-                Some((key, key_bytes)) => {
-                    let encrypted =
-                        read_response_limited(response, MAX_HLS_SEGMENT_BYTES, "media segment")
+            let bytes_before_segment = ctx.downloaded;
+            let segment_url = plan.segments[index].clone();
+            let segment_result: Result<(), MediaDownloadError> = async {
+                let response = ctx.get_response(&segment_url, None).await?;
+                match &key_data {
+                    Some((key, key_bytes)) => {
+                        let encrypted =
+                            read_response_limited(response, MAX_HLS_SEGMENT_BYTES, "media segment")
+                                .await?;
+                        let iv = segment_iv(key, plan.media_sequence, index);
+                        let plain = decrypt_aes128_cbc_pkcs7(key_bytes, &iv, &encrypted)?;
+                        ctx.write_plain_blocks(&mut file, &plain).await?;
+                    }
+                    None => {
+                        ctx.pump_response_into_file(response, &mut file, None)
                             .await?;
-                    let iv = segment_iv(key, plan.media_sequence, index);
-                    let plain = decrypt_aes128_cbc_pkcs7(key_bytes, &iv, &encrypted)?;
-                    ctx.write_plain_blocks(&mut file, &plain).await?;
+                    }
                 }
-                None => {
-                    ctx.pump_response_into_file(response, &mut file, None)
-                        .await?;
+                Ok(())
+            }
+            .await;
+            match segment_result {
+                Ok(()) => {
+                    index += 1;
+                }
+                Err(error) => {
+                    rollback_segment(&mut file, ctx, bytes_before_segment).await?;
+                    let retryable = recovery
+                        .as_deref()
+                        .map(|hook| hook.should_retry(&error))
+                        .unwrap_or(false);
+                    if !retryable || recoveries_used >= MAX_HLS_RECOVERIES {
+                        return Err(error);
+                    }
+                    recoveries_used += 1;
+                    ctx.wait_if_paused().await?;
+                    ctx.check_cancel()?;
+                    let Some(hook) = recovery.as_deref_mut() else {
+                        return Err(error);
+                    };
+                    log::warn!(
+                        "[media_download] refreshing media session after {} (attempt {}/{})",
+                        error.code,
+                        recoveries_used,
+                        MAX_HLS_RECOVERIES
+                    );
+                    let refreshed_url = hook.recover().await?;
+                    let refreshed_plan = fetch_hls_plan(ctx, &refreshed_url).await?;
+                    validate_refreshed_plan(&plan, &refreshed_plan, index)?;
+                    key_data = fetch_hls_key(ctx, &refreshed_plan).await?;
+                    plan = refreshed_plan;
                 }
             }
         }
@@ -580,6 +706,57 @@ pub(crate) async fn download_hls(
         path: final_path,
         size: ctx.downloaded,
     })
+}
+
+/// Optional VM subtitle sidecar: fetches the relay's VTT and writes it beside
+/// the finished video with the same base name (`<video>.vtt`). A missing/empty
+/// subtitle is `Ok(None)`; real transport/IO failures are returned for the
+/// caller to log without discarding the already-published video.
+pub(crate) async fn download_subtitle_vtt(
+    ctx: &mut DownloadCtx,
+    subtitle_url: &str,
+    video_path: &Path,
+) -> Result<Option<PathBuf>, MediaDownloadError> {
+    let response = match ctx.get_response(subtitle_url, None).await {
+        Ok(response) => response,
+        Err(error) if error.code == "media_unavailable" => {
+            log::debug!("[media_download] subtitle not available ({})", error.code);
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    let bytes = read_response_limited(response, MAX_SUBTITLE_VTT_BYTES, "subtitle").await?;
+    let trimmed = String::from_utf8_lossy(&bytes).trim().to_string();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("WEBVTT") {
+        log::debug!("[media_download] subtitle is empty; skipping");
+        return Ok(None);
+    }
+    let final_path = video_path.with_extension("vtt");
+    ensure_not_exists(&final_path)?;
+    let temp_path = part_path(&final_path);
+    remove_file_quietly(&temp_path).await;
+    let write_result = async {
+        let mut file = tokio::fs::File::create(&temp_path)
+            .await
+            .map_err(|error| MediaDownloadError::io(format!("create subtitle part file: {error}")))?;
+        file.write_all(&bytes)
+            .await
+            .map_err(|error| MediaDownloadError::io(format!("write subtitle file: {error}")))?;
+        file.flush()
+            .await
+            .map_err(|error| MediaDownloadError::io(format!("flush subtitle file: {error}")))?;
+        Ok(())
+    }
+    .await;
+    if let Err(error) = write_result {
+        remove_file_quietly(&temp_path).await;
+        return Err(error);
+    }
+    if let Err(error) = publish_rename(&temp_path, &final_path).await {
+        remove_file_quietly(&temp_path).await;
+        return Err(error);
+    }
+    Ok(Some(final_path))
 }
 
 /// HHPanda `parts`: each TikTok MP4 part is saved as its own

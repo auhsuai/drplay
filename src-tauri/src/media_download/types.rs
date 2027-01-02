@@ -57,6 +57,24 @@ pub struct StpDownloadRequest {
     pub cooldown: Option<MediaDownloadCooldown>,
 }
 
+/// Video source 3 (Rophim) episode download request. An empty/omitted
+/// `destPath` selects the backend default `Tập N - Tên phim - Rophim` under the
+/// registered download root; a non-empty `destPath` overrides the base path.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Source3DownloadRequest {
+    pub download_id: String,
+    #[serde(default)]
+    pub dest_path: String,
+    pub episode_id: String,
+    /// Show title used only by the default file name.
+    #[serde(default)]
+    pub show_title: Option<String>,
+    /// Missing/invalid falls back to the default random 20–40s cooldown.
+    #[serde(default)]
+    pub cooldown: Option<MediaDownloadCooldown>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaDownloadResult {
@@ -103,6 +121,10 @@ pub enum MediaDownloadProgress {
 pub(crate) struct MediaDownloadError {
     pub code: &'static str,
     pub detail: String,
+    /// HTTP status when the failure came from a relay/upstream response; used
+    /// to classify session/token failures for source3 recovery without parsing
+    /// human-readable detail strings.
+    pub status: Option<u16>,
 }
 
 impl MediaDownloadError {
@@ -110,7 +132,18 @@ impl MediaDownloadError {
         Self {
             code,
             detail: crate::log_redaction::redact_text(&detail.into()),
+            status: None,
         }
+    }
+
+    pub(crate) fn with_http_status(
+        code: &'static str,
+        detail: impl Into<String>,
+        status: u16,
+    ) -> Self {
+        let mut error = Self::new(code, detail);
+        error.status = Some(status);
+        error
     }
 
     pub(crate) fn cancelled() -> Self {
