@@ -536,7 +536,7 @@ pub(crate) fn save_settings_path(path: &Path, directory: &Path) -> Result<(), St
     })
 }
 
-fn write_json_atomic(path: &Path, bytes: &[u8]) -> Result<(), std::io::ErrorKind> {
+pub(crate) fn write_json_atomic(path: &Path, bytes: &[u8]) -> Result<(), std::io::ErrorKind> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.kind())?;
     }

@@ -33,8 +33,10 @@ vi.mock("i18next", () => ({
 }));
 
 import { useSportsRecordingStore } from "../store/sportsRecordingStore";
+import { useSportsScheduleStore } from "../store/sportsScheduleStore";
 import { usePlayerStore } from "../store/playerStore";
 import { SPORTS_RECORDING_EVENT } from "../utils/sportsRecording";
+import { SPORTS_RECORDING_SCHEDULE_EVENT } from "../utils/sportsSchedule";
 import { useSportsRecordingBridge } from "./useSportsRecordingBridge";
 
 function eventHandler(): (event: { payload: unknown }) => void {
@@ -65,6 +67,7 @@ beforeEach(() => {
   (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ =
     {};
   useSportsRecordingStore.setState({ recordings: [] });
+  useSportsScheduleStore.setState({ schedules: [] });
   usePlayerStore.setState({ currentTrack: null });
   invokeMock.mockResolvedValue([]);
 });
@@ -199,6 +202,58 @@ describe("useSportsRecordingBridge", () => {
     });
     expect(invokeMock).not.toHaveBeenCalled();
     expect(listenMock).not.toHaveBeenCalled();
+  });
+
+  it("hydrates schedules and handles schedule events with toasts", async () => {
+    const schedule = {
+      matchId: "m1",
+      matchName: "Man Utd vs Arsenal",
+      kickoffUtc: "2027-01-02T19:30:00Z",
+      kickoffEpoch: 1_799_000_000,
+      status: "scheduled",
+      createdAtEpoch: 1_798_000_000,
+      updatedAtEpoch: 1_798_000_000,
+    };
+    invokeMock.mockImplementation((command: string) =>
+      Promise.resolve(
+        command === "sports_recording_schedules_list" ? [schedule] : [],
+      ),
+    );
+    renderHook(() => {
+      useSportsRecordingBridge();
+    });
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith(
+        "sports_recording_schedules_list",
+        {},
+      );
+    });
+    await waitFor(() => {
+      expect(useSportsScheduleStore.getState().schedules).toHaveLength(1);
+    });
+    await waitFor(() => {
+      expect(handlers.get(SPORTS_RECORDING_SCHEDULE_EVENT)).toBeDefined();
+    });
+    const handler = handlers.get(SPORTS_RECORDING_SCHEDULE_EVENT);
+    if (handler === undefined) throw new Error("missing schedule handler");
+    act(() => {
+      handler({
+        payload: {
+          kind: "started",
+          schedule: { ...schedule, status: "recording", recordingId: "rec_1" },
+          recordingId: "rec_1",
+        },
+      });
+    });
+    expect(useSportsScheduleStore.getState().schedules[0]?.status).toBe(
+      "recording",
+    );
+    expect(toastMocks.showInfoToast).toHaveBeenCalledWith(
+      expect.stringContaining("sports.schedule.started"),
+    );
+    act(() => {
+      handler({ payload: { kind: "nonsense" } });
+    });
   });
 
   it("ignores malformed event payloads without throwing", async () => {

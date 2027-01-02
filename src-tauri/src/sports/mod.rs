@@ -18,6 +18,7 @@ mod merge;
 mod providers;
 mod recorder;
 mod recording;
+mod recording_schedule;
 mod recordings_library;
 mod sources;
 pub(crate) mod time;
@@ -37,6 +38,9 @@ mod recording_tests;
 
 #[cfg(test)]
 mod recording_r3_tests;
+
+#[cfg(test)]
+mod recording_schedule_tests;
 
 #[allow(unused_imports)]
 pub(crate) use commands::{
@@ -58,6 +62,18 @@ pub use recording::{
     sports_recording_start, sports_recording_stop, sports_recordings_list,
 };
 pub(crate) use recording::create_recording_manager;
+pub(crate) use recording_schedule::create_schedule_manager;
+#[allow(unused_imports)]
+pub(crate) use recording_schedule::{
+    __cmd__sports_recording_schedule_add, __cmd__sports_recording_schedule_cancel,
+    __cmd__sports_recording_schedules_list, __tauri_command_name_sports_recording_schedule_add,
+    __tauri_command_name_sports_recording_schedule_cancel,
+    __tauri_command_name_sports_recording_schedules_list,
+};
+pub use recording_schedule::{
+    sports_recording_schedule_add, sports_recording_schedule_cancel,
+    sports_recording_schedules_list,
+};
 #[allow(unused_imports)]
 pub(crate) use recordings_library::{
     __cmd__sports_recordings_get_settings, __cmd__sports_recordings_saved_delete,

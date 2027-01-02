@@ -1511,6 +1511,23 @@
       "stopped": "Recording saved: {{name}}",
       "failed": "Recording failed: {{name}}. Partial file kept."
     },
+    "schedule": {
+      "add": "Schedule recording",
+      "cancel": "Cancel schedule",
+      "scheduled": "Scheduled",
+      "starting": "Starting…",
+      "recording": "Scheduled recording",
+      "countdown": "Starts in {{time}}",
+      "source_hint": "Best live source picked at kickoff",
+      "condition": "Keep the app open and the computer awake",
+      "add_failed": "Couldn't schedule recording. Please try again.",
+      "cancel_failed": "Couldn't cancel the schedule. Please try again.",
+      "started": "Scheduled recording started: {{name}}",
+      "stopped": "Scheduled recording saved: {{name}}",
+      "failed": "Scheduled recording failed: {{name}}",
+      "missed": "Scheduled recording missed: {{name}}",
+      "skipped": "Scheduled recording skipped (already recording): {{name}}"
+    },
     "recordings": {
       "title": "Recordings",
       "total_size": "Total {{size}}",

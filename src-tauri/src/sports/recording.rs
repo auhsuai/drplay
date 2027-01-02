@@ -251,9 +251,25 @@ impl RecordingEntry {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(crate) enum RecordingOutcome {
+    Stopped {
+        path: String,
+        reason: RecorderStopReason,
+        size: u64,
+    },
+    Failed {
+        code: String,
+        detail: String,
+    },
+}
+
+const MAX_STORED_OUTCOMES: usize = 64;
+
 struct RecordingInner {
     entries: HashMap<String, RecordingEntry>,
     match_index: HashMap<String, String>,
+    outcomes: HashMap<String, RecordingOutcome>,
     recordings_dir: PathBuf,
     manifest: RecordingsManifest,
 }
@@ -317,6 +333,7 @@ impl SportsRecordingManager {
             inner: Mutex::new(RecordingInner {
                 entries: HashMap::new(),
                 match_index: HashMap::new(),
+                outcomes: HashMap::new(),
                 recordings_dir,
                 manifest,
             }),
@@ -337,6 +354,22 @@ impl SportsRecordingManager {
         self.emit(SportsRecordingEvent::Progress {
             recordings: self.list(),
         });
+    }
+
+    pub(crate) fn active_recording_id_for_match(&self, match_id: &str) -> Option<String> {
+        let inner = self.lock();
+        inner.match_index.get(match_id).cloned()
+    }
+
+    pub(crate) fn take_outcome(&self, recording_id: &str) -> Option<RecordingOutcome> {
+        self.lock().outcomes.remove(recording_id)
+    }
+
+    fn store_outcome(inner: &mut RecordingInner, recording_id: &str, outcome: RecordingOutcome) {
+        if inner.outcomes.len() >= MAX_STORED_OUTCOMES {
+            inner.outcomes.clear();
+        }
+        inner.outcomes.insert(recording_id.to_string(), outcome);
     }
 
     pub(crate) fn list(&self) -> Vec<SportsRecordingInfo> {
@@ -546,6 +579,15 @@ impl SportsRecordingManager {
             inner
                 .manifest
                 .replace_path(&entry.final_path, manifest_entry);
+            Self::store_outcome(
+                &mut inner,
+                recording_id,
+                RecordingOutcome::Stopped {
+                    path: outcome.path.to_string_lossy().into_owned(),
+                    reason: outcome.stop_reason,
+                    size: outcome.size,
+                },
+            );
             inner.manifest.save()
         };
         if let Err(error) = save_result {
@@ -571,11 +613,22 @@ impl SportsRecordingManager {
         let complete = lower.ends_with(".ts") && !lower.ends_with(".ts.part");
         let manifest_path = manifest_key_path(Path::new(&path));
         let manifest_entry = entry.manifest_entry(&manifest_path, elapsed_ms, entry.size, complete);
+        let outcome_path = path.clone();
+        let outcome_size = entry.size;
         let save_result = {
             let mut inner = self.lock();
             inner
                 .manifest
                 .replace_path(&entry.final_path, manifest_entry);
+            Self::store_outcome(
+                &mut inner,
+                recording_id,
+                RecordingOutcome::Stopped {
+                    path: outcome_path,
+                    reason: RecorderStopReason::StopRequested,
+                    size: outcome_size,
+                },
+            );
             inner.manifest.save()
         };
         if let Err(error) = save_result {
@@ -600,17 +653,25 @@ impl SportsRecordingManager {
         let manifest_path = manifest_key_path(&entry.final_path);
         let manifest_entry =
             entry.manifest_entry(&manifest_path, elapsed_ms, entry.size, false);
+        let detail = crate::log_redaction::redact_text(&error.detail);
         let save_result = {
             let mut inner = self.lock();
             inner
                 .manifest
                 .replace_path(&entry.final_path, manifest_entry);
+            Self::store_outcome(
+                &mut inner,
+                recording_id,
+                RecordingOutcome::Failed {
+                    code: error.code.to_string(),
+                    detail: detail.clone(),
+                },
+            );
             inner.manifest.save()
         };
         if let Err(error) = save_result {
             log::warn!("[sports-recordings] manifest save failed: {error}");
         }
-        let detail = crate::log_redaction::redact_text(&error.detail);
         log::warn!(
             "[sports-recording] recording {} failed ({}): {}",
             entry.recording_id,
@@ -800,9 +861,22 @@ fn source_quality_rank(hint: Option<&str>) -> u8 {
     }
 }
 
+fn language_tie_rank(language: Option<&str>) -> u8 {
+    if language == Some(super::types::LANGUAGE_VI) {
+        0
+    } else {
+        1
+    }
+}
+
 fn better_quality(a: &RecordingSource, b: &RecordingSource) -> std::cmp::Ordering {
     source_quality_rank(b.quality_hint.as_deref())
         .cmp(&source_quality_rank(a.quality_hint.as_deref()))
+        // Decision 2027-01-02: quality/stability first, language is only a
+        // tie-break so a VN-BLV source wins when quality is equal.
+        .then_with(|| {
+            language_tie_rank(a.language.as_deref()).cmp(&language_tie_rank(b.language.as_deref()))
+        })
         .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         .then_with(|| a.name.cmp(&b.name))
         .then_with(|| a.internal_id.cmp(&b.internal_id))
@@ -881,7 +955,7 @@ fn pick_switch_source(
         .cloned()
 }
 
-fn sanitize_match_name(raw: &str, fallback_id: &str) -> String {
+pub(crate) fn sanitize_match_name(raw: &str, fallback_id: &str) -> String {
     let redacted = crate::log_redaction::redact_text(raw.trim());
     let cleaned: String = redacted
         .chars()
@@ -1123,19 +1197,27 @@ fn match_info_from_registry(match_id: &str) -> (Option<String>, Option<SportsMat
     (page_url, info)
 }
 
-async fn collect_recording_sources(
+pub(crate) async fn collect_recording_sources_for(
     match_id: &str,
     source_id: Option<&str>,
+    fallback_name: Option<&str>,
+    fallback_match_info: Option<&SportsMatchInfo>,
 ) -> Result<(String, Vec<RecordingSource>, Option<String>), String> {
-    let (page_url, match_info) = match_info_from_registry(match_id);
-    let derived_name = source_registry::sports_match(match_id)
-        .and_then(|record| match (record.home_team, record.away_team) {
-            (Some(home), Some(away))
-                if !home.trim().is_empty() && !away.trim().is_empty() =>
-            {
-                Some(format!("{} vs {}", home.trim(), away.trim()))
-            }
-            _ => None,
+    let (page_url, registry_info) = match_info_from_registry(match_id);
+    let match_info = fallback_match_info.cloned().or(registry_info);
+    let derived_name = fallback_name
+        .map(|name| sanitize_match_name(name, match_id))
+        .or_else(|| {
+            source_registry::sports_match(match_id).and_then(|record| {
+                match (record.home_team, record.away_team) {
+                    (Some(home), Some(away))
+                        if !home.trim().is_empty() && !away.trim().is_empty() =>
+                    {
+                        Some(format!("{} vs {}", home.trim(), away.trim()))
+                    }
+                    _ => None,
+                }
+            })
         })
         .map(|name| sanitize_match_name(&name, match_id))
         .unwrap_or_else(|| format!("Match {}", sources::short_hash(match_id)));
@@ -1262,7 +1344,7 @@ pub async fn sports_recording_start(
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
     let (derived_name, sources, preferred_source_id) =
-        collect_recording_sources(&match_id, source_id.as_deref()).await?;
+        collect_recording_sources_for(&match_id, source_id.as_deref(), None, None).await?;
     let display_name = match match_name.as_deref().map(str::trim) {
         Some(name) if !name.is_empty() => sanitize_match_name(name, &match_id),
         _ => derived_name,

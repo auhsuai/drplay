@@ -1511,6 +1511,23 @@
       "stopped": "Đã lưu bản ghi: {{name}}",
       "failed": "Ghi thất bại: {{name}}. File một phần vẫn được giữ."
     },
+    "schedule": {
+      "add": "Đặt lịch ghi",
+      "cancel": "Huỷ lịch ghi",
+      "scheduled": "Đã đặt lịch",
+      "starting": "Đang bắt đầu…",
+      "recording": "Đang ghi theo lịch",
+      "countdown": "Bắt đầu sau {{time}}",
+      "source_hint": "Tự chọn nguồn tốt nhất khi tới giờ",
+      "condition": "Cần app mở và máy thức",
+      "add_failed": "Không thể đặt lịch ghi. Vui lòng thử lại.",
+      "cancel_failed": "Không thể huỷ lịch ghi. Vui lòng thử lại.",
+      "started": "Bắt đầu ghi theo lịch: {{name}}",
+      "stopped": "Đã lưu bản ghi theo lịch: {{name}}",
+      "failed": "Ghi theo lịch thất bại: {{name}}",
+      "missed": "Bỏ lỡ lịch ghi: {{name}}",
+      "skipped": "Bỏ qua lịch ghi (trận đang được ghi): {{name}}"
+    },
     "recordings": {
       "title": "Bản ghi",
       "total_size": "Tổng {{size}}",

@@ -32,6 +32,7 @@ import {
 import type { Track } from "../../../types";
 import { playerErrorText } from "../../PlayerBar/ErrorToast";
 import { SportsRecordingControl } from "../../components/SportsRecordingControl";
+import { SportsRecordingScheduleControl } from "../../components/SportsRecordingScheduleControl";
 
 const EMPTY_SHAPE = { status: "upcoming", kickoff: 0 };
 
@@ -305,6 +306,17 @@ export function SportsMatchDetail({
           >
             {row.leagueName} · {metaLine}
           </p>
+          <SportsRecordingScheduleControl
+            matchId={matchId}
+            matchName={row.title || fallbackName}
+            kickoffUtc={row.kickoffUtc}
+            homeTeam={row.homeTeam}
+            awayTeam={row.awayTeam}
+            leagueName={row.leagueName}
+            leagueKey={row.leagueKey}
+            canSchedule={row.status === "upcoming"}
+            testId="sports-match-schedule"
+          />
         </div>
         {eligible || activeRecording !== undefined ? (
           <SportsRecordingControl

@@ -401,7 +401,12 @@ pub fn run() {
                 }
             }
 
-            app.manage(sports::create_recording_manager(app.handle()));
+            let recording_manager = sports::create_recording_manager(app.handle());
+            app.manage(std::sync::Arc::clone(&recording_manager));
+            app.manage(sports::create_schedule_manager(
+                app.handle(),
+                recording_manager,
+            ));
 
             setup_tray(app)?;
 
@@ -534,6 +539,9 @@ pub fn run() {
             sports::sports_recordings_set_directory,
             sports::sports_recordings_saved_list,
             sports::sports_recordings_saved_delete,
+            sports::sports_recording_schedule_add,
+            sports::sports_recording_schedule_cancel,
+            sports::sports_recording_schedules_list,
             stream_proxy::video_source_1_open_stream,
             stream_proxy::video_source_1_close_stream,
             stream_proxy::video_source_2_open_stream,
