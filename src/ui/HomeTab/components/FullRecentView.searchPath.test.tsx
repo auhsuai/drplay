@@ -188,7 +188,7 @@ describe("FullRecentView search file path", () => {
     useDriveStore.setState({ rootFolders: [], appRootFolder: null });
   });
 
-  it("shows metadata + resolved path only while searching, keeps sort order", async () => {
+  it("shows resolved folder path · source for Drive history rows and keeps sort order while searching", async () => {
     const recent = [
       makeTrack("t1", "Alpha", "folder-2", 3000),
       makeTrack("t2", "Beta", "missing", 1000),
@@ -215,46 +215,86 @@ describe("FullRecentView search file path", () => {
 
     expect(headings()).toEqual(["Alpha.mp3", "Gamma.mp3", "Beta.mp3"]);
     const alphaRow = rowContaining("Alpha.mp3");
-    const alphaPath = await waitFor(() => {
-      const path = alphaRow.querySelector<HTMLElement>(
-        '[data-testid="song-card-file-path"]',
-      );
-      if (!path) throw new Error("expected resolved Alpha path");
-      return path;
-    });
-    expect(alphaPath.textContent).toBe("My Drive / Music / Bolero");
-    expect(alphaPath.getAttribute("title")).toBe("My Drive / Music / Bolero");
-    const alphaSubtitle = alphaRow.querySelector(
-      '[data-testid="song-card-subtitle"]',
-    );
-    if (!alphaSubtitle) throw new Error("expected subtitle row");
     await waitFor(() => {
       expect(
-        alphaSubtitle.querySelector('[data-testid="song-card-metadata"]')
+        alphaRow.querySelector('[data-testid="song-card-metadata"]')
           ?.textContent,
-      ).toBe("Google Drive");
+      ).toBe("My Drive/Music/Bolero · Google Drive");
     });
-    expect(alphaSubtitle.children[0]).toBe(
-      alphaSubtitle.querySelector('[data-testid="song-card-metadata"]'),
+    const alphaPath = alphaRow.querySelector<HTMLElement>(
+      '[data-testid="song-card-history-path"]',
     );
-    expect(alphaSubtitle.children[1]).toBe(alphaPath);
+    if (!alphaPath) throw new Error("expected resolved Alpha path");
+    expect(alphaPath.getAttribute("title")).toBe("My Drive / Music / Bolero");
+    expect(
+      alphaRow.querySelector('[data-testid="song-card-file-path"]'),
+    ).toBeNull();
 
     const gammaRow = rowContaining("Gamma.mp3");
     await waitFor(() => {
       expect(
-        gammaRow.querySelector('[data-testid="song-card-file-path"]')
+        gammaRow.querySelector('[data-testid="song-card-metadata"]')
           ?.textContent,
-      ).toBe("My Drive");
+      ).toBe("My Drive · Google Drive");
     });
 
     const betaRow = rowContaining("Beta.mp3");
     await waitFor(() => {
       expect(
-        betaRow.querySelector('[data-testid="song-card-subtitle"]'),
-      ).not.toBeNull();
+        betaRow.querySelector('[data-testid="song-card-metadata"]')
+          ?.textContent,
+      ).toBe("Google Drive");
     });
     expect(
-      betaRow.querySelector('[data-testid="song-card-file-path"]'),
+      betaRow.querySelector('[data-testid="song-card-folder-path"]'),
     ).toBeNull();
+  });
+
+  it("shows compact folder path metadata with full tooltip for Recently Added rows", async () => {
+    mocks.rows.set("f1", { name: "Nhạc", parentId: "root-1" });
+    mocks.rows.set("f2", { name: "FLAC", parentId: "f1" });
+    mocks.rows.set("f3", { name: "Cigarettes After Sex", parentId: "f2" });
+    mocks.rows.set("f4", { name: "Album", parentId: "f3" });
+    mocks.rows.set("f5", { name: "Disc 1", parentId: "f4" });
+    const fullPath =
+      "My Drive / Nhạc / FLAC / Cigarettes After Sex / Album / Disc 1";
+    render(
+      <FullRecentView
+        recent={[
+          makeTrack("deep", "Deep Track", "f5", 3000),
+          makeTrack("shallow", "Shallow Track", "f1", 2000),
+        ]}
+        title="Recently Added"
+        onBack={vi.fn()}
+        onPlay={vi.fn()}
+        token="tok"
+      />,
+    );
+
+    const deepRow = rowContaining("Deep Track.mp3");
+    const deepPath = await waitFor(() => {
+      const path = deepRow.querySelector<HTMLElement>(
+        '[data-testid="song-card-folder-path"]',
+      );
+      if (!path) throw new Error("expected Recently Added path");
+      return path;
+    });
+    expect(deepPath.textContent).toBe(
+      "…/FLAC/Cigarettes After Sex/Album/Disc 1",
+    );
+    expect(deepPath.getAttribute("title")).toBe(fullPath);
+    expect(deepPath.className).toContain("pr-2");
+    expect(deepPath.querySelector('[dir="rtl"]')).not.toBeNull();
+    expect(
+      deepRow.querySelector('[data-testid="song-card-file-path"]'),
+    ).toBeNull();
+
+    const shallowRow = rowContaining("Shallow Track.mp3");
+    await waitFor(() => {
+      expect(
+        shallowRow.querySelector('[data-testid="song-card-folder-path"]')
+          ?.textContent,
+      ).toBe("My Drive/Nhạc");
+    });
   });
 });

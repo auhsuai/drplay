@@ -11,6 +11,7 @@ import { useWatchBarProgress } from "../../MainContent/hooks/watchBarProgress";
 import { usePinnedIds } from "../../../hooks/usePinnedIds";
 import { useDisplayFilteredTracks } from "../../../hooks/useDisplayFilteredItems";
 import { useSearchFilePaths } from "../../../hooks/useSearchFilePaths";
+import { isPathHistorySource } from "../../../utils/folderDisplayPath";
 import { useListColumnsConfig } from "../../../hooks/useListColumnsConfig";
 import { matchesNormalized } from "../../../search/searchEngine";
 import {
@@ -210,11 +211,20 @@ export function FullRecentView({
       );
     return sortRecentTracks(filtered, sortOption);
   }, [visibleRecent, searchQuery, sortOption, removedIds, isSearchActive]);
-  // Containing-folder paths for search file rows only; display-only and
-  // never changes the filter/sort order above.
+  // Containing-folder paths: Recently Added always shows the path metadata,
+  // recent history shows it for Drive/Shared/Telegram rows, and active search
+  // keeps the legacy file-row path for web sources. Display-only, never
+  // changes the filter/sort order above.
+  const pathTargetItems = useMemo(
+    () =>
+      isSearchActive || isRecentlyAdded
+        ? filteredItems
+        : filteredItems.filter((item) => isPathHistorySource(item.source)),
+    [filteredItems, isSearchActive, isRecentlyAdded],
+  );
   const filePathsById = useSearchFilePaths(
-    filteredItems,
-    isSearchActive,
+    pathTargetItems,
+    pathTargetItems.length > 0,
     token,
   );
 
@@ -409,7 +419,18 @@ export function FullRecentView({
                     // Watch bar = "where the user last was in this file",
                     // supplied by the shared hook for this view's location.
                     watchProgress={watchProgressById.get(track.id)}
-                    filePath={filePathsById.get(track.id)}
+                    resolvedFolderPath={
+                      isRecentlyAdded
+                        ? (filePathsById.get(track.id) ?? track.parentName)
+                        : filePathsById.get(track.id)
+                    }
+                    filePath={
+                      isSearchActive &&
+                      !isRecentlyAdded &&
+                      !isPathHistorySource(track.source)
+                        ? filePathsById.get(track.id)
+                        : undefined
+                    }
                     columnsConfig={columnsConfig}
                   />
                 </div>

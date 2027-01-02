@@ -197,6 +197,14 @@ export function useHomeData(token: string | null) {
         .toArray()
         .then((rows) => {
           if (generation !== loadGenRef.current) return;
+          // Direct parent name is the fallback folder level when the mirror
+          // parent chain cannot be resolved; never fabricated from the file.
+          const folderNameById = new Map<string, string>();
+          for (const row of rows) {
+            if (row.isFolder && row.name.trim() !== "") {
+              folderNameById.set(row.id, row.name);
+            }
+          }
           setRecentlyAdded(
             rows
               .filter(
@@ -222,6 +230,7 @@ export function useHomeData(token: string | null) {
                 const parsed = row.modifiedTime
                   ? new Date(row.modifiedTime).getTime()
                   : Number.NaN;
+                const parentName = folderNameById.get(row.parentId);
                 return {
                   id: row.id,
                   title: row.name,
@@ -229,6 +238,7 @@ export function useHomeData(token: string | null) {
                   streamUrl: "",
                   originalName: row.name,
                   parentId: row.parentId,
+                  ...(parentName !== undefined ? { parentName } : undefined),
                   size: row.size,
                   // The mirror row's own file VERSION, carried for caches keyed
                   // on it (the chapter cache: a re-encode that keeps the byte

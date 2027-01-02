@@ -88,6 +88,12 @@ interface SongCardProps {
    */
   filePath?: string | undefined;
   /**
+   * Full resolved containing-folder path used by the Recently Added metadata
+   * line and by Recent history rows for Drive/Shared/Telegram. Displayed
+   * compacted (last 4 levels) with the full path in the tooltip.
+   */
+  resolvedFolderPath?: string | undefined;
+  /**
    * Column + metadata-line config shared with FileListHeader. Defaults to the
    * approved default (Date modified + Size visible, existing subtitle line).
    */
@@ -133,6 +139,7 @@ export const SongCard = React.memo(
     onBulkCopyToTelegramClick,
     watchProgress,
     filePath,
+    resolvedFolderPath,
     columnsConfig = DEFAULT_LIST_COLUMNS_CONFIG,
     historyMetadata,
   }: SongCardProps) {
@@ -301,6 +308,7 @@ export const SongCard = React.memo(
                 meta={meta}
                 columnsConfig={columnsConfig}
                 filePath={filePath}
+                resolvedFolderPath={resolvedFolderPath}
                 needsLogin={needsLogin}
                 historyMetadata={historyMetadata}
               />
@@ -398,6 +406,7 @@ export const SongCard = React.memo(
       // Search file rows render the containing-folder path on the metadata
       // line; a late-resolved path must reach the mounted card.
       prev.filePath === next.filePath &&
+      prev.resolvedFolderPath === next.resolvedFolderPath &&
       // Column/metadata-line config changes must reach mounted rows.
       prev.columnsConfig === next.columnsConfig &&
       prev.historyMetadata === next.historyMetadata &&

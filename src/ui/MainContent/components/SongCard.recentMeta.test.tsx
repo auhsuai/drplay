@@ -215,6 +215,177 @@ describe("SongCard history metadata for Recent Files", () => {
     expect(row?.className).toContain("gap-4");
   });
 
+  it("shows compact folder path · Google Drive with full tooltip for Drive history rows", () => {
+    const fullPath =
+      "My Drive / Nhạc / FLAC / Artist / Album / Cigarettes After Sex";
+    const item = makeItem(makeTrack({ parentId: "folder-leaf" }));
+    render(
+      <SongCard
+        {...baseProps}
+        item={item}
+        historyMetadata
+        resolvedFolderPath={fullPath}
+      />,
+    );
+    const line = screen.getByTestId("song-card-metadata");
+    expect(line.textContent).toBe(
+      "…/FLAC/Artist/Album/Cigarettes After Sex · Google Drive",
+    );
+    const path = screen.getByTestId("song-card-history-path");
+    expect(path.getAttribute("title")).toBe(fullPath);
+    expect(path.getAttribute("dir")).toBe("rtl");
+    expect(path.className).toContain("truncate");
+    expect(path.className).toContain("min-w-0");
+    const source = screen.getByTestId("song-card-history-source");
+    expect(source.textContent).toBe("Google Drive");
+    expect(source.className).toContain("shrink-0");
+  });
+
+  it("shows short paths without an ellipsis for history rows", () => {
+    const item = makeItem(makeTrack({ parentId: "folder-leaf" }));
+    render(
+      <SongCard
+        {...baseProps}
+        item={item}
+        historyMetadata
+        resolvedFolderPath="My Drive / Nhạc / FLAC"
+      />,
+    );
+    expect(screen.getByTestId("song-card-metadata").textContent).toBe(
+      "My Drive/Nhạc/FLAC · Google Drive",
+    );
+    expect(
+      screen.getByTestId("song-card-history-path").getAttribute("title"),
+    ).toBe("My Drive / Nhạc / FLAC");
+  });
+
+  it("shows path · Shared for Shared history rows", () => {
+    const fullPath =
+      "Root Folders / Shared With Me / Music / Bolero / 90s / Mix";
+    const item = makeItem(
+      makeTrack({ source: "shared", parentId: "shared-leaf" }),
+      { sourceKind: "shared" },
+    );
+    render(
+      <SongCard
+        {...baseProps}
+        item={item}
+        historyMetadata
+        resolvedFolderPath={fullPath}
+      />,
+    );
+    expect(screen.getByTestId("song-card-metadata").textContent).toBe(
+      "…/Music/Bolero/90s/Mix · Shared",
+    );
+    expect(
+      screen.getByTestId("song-card-history-path").getAttribute("title"),
+    ).toBe(fullPath);
+  });
+
+  it("shows channel/topic · Telegram for Telegram topic history rows", () => {
+    const item = makeItem(
+      makeTrack({
+        source: "telegram",
+        parentId: "telegram-topic:-1001:7",
+        parentName: "NHAC TET",
+      }),
+      { sourceKind: "telegram" },
+    );
+    render(
+      <SongCard
+        {...baseProps}
+        item={item}
+        historyMetadata
+        resolvedFolderPath="My Channel"
+      />,
+    );
+    expect(screen.getByTestId("song-card-metadata").textContent).toBe(
+      "My Channel/NHAC TET · Telegram",
+    );
+    expect(
+      screen.getByTestId("song-card-history-path").getAttribute("title"),
+    ).toBe("My Channel / NHAC TET");
+  });
+
+  it("does not duplicate the channel name for Telegram non-topic history rows", () => {
+    const item = makeItem(
+      makeTrack({
+        source: "telegram",
+        parentId: "telegram--1001",
+        parentName: "My Channel",
+      }),
+      { sourceKind: "telegram" },
+    );
+    render(
+      <SongCard
+        {...baseProps}
+        item={item}
+        historyMetadata
+        resolvedFolderPath="My Channel"
+      />,
+    );
+    expect(screen.getByTestId("song-card-metadata").textContent).toBe(
+      "My Channel · Telegram",
+    );
+  });
+
+  it("keeps show title · web source unchanged even when a path is present", () => {
+    const item = makeItem(
+      makeTrack({
+        id: "hhpanda:show:path",
+        source: "hhpanda",
+        parentName: "Tên phim",
+      }),
+      { sourceKind: "hhpanda" },
+    );
+    render(
+      <SongCard
+        {...baseProps}
+        item={item}
+        historyMetadata
+        resolvedFolderPath="My Drive / Should Not Show"
+      />,
+    );
+    expect(screen.getByTestId("song-card-metadata").textContent).toBe(
+      "Tên phim · HHPanda",
+    );
+    expect(screen.queryByTestId("song-card-history-path")).toBeNull();
+    const title = screen.getByTestId("song-card-history-title");
+    expect(title.textContent).toBe("Tên phim");
+    expect(title.getAttribute("title")).toBe("Tên phim");
+  });
+
+  it("shows compact folder path metadata with full tooltip for Recently Added rows", () => {
+    const fullPath =
+      "My Drive / Nhạc / FLAC / Artist / Album / Cigarettes After Sex";
+    const item = makeItem(makeTrack({ parentId: "folder-leaf" }));
+    render(
+      <SongCard {...baseProps} item={item} resolvedFolderPath={fullPath} />,
+    );
+    const path = screen.getByTestId("song-card-folder-path");
+    expect(path.textContent).toBe("…/FLAC/Artist/Album/Cigarettes After Sex");
+    expect(path.getAttribute("title")).toBe(fullPath);
+    expect(path.className).toContain("flex");
+    expect(path.className).toContain("min-w-0");
+    expect(path.className).toContain("pr-2");
+    expect(path.className).toContain("text-[11px]");
+    expect(screen.queryByText(/Server Artist/)).toBeNull();
+  });
+
+  it("never renders a path for folder rows", () => {
+    const item = makeItem(makeTrack(), { isFolder: true });
+    render(
+      <SongCard
+        {...baseProps}
+        item={item}
+        resolvedFolderPath="My Drive / Nhạc / FLAC"
+      />,
+    );
+    expect(screen.queryByTestId("song-card-folder-path")).toBeNull();
+    expect(screen.queryByTestId("song-card-history-path")).toBeNull();
+    expect(screen.queryByTestId("song-card-file-path")).toBeNull();
+  });
+
   it("keeps the artist • duration subtitle for normal library rows", async () => {
     const item = makeItem(makeTrack());
     render(<SongCard {...baseProps} item={item} />);
