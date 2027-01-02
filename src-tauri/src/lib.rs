@@ -401,6 +401,8 @@ pub fn run() {
                 }
             }
 
+            app.manage(sports::create_recording_manager(app.handle()));
+
             setup_tray(app)?;
 
             // Hidden HHPanda gate: Super+Shift+K shows the main window and asks
@@ -525,6 +527,9 @@ pub fn run() {
             sports::sports_probe_health,
             sports::sports_match_sources,
             sports::sports_open_stream,
+            sports::sports_recording_start,
+            sports::sports_recordings_list,
+            sports::sports_recording_stop,
             stream_proxy::video_source_1_open_stream,
             stream_proxy::video_source_1_close_stream,
             stream_proxy::video_source_2_open_stream,

@@ -217,6 +217,7 @@ pub(crate) fn sanitize_match_sources(mut result: SportsMatchSources) -> SportsMa
                 quality_hint: source.quality_hint.clone(),
                 health: source.health.clone(),
                 health_reason: source.health_reason.clone(),
+                language: source.language.clone(),
                 plan,
             },
         );

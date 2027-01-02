@@ -140,6 +140,10 @@ pub(crate) struct RecorderConfig {
     pub(crate) disk_stop_bytes: u64,
     pub(crate) disk_check_interval: Duration,
     pub(crate) free_space: FreeSpaceFn,
+    /// R2 source switching: allow appending a fresh source attempt into an
+    /// existing `.part` (fresh dedupe epoch) and report the existing size as
+    /// part of `bytes_written`.
+    pub(crate) append_existing_part: bool,
 }
 
 impl RecorderConfig {
@@ -161,6 +165,7 @@ impl RecorderConfig {
             disk_stop_bytes: DISK_STOP_BYTES,
             disk_check_interval: DISK_CHECK_INTERVAL,
             free_space: Arc::new(crate::file_download::free_space_available),
+            append_existing_part: false,
         }
     }
 }
@@ -514,7 +519,7 @@ async fn fetch_playlist(
 // Paths / finalize
 // ---------------------------------------------------------------------------
 
-fn with_ts_extension(path: &Path) -> PathBuf {
+pub(crate) fn with_ts_extension(path: &Path) -> PathBuf {
     let is_ts = path
         .extension()
         .and_then(|ext| ext.to_str())
@@ -526,7 +531,7 @@ fn with_ts_extension(path: &Path) -> PathBuf {
     }
 }
 
-fn part_path_for(final_path: &Path) -> PathBuf {
+pub(crate) fn part_path_for(final_path: &Path) -> PathBuf {
     let mut raw = final_path.as_os_str().to_os_string();
     raw.push(PART_SUFFIX);
     PathBuf::from(raw)
@@ -554,7 +559,7 @@ fn unique_destination(final_path: &Path) -> PathBuf {
     final_path.to_path_buf()
 }
 
-async fn publish_recording(part: &Path, final_path: &Path) -> Result<PathBuf, RecorderError> {
+pub(crate) async fn publish_recording(part: &Path, final_path: &Path) -> Result<PathBuf, RecorderError> {
     let mut last_error = String::new();
     for attempt in 0..RENAME_RETRIES {
         let target = if final_path.exists() {
@@ -861,7 +866,9 @@ impl RecorderRun {
     }
 
     async fn run(&mut self) -> Result<RecorderOutcome, RecorderError> {
-        if self.final_path.exists() || self.part_path.exists() {
+        if !self.config.append_existing_part
+            && (self.final_path.exists() || self.part_path.exists())
+        {
             return Err(RecorderError::already_exists());
         }
         let disk_base = self.disk_base();
@@ -885,18 +892,20 @@ impl RecorderRun {
         self.last_disk_check = Instant::now();
 
         let mut playlist = self.resolve_and_fetch_playlist().await?;
-        let file = tokio::fs::OpenOptions::new()
-            .create_new(true)
-            .append(true)
-            .open(&self.part_path)
-            .await
-            .map_err(|error| {
-                if error.kind() == std::io::ErrorKind::AlreadyExists {
-                    RecorderError::already_exists()
-                } else {
-                    RecorderError::io(format!("create recording part: {error}"))
-                }
-            })?;
+        let mut options = tokio::fs::OpenOptions::new();
+        options.append(true);
+        if self.config.append_existing_part {
+            options.create(true);
+        } else {
+            options.create_new(true);
+        }
+        let file = options.open(&self.part_path).await.map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                RecorderError::already_exists()
+            } else {
+                RecorderError::io(format!("create recording part: {error}"))
+            }
+        })?;
         self.file = Some(file);
 
         let stop_reason: RecorderStopReason;
@@ -1039,6 +1048,13 @@ pub(crate) async fn record_live(
     };
     let final_path = with_ts_extension(&config.dest_path);
     let part_path = part_path_for(&final_path);
+    let existing_bytes = if config.append_existing_part {
+        std::fs::metadata(&part_path)
+            .map(|metadata| metadata.len())
+            .unwrap_or(0)
+    } else {
+        0
+    };
     let mut run = RecorderRun {
         config,
         resolver,
@@ -1048,7 +1064,7 @@ pub(crate) async fn record_live(
         final_path,
         part_path,
         file: None,
-        bytes_written: 0,
+        bytes_written: existing_bytes,
         segments_written: 0,
         gaps: 0,
         written_sequences: HashSet::new(),
@@ -1063,6 +1079,11 @@ pub(crate) async fn record_live(
     match run.run().await {
         Ok(outcome) => Ok(outcome),
         Err(error) => {
+            // Keep the `.part` playable up to the last complete segment.
+            if let Some(mut file) = run.file.take() {
+                let _ = file.flush().await;
+                let _ = file.sync_all().await;
+            }
             let event = RecorderEvent::Failed {
                 recording_id: run.config.recording_id.clone(),
                 code: error.code.to_string(),

@@ -24,13 +24,18 @@ import {
   type SportsStreamSource,
 } from "../../../utils/sportsSources";
 import { usePlayerStore } from "../../../store/playerStore";
+import {
+  activeRecordingForMatch,
+  useSportsRecordingStore,
+} from "../../../store/sportsRecordingStore";
 import type { Track } from "../../../types";
 import { playerErrorText } from "../../PlayerBar/ErrorToast";
+import { SportsRecordingControl } from "../../components/SportsRecordingControl";
 
 const EMPTY_SHAPE = { status: "upcoming", kickoff: 0 };
 
 const SOURCE_ITEM_CLASS =
-  "w-full flex items-center gap-3 p-3 rounded-xl text-left transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40";
+  "flex-1 min-w-0 flex items-center gap-3 p-3 rounded-xl text-left transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40";
 
 const SOURCES_SKELETON_ROWS = 3;
 
@@ -59,13 +64,17 @@ function SourcesSkeleton() {
 
 function SourceRow({
   matchId,
+  matchName,
   source,
   selected,
+  showRecord,
   onSelect,
 }: {
   matchId: string;
+  matchName: string;
   source: SportsStreamSource;
   selected: boolean;
+  showRecord: boolean;
   onSelect: (id: string) => void;
 }) {
   const { t } = useTranslation();
@@ -76,7 +85,7 @@ function SourceRow({
       ? `${ledLabel} — ${source.healthReason}`
       : ledLabel;
   return (
-    <li>
+    <li className="flex items-center gap-1.5">
       <button
         type="button"
         data-testid="sports-source-item"
@@ -126,6 +135,14 @@ function SourceRow({
           </span>
         ) : null}
       </button>
+      {showRecord ? (
+        <SportsRecordingControl
+          matchId={matchId}
+          matchName={matchName}
+          sourceId={source.id}
+          testId="sports-source-record"
+        />
+      ) : null}
     </li>
   );
 }
@@ -163,6 +180,9 @@ export function SportsMatchDetail({
     eligible,
   );
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
+  const activeRecording = useSportsRecordingStore((state) =>
+    activeRecordingForMatch(state.recordings, matchId),
+  );
   const errorInfo = usePlayerStore((state) => state.errorInfo);
   const setErrorInfo = usePlayerStore((state) => state.setErrorInfo);
   const sourceListRef = useRef<HTMLUListElement | null>(null);
@@ -261,20 +281,29 @@ export function SportsMatchDetail({
       data-testid="sports-match-detail"
       className="pt-2 flex flex-col gap-4"
     >
-      <div className="rounded-xl bg-[#F8F9FA] dark:bg-[#202124] p-4">
-        <h2
-          data-testid="sports-detail-title"
-          className="font-semibold text-lg text-gray-900 dark:text-white truncate"
-          title={row.title || fallbackName}
-        >
-          {row.title || fallbackName}
-        </h2>
-        <p
-          data-testid="sports-detail-meta"
-          className="text-sm text-gray-500 dark:text-gray-400 truncate"
-        >
-          {row.leagueName} · {metaLine}
-        </p>
+      <div className="rounded-xl bg-[#F8F9FA] dark:bg-[#202124] p-4 flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h2
+            data-testid="sports-detail-title"
+            className="font-semibold text-lg text-gray-900 dark:text-white truncate"
+            title={row.title || fallbackName}
+          >
+            {row.title || fallbackName}
+          </h2>
+          <p
+            data-testid="sports-detail-meta"
+            className="text-sm text-gray-500 dark:text-gray-400 truncate"
+          >
+            {row.leagueName} · {metaLine}
+          </p>
+        </div>
+        {eligible || activeRecording !== undefined ? (
+          <SportsRecordingControl
+            matchId={matchId}
+            matchName={row.title || fallbackName}
+            testId="sports-match-record"
+          />
+        ) : null}
       </div>
 
       <div>
@@ -372,8 +401,10 @@ export function SportsMatchDetail({
                 <SourceRow
                   key={source.id}
                   matchId={matchId}
+                  matchName={row.title || fallbackName}
                   source={source}
                   selected={selectedSourceId === source.id}
+                  showRecord={activeRecording === undefined}
                   onSelect={(id) => {
                     setSelectedSourceId(id);
                     const picked = sortedSources.find((item) => item.id === id);

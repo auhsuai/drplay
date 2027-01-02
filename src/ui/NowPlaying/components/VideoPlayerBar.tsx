@@ -9,6 +9,7 @@ import type { VideoMenuAnchor } from "../../../player/useVideoMenu";
 import type { ChromeHoverHandlers } from "../../../player/useFullscreenChrome";
 import { isSportsTrack } from "../../../utils/sportsRoot";
 import { SportsLiveBadge } from "../../components/SportsLiveBadge";
+import { SportsRecordingControl } from "../../components/SportsRecordingControl";
 import { usePlayerStore } from "../../../store/playerStore";
 import { VideoTimeDisplay } from "./VideoTimeDisplay";
 
@@ -211,6 +212,13 @@ export function VideoPlayerBar({
         {/* Default form of the shared slider: rail from the xl breakpoint up
             (spec §33 — the mute icon stays clickable everywhere). */}
         <VolumeSlider audio={audio} />
+        {liveMeta !== null ? (
+          <SportsRecordingControl
+            matchId={liveMeta.matchId}
+            matchName={currentTrack.title}
+            sourceId={liveMeta.sourceId}
+          />
+        ) : null}
         {liveMeta !== null && onToggleSources !== undefined ? (
           <button
             type="button"

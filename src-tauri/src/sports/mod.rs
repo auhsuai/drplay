@@ -16,8 +16,8 @@ mod league;
 pub(crate) mod logo;
 mod merge;
 mod providers;
-#[allow(dead_code)] // R2 wires the recorder into Tauri commands
 mod recorder;
+mod recording;
 mod sources;
 pub(crate) mod time;
 mod types;
@@ -31,6 +31,9 @@ mod c4_tests;
 #[cfg(test)]
 mod recorder_tests;
 
+#[cfg(test)]
+mod recording_tests;
+
 #[allow(unused_imports)]
 pub(crate) use commands::{
     __cmd__sports_list_matches, __cmd__sports_match_sources, __cmd__sports_open_stream,
@@ -41,6 +44,16 @@ pub(crate) use commands::{
 pub use commands::{
     sports_list_matches, sports_match_sources, sports_open_stream, sports_probe_health,
 };
+#[allow(unused_imports)]
+pub(crate) use recording::{
+    __cmd__sports_recording_start, __cmd__sports_recording_stop, __cmd__sports_recordings_list,
+    __tauri_command_name_sports_recording_start, __tauri_command_name_sports_recording_stop,
+    __tauri_command_name_sports_recordings_list,
+};
+pub use recording::{
+    sports_recording_start, sports_recording_stop, sports_recordings_list,
+};
+pub(crate) use recording::create_recording_manager;
 pub use logo::init_sports_logos_root;
 pub(crate) use logo::SPORTS_LOGOS_DIR;
 pub(crate) use sources::ResolvedSportsPlan;

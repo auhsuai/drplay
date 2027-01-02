@@ -1497,6 +1497,19 @@
       "all_sources_failed": "All live sources failed. Pick another source to keep watching.",
       "auto_switch_paused": "Auto source switching paused. Pick a source to continue.",
       "current_source": "Current source"
+    },
+    "recording": {
+      "start": "Record",
+      "stop": "Stop recording",
+      "pill_label": "Active recordings",
+      "start_failed": "Couldn't start recording. Please try again.",
+      "stop_failed": "Couldn't stop recording. Please try again.",
+      "switched": "Recording source switched: {{from}} → {{to}}",
+      "disk_low_label": "Low disk space",
+      "disk_low": "Disk space is low ({{free}} left). Recording continues.",
+      "disk_stopping": "Disk is full — stopping recording to keep the file safe.",
+      "stopped": "Recording saved: {{name}}",
+      "failed": "Recording failed: {{name}}. Partial file kept."
     }
   },
   "hhpanda_gate": {

@@ -1497,6 +1497,19 @@
       "all_sources_failed": "Tất cả nguồn trực tiếp đã lỗi. Hãy chọn nguồn khác để tiếp tục xem.",
       "auto_switch_paused": "Đã tạm dừng tự chuyển nguồn. Hãy chọn nguồn để tiếp tục.",
       "current_source": "Nguồn đang phát"
+    },
+    "recording": {
+      "start": "Ghi",
+      "stop": "Dừng ghi",
+      "pill_label": "Bản ghi đang chạy",
+      "start_failed": "Không thể bắt đầu ghi. Vui lòng thử lại.",
+      "stop_failed": "Không thể dừng ghi. Vui lòng thử lại.",
+      "switched": "Đã chuyển nguồn ghi: {{from}} → {{to}}",
+      "disk_low_label": "Dung lượng đĩa sắp đầy",
+      "disk_low": "Dung lượng đĩa sắp đầy (còn {{free}}). Tiếp tục ghi.",
+      "disk_stopping": "Đĩa đầy — dừng ghi để giữ file an toàn.",
+      "stopped": "Đã lưu bản ghi: {{name}}",
+      "failed": "Ghi thất bại: {{name}}. File một phần vẫn được giữ."
     }
   },
   "hhpanda_gate": {

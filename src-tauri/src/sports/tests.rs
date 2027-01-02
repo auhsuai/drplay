@@ -2356,6 +2356,7 @@ fn sports_open_lookup_rejects_red_source_mismatch_and_unknown_ids() {
         quality_hint: None,
         health: Some("red".to_string()),
         health_reason: Some("not_found".to_string()),
+        language: Some("vi".to_string()),
         plan: Some(crate::source_registry::SportsSourcePlan::Hls {
             url: "https://secret.example/live.m3u8".to_string(),
             referer: None,
@@ -2376,6 +2377,7 @@ fn sports_open_lookup_rejects_red_source_mismatch_and_unknown_ids() {
         quality_hint: Some("HD".to_string()),
         health: Some("green".to_string()),
         health_reason: Some("stable_hd".to_string()),
+        language: Some("vi".to_string()),
         plan: Some(crate::source_registry::SportsSourcePlan::Hls {
             url: "https://secret.example/live.m3u8".to_string(),
             referer: None,

@@ -15,6 +15,7 @@ import { MoreMenu } from "../components/MoreMenu";
 import { ErrorToast } from "./ErrorToast";
 import { VideoTimeDisplay } from "../NowPlaying/components/VideoTimeDisplay";
 import { SportsLiveBadge } from "../components/SportsLiveBadge";
+import { SportsRecordingControl } from "../components/SportsRecordingControl";
 import { classifyMediaKind, MEDIA_KIND_VIDEO } from "../../utils/mediaKind";
 import { isSportsTrack } from "../../utils/sportsRoot";
 import { requestSportsChangeSource } from "../../utils/sportsPlayback";
@@ -195,6 +196,13 @@ function PlayerBarImpl({
 
           <div className="shrink-0 flex items-center gap-1">
             <VolumeSlider audio={audio} />
+            {liveMeta !== null ? (
+              <SportsRecordingControl
+                matchId={liveMeta.matchId}
+                matchName={currentTrack.title}
+                sourceId={liveMeta.sourceId}
+              />
+            ) : null}
             <button
               type="button"
               aria-label={t("player.show_video")}

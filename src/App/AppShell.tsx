@@ -18,6 +18,8 @@ import type { TabKey } from "../types";
 import type { useAppBootstrap } from "./useAppBootstrap";
 import type { useAppPlayerSurface } from "./useAppPlayerSurface";
 import { useBackgroundMetadataEnrichment } from "../hooks/useBackgroundMetadataEnrichment";
+import { useSportsRecordingBridge } from "../hooks/useSportsRecordingBridge";
+import { SportsRecordingPill } from "../ui/components/SportsRecordingPill";
 
 export interface AppShellProps {
   app: ReturnType<typeof useAppBootstrap>;
@@ -112,6 +114,7 @@ export function AppShell({ app, player, onTabChange }: AppShellProps) {
     token: accessToken,
     enabled: isLoggedIn && isAuthHydrated,
   });
+  useSportsRecordingBridge();
 
   return (
     // drplay-host-clear (S4): while the video host is visible this root's
@@ -331,6 +334,8 @@ export function AppShell({ app, player, onTabChange }: AppShellProps) {
           !showTrashScreen
         }
       />
+
+      <SportsRecordingPill />
     </div>
   );
 }

@@ -247,6 +247,7 @@ pub(crate) struct SportsSourceRecord {
     pub(crate) quality_hint: Option<String>,
     pub(crate) health: Option<String>,
     pub(crate) health_reason: Option<String>,
+    pub(crate) language: Option<String>,
     pub(crate) plan: Option<SportsSourcePlan>,
 }
 
@@ -1410,6 +1411,7 @@ mod tests {
             quality_hint: Some("HD".to_string()),
             health: Some("green".to_string()),
             health_reason: Some("stable_hd".to_string()),
+            language: Some("vi".to_string()),
             plan: Some(SportsSourcePlan::Hls {
                 url: "https://secret.invalid/live.m3u8".to_string(),
                 referer: Some("https://ref.invalid/watch".to_string()),

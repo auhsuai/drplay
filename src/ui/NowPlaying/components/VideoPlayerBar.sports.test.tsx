@@ -55,6 +55,10 @@ vi.mock("../../components/SeekBar", () => ({
 }));
 
 import { usePlayerStore } from "../../../store/playerStore";
+import {
+  __resetSportsRecordingStoreForTests,
+  useSportsRecordingStore,
+} from "../../../store/sportsRecordingStore";
 import { VideoPlayerBar } from "./VideoPlayerBar";
 
 const LIVE_TRACK: Track = {
@@ -153,5 +157,40 @@ describe("VideoPlayerBar — live sports", () => {
     expect(toggle.getAttribute("aria-label")).toBe(en.sports.sources.title);
     fireEvent.click(toggle);
     expect(onToggleSources).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers a live record control that shows red dot, elapsed and size while recording", () => {
+    __resetSportsRecordingStoreForTests();
+    const { unmount } = render(<VideoPlayerBar {...baseProps()} />);
+    const button = screen.getByTestId("sports-record-button");
+    expect(button.getAttribute("aria-label")).toBe(en.sports.recording.start);
+    unmount();
+
+    useSportsRecordingStore.setState({
+      recordings: [
+        {
+          recordingId: "rec_1",
+          matchId: "m1",
+          matchName: "Real Madrid vs Arsenal",
+          sourceId: "ss_abc",
+          sourceName: "Alpha",
+          language: "vi",
+          elapsedMs: 125_000,
+          size: 3 * 1024 * 1024,
+          status: "recording",
+          diskLow: false,
+        },
+      ],
+    });
+    render(<VideoPlayerBar {...baseProps()} />);
+    expect(
+      screen.getByTestId("sports-record-button").getAttribute("aria-label"),
+    ).toBe(en.sports.recording.stop);
+    expect(screen.getByTestId("sports-record-dot")).toBeInTheDocument();
+    expect(screen.getByTestId("sports-record-elapsed").textContent).toBe(
+      "2:05",
+    );
+    expect(screen.getByTestId("sports-record-size").textContent).toBe("3 MB");
+    __resetSportsRecordingStoreForTests();
   });
 });

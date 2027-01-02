@@ -21,6 +21,10 @@ import { setHhpandaGateEnabled } from "../../../utils/hhpandaGate";
 import { __resetSportsMatchSourcesForTests } from "../../../hooks/useSportsMatchSources";
 import type { Track } from "../../../types";
 import { SportsMatchDetail } from "./SportsMatchDetail";
+import {
+  __resetSportsRecordingStoreForTests,
+  useSportsRecordingStore,
+} from "../../../store/sportsRecordingStore";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../../../utils/errorLog", () => ({ captureError: vi.fn() }));
@@ -523,5 +527,100 @@ describe("SportsMatchDetail multi-source list", () => {
     });
     expect(screen.queryByTestId("sports-source-item")).toBeNull();
     expect(screen.queryByTestId("sports-sources-message")).toBeNull();
+  });
+
+  it("starts recording the picked source from a detail row and the best source from the header", async () => {
+    __resetSportsRecordingStoreForTests();
+    mockedInvoke.mockImplementation((command: string) => {
+      if (command === "sports_match_sources") {
+        return Promise.resolve(
+          sourcesPayload([
+            source("g1", "Alpha", "green", { language: "vi" }),
+            source("g2", "Beta", "green", { language: "en" }),
+          ]),
+        );
+      }
+      if (command === "sports_recording_start") {
+        return Promise.resolve({
+          recordingId: "rec_1",
+          matchId: "live1",
+          matchName: "Real Madrid vs Arsenal",
+          sourceId: "g1",
+          sourceName: "Alpha",
+          language: "vi",
+          elapsedMs: 0,
+          size: 0,
+          status: "recording",
+          diskLow: false,
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+    render(<SportsMatchDetail matchId="live1" fallbackName="Fallback" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-source-list")).toBeInTheDocument();
+    });
+    const rowRecords = screen.getAllByTestId("sports-source-record");
+    expect(rowRecords.length).toBeGreaterThanOrEqual(1);
+    const firstRecord = rowRecords[0];
+    if (firstRecord === undefined)
+      throw new Error("missing source record button");
+    fireEvent.click(firstRecord);
+    await waitFor(() => {
+      expect(mockedInvoke).toHaveBeenCalledWith("sports_recording_start", {
+        matchId: "live1",
+        sourceId: "g1",
+        matchName: "Real Madrid vs Arsenal",
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-match-record")).toHaveAttribute(
+        "aria-label",
+        en.sports.recording.stop,
+      );
+    });
+    expect(screen.getByTestId("sports-record-dot")).toBeInTheDocument();
+    expect(screen.getByTestId("sports-record-elapsed")).toBeInTheDocument();
+    __resetSportsRecordingStoreForTests();
+    useSportsRecordingStore.setState({ recordings: [] });
+  });
+
+  it("starts recording the best green source from the match header", async () => {
+    __resetSportsRecordingStoreForTests();
+    mockedInvoke.mockImplementation((command: string) => {
+      if (command === "sports_match_sources") {
+        return Promise.resolve(
+          sourcesPayload([source("g1", "Alpha", "green", { language: "vi" })]),
+        );
+      }
+      if (command === "sports_recording_start") {
+        return Promise.resolve({
+          recordingId: "rec_2",
+          matchId: "live1",
+          matchName: "Real Madrid vs Arsenal",
+          sourceId: "g1",
+          sourceName: "Alpha",
+          language: "vi",
+          elapsedMs: 0,
+          size: 0,
+          status: "recording",
+          diskLow: false,
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+    render(<SportsMatchDetail matchId="live1" fallbackName="Fallback" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-match-record")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("sports-match-record"));
+    await waitFor(() => {
+      expect(mockedInvoke).toHaveBeenCalledWith("sports_recording_start", {
+        matchId: "live1",
+        matchName: "Real Madrid vs Arsenal",
+      });
+    });
+    __resetSportsRecordingStoreForTests();
+    useSportsRecordingStore.setState({ recordings: [] });
   });
 });
