@@ -36,6 +36,33 @@ pub(crate) const PAST_WINDOW_SECS: i64 = 30 * 60 * 60;
 const MERGE_KICKOFF_TOLERANCE_SECS: i64 = 10 * 60;
 const ESTIMATED_MATCH_DURATION_SECS: i64 = 125 * 60;
 const ID_HEX_CHARS: usize = 16;
+/// Suffixes that distinguish reserve/youth sides from the senior team.
+const RESERVE_OR_YOUTH_MARKERS: [&str; 5] = ["ii", "b", "u21", "u23", "reserves"];
+/// Minimum length of an exact token that can anchor a truncated-prefix match.
+const MIN_PREFIX_ANCHOR_CHARS: usize = 4;
+
+fn has_distinguishing_suffix_mismatch(a_tokens: &[&str], b_tokens: &[&str]) -> bool {
+    RESERVE_OR_YOUTH_MARKERS
+        .iter()
+        .any(|marker| a_tokens.contains(marker) != b_tokens.contains(marker))
+}
+
+fn tokens_match_with_truncated_prefix(a_tokens: &[&str], b_tokens: &[&str]) -> bool {
+    if a_tokens.len() != b_tokens.len() || a_tokens.is_empty() {
+        return false;
+    }
+    let mut has_anchor = false;
+    for (a, b) in a_tokens.iter().zip(b_tokens) {
+        if a == b {
+            if a.len() >= MIN_PREFIX_ANCHOR_CHARS {
+                has_anchor = true;
+            }
+        } else if !a.starts_with(b) && !b.starts_with(a) {
+            return false;
+        }
+    }
+    has_anchor
+}
 
 fn fold_char(ch: char) -> Option<char> {
     let folded = match ch {
@@ -151,6 +178,9 @@ pub(crate) fn teams_similar(a: &str, b: &str) -> bool {
     if a_tokens.is_empty() || b_tokens.is_empty() {
         return false;
     }
+    if has_distinguishing_suffix_mismatch(&a_tokens, &b_tokens) {
+        return false;
+    }
     let (short, long) = if a_tokens.len() <= b_tokens.len() {
         (&a_tokens, &b_tokens)
     } else {
@@ -165,7 +195,10 @@ pub(crate) fn teams_similar(a: &str, b: &str) -> bool {
         .filter(|token| b_tokens.contains(token))
         .count();
     let union = a_tokens.len() + b_tokens.len() - intersection;
-    intersection > 0 && intersection * 2 >= union
+    if intersection > 0 && intersection * 2 >= union {
+        return true;
+    }
+    tokens_match_with_truncated_prefix(&a_tokens, &b_tokens)
 }
 
 pub(crate) fn compute_match_id(
