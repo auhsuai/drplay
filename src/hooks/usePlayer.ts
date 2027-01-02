@@ -26,6 +26,13 @@ import { telegramManifestPlaybackTarget } from "../utils/telegramManifest";
 import { isHhpandaTrack } from "../utils/hhpandaRoot";
 import { isStpTrack } from "../utils/sieutamphimRoot";
 import { isSource3Track } from "../utils/source3Root";
+import { isSportsTrack } from "../utils/sportsRoot";
+import {
+  resolveSportsPlaybackSource,
+  sportsPlaybackErrorCode,
+  sportsPlaybackMessageKey,
+  type SportsPlaybackSource,
+} from "../utils/sportsPlayback";
 import {
   releaseSource3Playback,
   resolveSource3PlaybackSource,
@@ -46,6 +53,7 @@ import { usePlayerSession } from "./player/usePlayerSession";
 import { usePlayerQueue } from "./player/usePlayerQueue";
 import { usePlayerPlaybackPolicy } from "./player/usePlayerPlaybackPolicy";
 import { usePlayerSkipSegments } from "./player/usePlayerSkipSegments";
+import { useSportsRecovery } from "./player/useSportsRecovery";
 import type { QueueDriveItem } from "./player/usePlayerQueue";
 import type { TabKey } from "../utils/driveConstants";
 
@@ -210,6 +218,9 @@ export const usePlayer = (accessToken: string | null) => {
     updateQueueContext,
   });
 
+  // Live sports recovery (Slice C3): detection + bounded auto rescue.
+  useSportsRecovery();
+
   useEffect(() => {
     handlePlayTrackRef.current = handlePlayTrack;
   }, [handlePlayTrack]);
@@ -246,7 +257,9 @@ export const usePlayer = (accessToken: string | null) => {
         const telegram = isTelegramTrack(currentTrack);
         const source3 = isSource3Track(currentTrack);
         const stp = !source3 && isStpTrack(currentTrack);
-        const hhpanda = !source3 && !stp && isHhpandaTrack(currentTrack);
+        const sports = !source3 && !stp && isSportsTrack(currentTrack);
+        const hhpanda =
+          !source3 && !stp && !sports && isHhpandaTrack(currentTrack);
         const telegramTarget = telegram
           ? parseTelegramTrackId(currentTrack.id)
           : null;
@@ -259,7 +272,7 @@ export const usePlayer = (accessToken: string | null) => {
           return;
         }
         const prefetchedUrl =
-          telegram || hhpanda || stp || source3
+          telegram || hhpanda || stp || source3 || sports
             ? undefined
             : getPrefetchedStreamUrl(currentTrack.id);
 
@@ -285,6 +298,7 @@ export const usePlayer = (accessToken: string | null) => {
         let hhpandaSource: HhpandaPlaybackSource | null = null;
         let stpSource: StpPlaybackSource | null = null;
         let source3Source: Source3PlaybackSource | null = null;
+        let sportsSource: SportsPlaybackSource | null = null;
         try {
           if (telegram && telegramTarget !== null) {
             await prepareTelegramTransfer(
@@ -299,6 +313,30 @@ export const usePlayer = (accessToken: string | null) => {
           } else if (manifestTarget !== null) {
             // Virtual manifest playback needs no per-message prepare; the
             // stream proxy fetches each part on demand.
+          } else if (sports) {
+            usePlayerStore.getState().setErrorInfo(null);
+            try {
+              sportsSource = await resolveSportsPlaybackSource(currentTrack, {
+                signal,
+              });
+            } catch (e: unknown) {
+              if (isAbortError(e)) return;
+              void logUsePlayer(
+                "warn",
+                `sports-resume-fail: ${sportsPlaybackErrorCode(e)}`,
+              );
+              const message = t(sportsPlaybackMessageKey(e));
+              usePlayerStore.getState().setErrorInfo({
+                code: "sports_stream_error",
+                message,
+                ...(currentTrack.sports?.matchId !== undefined
+                  ? { sportsMatchId: currentTrack.sports.matchId }
+                  : {}),
+              });
+              showErrorToast(message);
+              return;
+            }
+            if (signal.aborted) return;
           } else if (source3) {
             try {
               source3Source = await resolveSource3PlaybackSource(currentTrack, {
@@ -356,31 +394,33 @@ export const usePlayer = (accessToken: string | null) => {
           if (isSignalAborted(signal)) return;
 
           const url =
-            source3Source !== null
-              ? source3Source.url
-              : stpSource !== null
-                ? stpSource.url
-                : hhpandaSource !== null
-                  ? hhpandaSource.url
-                : telegram && telegramTarget !== null
-                  ? (getPrefetchedStreamUrl(currentTrack.id) ??
-                    buildTelegramStreamMarker(telegramTarget))
-                  : manifestTarget !== null
-                    ? (getPrefetchedStreamUrl(currentTrack.id) ??
-                      buildTelegramStreamMarker({
-                        peerId: manifestTarget.peerId,
-                        messageId: manifestTarget.messageId,
-                      }))
-                    : currentTrack.resourceKey !== undefined
-                      ? buildStreamUrl(
-                          currentTrack.id,
-                          currentTrack.originalName,
-                          currentTrack.resourceKey,
-                        )
-                      : buildStreamUrl(
-                          currentTrack.id,
-                          currentTrack.originalName,
-                        );
+            sportsSource !== null
+              ? sportsSource.url
+              : source3Source !== null
+                ? source3Source.url
+                : stpSource !== null
+                  ? stpSource.url
+                  : hhpandaSource !== null
+                    ? hhpandaSource.url
+                    : telegram && telegramTarget !== null
+                      ? (getPrefetchedStreamUrl(currentTrack.id) ??
+                        buildTelegramStreamMarker(telegramTarget))
+                      : manifestTarget !== null
+                        ? (getPrefetchedStreamUrl(currentTrack.id) ??
+                          buildTelegramStreamMarker({
+                            peerId: manifestTarget.peerId,
+                            messageId: manifestTarget.messageId,
+                          }))
+                        : currentTrack.resourceKey !== undefined
+                          ? buildStreamUrl(
+                              currentTrack.id,
+                              currentTrack.originalName,
+                              currentTrack.resourceKey,
+                            )
+                          : buildStreamUrl(
+                              currentTrack.id,
+                              currentTrack.originalName,
+                            );
 
           commitIfCurrent(intent.id, () => {
             setCurrentTrack((prev) =>
@@ -415,13 +455,15 @@ export const usePlayer = (accessToken: string | null) => {
           if (isAbortError(e)) return;
           void logUsePlayer("error", `stream-url-resume-fail: ${errMsg(e)}`);
           showErrorToast(
-            source3
-              ? t(source3PlaybackMessageKey(e))
-              : stp
-                ? t(stpPlaybackMessageKey(e))
-                : hhpanda
-                  ? t(hhpandaPlaybackMessageKey(e))
-                  : t("player.playback_failed"),
+            sports
+              ? t(sportsPlaybackMessageKey(e))
+              : source3
+                ? t(source3PlaybackMessageKey(e))
+                : stp
+                  ? t(stpPlaybackMessageKey(e))
+                  : hhpanda
+                    ? t(hhpandaPlaybackMessageKey(e))
+                    : t("player.playback_failed"),
           );
         } finally {
           if (resumeIntentRef.current === intent)

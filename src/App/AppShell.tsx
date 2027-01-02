@@ -18,6 +18,13 @@ import type { TabKey } from "../types";
 import type { useAppBootstrap } from "./useAppBootstrap";
 import type { useAppPlayerSurface } from "./useAppPlayerSurface";
 import { useBackgroundMetadataEnrichment } from "../hooks/useBackgroundMetadataEnrichment";
+import { useSportsRecordingBridge } from "../hooks/useSportsRecordingBridge";
+import { SportsRecordingPill } from "../ui/components/SportsRecordingPill";
+import {
+  SPORTS_PLAY_TRACK_EVENT,
+  type SportsPlayTrackDetail,
+} from "../utils/sportsPlayTrack";
+import { useEffect } from "react";
 
 export interface AppShellProps {
   app: ReturnType<typeof useAppBootstrap>;
@@ -112,6 +119,23 @@ export function AppShell({ app, player, onTabChange }: AppShellProps) {
     token: accessToken,
     enabled: isLoggedIn && isAuthHydrated,
   });
+  useSportsRecordingBridge();
+
+  // Global "Watch now" bridge: toast actions outside the Sports root still play
+  // the finished local recording through the normal player/Recent path.
+  useEffect(() => {
+    const onPlayTrack = (event: Event) => {
+      const detail = (event as CustomEvent<SportsPlayTrackDetail | null>)
+        .detail;
+      if (detail !== null) {
+        handlePlayTrack(detail.track);
+      }
+    };
+    window.addEventListener(SPORTS_PLAY_TRACK_EVENT, onPlayTrack);
+    return () => {
+      window.removeEventListener(SPORTS_PLAY_TRACK_EVENT, onPlayTrack);
+    };
+  }, [handlePlayTrack]);
 
   return (
     // drplay-host-clear (S4): while the video host is visible this root's
@@ -331,6 +355,8 @@ export function AppShell({ app, player, onTabChange }: AppShellProps) {
           !showTrashScreen
         }
       />
+
+      <SportsRecordingPill />
     </div>
   );
 }

@@ -12,6 +12,8 @@ import type { Track, PlayMode } from "../types";
 export interface PlayerErrorInfo {
   code: string;
   message: string;
+  /** Sports match the failed live playback belongs to, when known. */
+  sportsMatchId?: string | undefined;
 }
 
 interface PlayerState {
@@ -44,6 +46,10 @@ interface PlayerState {
    * recovers, and by an explicit null.
    */
   errorInfo: PlayerErrorInfo | null;
+  /** Live sports estimated delay behind the live edge (PDT-derived); null = no estimate. */
+  sportsLiveLatencyMs: number | null;
+  /** Last automatic live-sports source switch, for the in-player status line. */
+  sportsLastSwitch: { from: string; to: string; at: number } | null;
 
   /**
    * Set the current track, or update it from its previous value. Used on
@@ -57,6 +63,12 @@ interface PlayerState {
   ) => void;
   /** Publish/clear the shared playback error surface (null = no error). */
   setErrorInfo: (info: PlayerErrorInfo | null) => void;
+  /** Publish/clear the live sports estimated delay (PDT-derived). */
+  setSportsLiveLatencyMs: (latencyMs: number | null) => void;
+  /** Publish/clear the last automatic sports source switch. */
+  setSportsLastSwitch: (
+    info: { from: string; to: string; at: number } | null,
+  ) => void;
   /** Replay the current source: bumps loadNonce to remount the audio element. */
   triggerReload: () => void;
   /** Mark audio as playing/paused (mirrors the actual media element state). */
@@ -97,19 +109,32 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   playbackQueue: [],
   brokenTrackIds: [],
   errorInfo: null,
+  sportsLiveLatencyMs: null,
+  sportsLastSwitch: null,
 
   setCurrentTrack: (track) => {
     set((state) => {
       const currentTrack =
         typeof track === "function" ? track(state.currentTrack) : track;
       if (currentTrack?.id !== state.currentTrack?.id) {
-        return { currentTrack, errorInfo: null };
+        return {
+          currentTrack,
+          errorInfo: null,
+          sportsLiveLatencyMs: null,
+          sportsLastSwitch: null,
+        };
       }
       return { currentTrack };
     });
   },
   setErrorInfo: (errorInfo) => {
     set({ errorInfo });
+  },
+  setSportsLiveLatencyMs: (sportsLiveLatencyMs) => {
+    set({ sportsLiveLatencyMs });
+  },
+  setSportsLastSwitch: (sportsLastSwitch) => {
+    set({ sportsLastSwitch });
   },
   triggerReload: () => {
     set((state) => ({ loadNonce: state.loadNonce + 1 }));

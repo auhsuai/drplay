@@ -1,4 +1,4 @@
-import { Maximize, Minimize, MoreVertical } from "lucide-react";
+import { ListVideo, Maximize, Minimize, MoreVertical } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { AudioController } from "../../../lib/AudioController";
 import type { Track } from "../../../types";
@@ -7,6 +7,10 @@ import { TransportControls } from "../../PlayerBar/TransportControls";
 import { VolumeSlider } from "../../PlayerBar/VolumeSlider";
 import type { VideoMenuAnchor } from "../../../player/useVideoMenu";
 import type { ChromeHoverHandlers } from "../../../player/useFullscreenChrome";
+import { isSportsTrack } from "../../../utils/sportsRoot";
+import { SportsLiveBadge } from "../../components/SportsLiveBadge";
+import { SportsRecordingControl } from "../../components/SportsRecordingControl";
+import { usePlayerStore } from "../../../store/playerStore";
 import { VideoTimeDisplay } from "./VideoTimeDisplay";
 
 /** The sections the bar's buttons can open (a subset of the right-click menu). */
@@ -56,6 +60,10 @@ export interface VideoPlayerBarProps {
    * under the cursor. Ignored outside fullscreen (the hook is inert there).
    */
   chromeHoverHandlers?: ChromeHoverHandlers | undefined;
+  /** Live sports: whether the in-player source panel is open. */
+  sourcesOpen?: boolean | undefined;
+  /** Live sports: toggle the in-player source panel without leaving the player. */
+  onToggleSources?: (() => void) | undefined;
 }
 
 /**
@@ -88,8 +96,23 @@ export function VideoPlayerBar({
   active = true,
   chromeVisible = true,
   chromeHoverHandlers,
+  sourcesOpen = false,
+  onToggleSources,
 }: VideoPlayerBarProps) {
   const { t } = useTranslation();
+  const liveLatencyMs = usePlayerStore((state) => state.sportsLiveLatencyMs);
+  const liveMeta =
+    isSportsTrack(currentTrack) && currentTrack.sports !== undefined
+      ? currentTrack.sports
+      : null;
+  const isLive = liveMeta !== null;
+  const liveStatus = hasError
+    ? null
+    : isDownloading
+      ? "connecting"
+      : isBuffering
+        ? "buffering"
+        : null;
 
   // Mirrors the back/fullscreen buttons' language in NowPlayingView.
   const iconButtonClass =
@@ -136,12 +159,24 @@ export function VideoPlayerBar({
         onTogglePlay={onTogglePlay}
         onPrevTrack={onPrev}
         onNextTrack={onNext}
+        showSkipControls={!isLive}
         leading={
-          <VideoTimeDisplay
-            currentTrack={currentTrack}
-            audio={audio}
-            active={active}
-          />
+          liveMeta !== null ? (
+            <SportsLiveBadge
+              clock={liveMeta.clock}
+              matchStatus={liveMeta.status}
+              scoreHome={liveMeta.scoreHome}
+              scoreAway={liveMeta.scoreAway}
+              playbackStatus={liveStatus}
+              latencyMs={liveLatencyMs}
+            />
+          ) : (
+            <VideoTimeDisplay
+              currentTrack={currentTrack}
+              audio={audio}
+              active={active}
+            />
+          )
         }
       />
 
@@ -165,18 +200,39 @@ export function VideoPlayerBar({
           `VideoTimeDisplay` prints `current / total` next to the transport, so
           the rail's own two labels would repeat the same pair either side of it
           (the reported duplicate). Same choice the PiP bar makes. */}
-      <SeekBar
-        currentTrack={currentTrack}
-        audio={audio}
-        active={active}
-        variant="top"
-        showClocks={false}
-      />
+      {!isLive ? (
+        <SeekBar
+          currentTrack={currentTrack}
+          audio={audio}
+          active={active}
+          variant="top"
+          showClocks={false}
+        />
+      ) : null}
 
       <div className="shrink-0 flex items-center gap-1">
         {/* Default form of the shared slider: rail from the xl breakpoint up
             (spec §33 — the mute icon stays clickable everywhere). */}
         <VolumeSlider audio={audio} />
+        {liveMeta !== null ? (
+          <SportsRecordingControl
+            matchId={liveMeta.matchId}
+            matchName={currentTrack.title}
+            sourceId={liveMeta.sourceId}
+          />
+        ) : null}
+        {liveMeta !== null && onToggleSources !== undefined ? (
+          <button
+            type="button"
+            data-testid="sports-sources-toggle"
+            aria-label={t("sports.sources.title")}
+            aria-expanded={sourcesOpen}
+            onClick={onToggleSources}
+            className={iconButtonClass}
+          >
+            <ListVideo className="w-5 h-5" />
+          </button>
+        ) : null}
         {/* Slice 1 (D): the standalone Audio/Subtitle buttons are gone. Both
             are reachable from the native menu — More's "full" section and the
             right-click submenus — so they were duplicate entry points, and
@@ -204,21 +260,24 @@ export function VideoPlayerBar({
         {/* The ONE menu affordance on this bar. Slice 2 made it open the same
             DrPlay menu the video area's right-click opens; the anchor is the
             measured trigger rect, so the owner needs no knowledge of this
-            component's DOM. */}
-        <button
-          type="button"
-          aria-label={t("player.more")}
-          onClick={(e) => {
-            onOpenMenu?.("full", {
-              kind: "button",
-              rect: e.currentTarget.getBoundingClientRect(),
-              trigger: e.currentTarget,
-            });
-          }}
-          className={iconButtonClass}
-        >
-          <MoreVertical className="w-5 h-5" />
-        </button>
+            component's DOM. Live streams omit the menu (seek/queue/speed are
+            not meaningful for a live relay). */}
+        {!isLive ? (
+          <button
+            type="button"
+            aria-label={t("player.more")}
+            onClick={(e) => {
+              onOpenMenu?.("full", {
+                kind: "button",
+                rect: e.currentTarget.getBoundingClientRect(),
+                trigger: e.currentTarget,
+              });
+            }}
+            className={iconButtonClass}
+          >
+            <MoreVertical className="w-5 h-5" />
+          </button>
+        ) : null}
       </div>
     </div>
   );

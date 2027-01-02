@@ -37,7 +37,9 @@ export type PipActionName =
   /** Jump over the segment the manual-mode prompt is offering. */
   | "skipSegment"
   /** Dismiss the offered prompt without skipping. */
-  | "dismissSkip";
+  | "dismissSkip"
+  /** Leave PiP and jump to the match's source list (sports error screen). */
+  | "changeSource";
 
 export interface PipWindowOptions {
   width?: number;
@@ -199,6 +201,11 @@ export interface PipStatePayload {
    * value means "allowed", so an older/partial publish stays paintable.
    */
   canSkip?: boolean;
+  /** Live sports relay: hide seek/time/skip controls and show LIVE + clock. */
+  isLive?: boolean;
+  liveClock?: string | null;
+  liveStatus?: string | null;
+  liveLatencyMs?: number | null;
 }
 
 export function describeError(error: unknown): string {

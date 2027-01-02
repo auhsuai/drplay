@@ -1,10 +1,12 @@
-import { useMemo, useState } from "react";
-import { CircleAlert, RefreshCw } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CircleAlert, Play, RefreshCw } from "lucide-react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useTranslation } from "react-i18next";
 import { db } from "../../../db/db";
+import type { SportsFixtureRow } from "../../../db/types";
 import { Skeleton } from "../../components/Skeleton";
 import { SkeletonTransition } from "../../components/SkeletonTransition";
+import { SportsLanguageBadge } from "../../components/SportsLanguageBadge";
 import { useSportsMatchSources } from "../../../hooks/useSportsMatchSources";
 import { useSportsNow } from "../../../hooks/useSportsNow";
 import { useActiveAccountId } from "../../../utils/activeAccount";
@@ -14,18 +16,28 @@ import {
   SPORTS_LED_CLASS,
   SPORTS_LED_LABEL_KEY,
 } from "../../../utils/sportsFormat";
-import { sportsSourceId } from "../../../utils/sportsRoot";
+import { SPORTS_ROOT_SOURCE, sportsSourceId } from "../../../utils/sportsRoot";
+import { SPORTS_CHANGE_SOURCE_EVENT } from "../../../utils/sportsPlayback";
 import {
   isSportsSourcesFetchable,
   resolveSportsSourceLed,
   sortSportsSources,
   type SportsStreamSource,
 } from "../../../utils/sportsSources";
+import { usePlayerStore } from "../../../store/playerStore";
+import {
+  activeRecordingForMatch,
+  useSportsRecordingStore,
+} from "../../../store/sportsRecordingStore";
+import type { Track } from "../../../types";
+import { playerErrorText } from "../../PlayerBar/ErrorToast";
+import { SportsRecordingControl } from "../../components/SportsRecordingControl";
+import { SportsRecordingScheduleControl } from "../../components/SportsRecordingScheduleControl";
 
 const EMPTY_SHAPE = { status: "upcoming", kickoff: 0 };
 
 const SOURCE_ITEM_CLASS =
-  "w-full flex items-center gap-3 p-3 rounded-xl text-left transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40";
+  "flex-1 min-w-0 flex items-center gap-3 p-3 rounded-xl text-left transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40";
 
 const SOURCES_SKELETON_ROWS = 3;
 
@@ -54,13 +66,19 @@ function SourcesSkeleton() {
 
 function SourceRow({
   matchId,
+  matchName,
+  fixture,
   source,
   selected,
+  showRecord,
   onSelect,
 }: {
   matchId: string;
+  matchName: string;
+  fixture: SportsFixtureRow;
   source: SportsStreamSource;
   selected: boolean;
+  showRecord: boolean;
   onSelect: (id: string) => void;
 }) {
   const { t } = useTranslation();
@@ -71,7 +89,7 @@ function SourceRow({
       ? `${ledLabel} — ${source.healthReason}`
       : ledLabel;
   return (
-    <li>
+    <li className="flex items-center gap-1.5">
       <button
         type="button"
         data-testid="sports-source-item"
@@ -108,6 +126,10 @@ function SourceRow({
             {source.provider}
           </span>
         </span>
+        <SportsLanguageBadge
+          language={source.language}
+          testId="sports-source-language"
+        />
         {source.qualityHint !== undefined ? (
           <span
             data-testid="sports-source-quality"
@@ -117,22 +139,39 @@ function SourceRow({
           </span>
         ) : null}
       </button>
+      {showRecord ? (
+        <SportsRecordingControl
+          matchId={matchId}
+          matchName={matchName}
+          sourceId={source.id}
+          homeTeam={fixture.homeTeam}
+          awayTeam={fixture.awayTeam}
+          leagueName={fixture.leagueName}
+          kickoffUtc={fixture.kickoffUtc}
+          scoreHome={fixture.scoreHome}
+          scoreAway={fixture.scoreAway}
+          testId="sports-source-record"
+        />
+      ) : null}
     </li>
   );
 }
 
 /**
- * Match detail (Sports-B2): match header + all playable sources with per-source
- * health LEDs, sorted green -> orange -> red -> unknown then name A->Z, plus
- * pre-live/unavailable notices. Selecting a source only highlights it and
- * shows a next-step notice; live playback arrives in Sports-C.
+ * Match detail (Sports-B2/C2): match header + all playable sources with
+ * per-source health LEDs, sorted green -> orange -> red -> unknown then name
+ * A->Z, plus pre-live/unavailable notices. Selecting a source starts live
+ * playback through the shared player; failures show an inline change-source
+ * action.
  */
 export function SportsMatchDetail({
   matchId,
   fallbackName,
+  onPlay,
 }: {
   matchId: string;
   fallbackName: string;
+  onPlay?: ((track: Track) => void) | undefined;
 }) {
   const { t } = useTranslation();
   const gateEnabled = useHhpandaGateEnabled();
@@ -151,11 +190,40 @@ export function SportsMatchDetail({
     eligible,
   );
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
-  const [showNextStep, setShowNextStep] = useState(false);
+  const activeRecording = useSportsRecordingStore((state) =>
+    activeRecordingForMatch(state.recordings, matchId),
+  );
+  const errorInfo = usePlayerStore((state) => state.errorInfo);
+  const setErrorInfo = usePlayerStore((state) => state.setErrorInfo);
+  const sourceListRef = useRef<HTMLUListElement | null>(null);
   const sortedSources = useMemo(
     () => sortSportsSources(sourcesState.data?.sources ?? []),
     [sourcesState.data],
   );
+  const bestSource = sortedSources[0];
+
+  const focusSourceList = () => {
+    const list = sourceListRef.current;
+    if (list === null) return;
+    list
+      .querySelector<HTMLButtonElement>(
+        'button[data-testid="sports-source-item"]',
+      )
+      ?.focus();
+  };
+
+  useEffect(() => {
+    const onChangeSource = (event: Event) => {
+      const detail = (event as CustomEvent<{ matchId: string | null }>).detail;
+      if (detail.matchId !== null && detail.matchId !== matchId) return;
+      setErrorInfo(null);
+      focusSourceList();
+    };
+    window.addEventListener(SPORTS_CHANGE_SOURCE_EVENT, onChangeSource);
+    return () => {
+      window.removeEventListener(SPORTS_CHANGE_SOURCE_EVENT, onChangeSource);
+    };
+  }, [matchId, setErrorInfo]);
 
   if (!gateEnabled) return null;
 
@@ -194,7 +262,43 @@ export function SportsMatchDetail({
       }`
     : `${row.homeTeam} vs ${row.awayTeam}`;
 
+  const playSource = (picked: SportsStreamSource): void => {
+    setSelectedSourceId(picked.id);
+    if (onPlay === undefined) return;
+    if (errorInfo !== null) setErrorInfo(null);
+    onPlay({
+      id: sportsSourceId(matchId, picked.id),
+      title: row.title || fallbackName,
+      artist: `${row.leagueName} · ${picked.name}`,
+      streamUrl: "",
+      source: SPORTS_ROOT_SOURCE,
+      originalName: `${row.title || fallbackName}.mp4`,
+      sports: {
+        matchId,
+        sourceId: picked.id,
+        sourceName: picked.name,
+        leagueName: row.leagueName,
+        homeTeam: row.homeTeam,
+        awayTeam: row.awayTeam,
+        status: row.status,
+        ...(row.clock !== undefined ? { clock: row.clock } : {}),
+        ...(row.scoreHome !== undefined ? { scoreHome: row.scoreHome } : {}),
+        ...(row.scoreAway !== undefined ? { scoreAway: row.scoreAway } : {}),
+        ...(picked.language === "vi" || picked.language === "en"
+          ? { language: picked.language }
+          : {}),
+      },
+    });
+  };
+
   const data = sourcesState.data;
+  const playError =
+    errorInfo !== null &&
+    (errorInfo.sportsMatchId === matchId ||
+      (errorInfo.code === "sports_stream_error" &&
+        errorInfo.sportsMatchId === undefined))
+      ? errorInfo
+      : null;
   let noticeMessage: string | null = null;
   if (!eligible) {
     noticeMessage =
@@ -217,21 +321,90 @@ export function SportsMatchDetail({
       data-testid="sports-match-detail"
       className="pt-2 flex flex-col gap-4"
     >
-      <div className="rounded-xl bg-[#F8F9FA] dark:bg-[#202124] p-4">
-        <h2
-          data-testid="sports-detail-title"
-          className="font-semibold text-lg text-gray-900 dark:text-white truncate"
-          title={row.title || fallbackName}
-        >
-          {row.title || fallbackName}
-        </h2>
-        <p
-          data-testid="sports-detail-meta"
-          className="text-sm text-gray-500 dark:text-gray-400 truncate"
-        >
-          {row.leagueName} · {metaLine}
-        </p>
+      <div className="rounded-xl bg-[#F8F9FA] dark:bg-[#202124] p-4 flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h2
+            data-testid="sports-detail-title"
+            className="font-semibold text-lg text-gray-900 dark:text-white truncate"
+            title={row.title || fallbackName}
+          >
+            {row.title || fallbackName}
+          </h2>
+          <p
+            data-testid="sports-detail-meta"
+            className="text-sm text-gray-500 dark:text-gray-400 truncate"
+          >
+            {row.leagueName} · {metaLine}
+          </p>
+          <SportsRecordingScheduleControl
+            matchId={matchId}
+            matchName={row.title || fallbackName}
+            kickoffUtc={row.kickoffUtc}
+            homeTeam={row.homeTeam}
+            awayTeam={row.awayTeam}
+            leagueName={row.leagueName}
+            leagueKey={row.leagueKey}
+            canSchedule={row.status === "upcoming"}
+            bestSource={
+              bestSource !== undefined
+                ? {
+                    name: bestSource.name,
+                    language: bestSource.language,
+                    qualityHint: bestSource.qualityHint,
+                  }
+                : undefined
+            }
+            testId="sports-match-schedule"
+          />
+        </div>
+        {eligible || activeRecording !== undefined ? (
+          <SportsRecordingControl
+            matchId={matchId}
+            matchName={row.title || fallbackName}
+            homeTeam={row.homeTeam}
+            awayTeam={row.awayTeam}
+            leagueName={row.leagueName}
+            kickoffUtc={row.kickoffUtc}
+            scoreHome={row.scoreHome}
+            scoreAway={row.scoreAway}
+            testId="sports-match-record"
+          />
+        ) : null}
       </div>
+
+      {eligible || activeRecording !== undefined ? (
+        <div
+          data-testid="sports-live-actions"
+          className="flex flex-wrap items-center gap-2"
+        >
+          <button
+            type="button"
+            data-testid="sports-watch-best"
+            disabled={bestSource === undefined}
+            onClick={() => {
+              if (bestSource !== undefined) playSource(bestSource);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full bg-brand-primary hover:bg-brand-hover px-3.5 py-1.5 text-xs font-semibold text-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40"
+          >
+            <Play className="w-3.5 h-3.5 shrink-0 fill-current" aria-hidden />
+            {t("sports.detail.watch_best_source")}
+          </button>
+          {activeRecording === undefined ? (
+            <SportsRecordingControl
+              matchId={matchId}
+              matchName={row.title || fallbackName}
+              homeTeam={row.homeTeam}
+              awayTeam={row.awayTeam}
+              leagueName={row.leagueName}
+              kickoffUtc={row.kickoffUtc}
+              scoreHome={row.scoreHome}
+              scoreAway={row.scoreAway}
+              showIdleLabel
+              testId="sports-live-record-action"
+            />
+          ) : null}
+        </div>
+      ) : null}
 
       <div>
         <div className="flex items-center justify-between gap-3 mb-2">
@@ -286,6 +459,28 @@ export function SportsMatchDetail({
             </p>
           ) : null}
 
+          {playError !== null ? (
+            <p
+              data-testid="sports-play-error"
+              role="alert"
+              className="flex flex-wrap items-center gap-2 text-sm text-red-500 pb-3"
+            >
+              <CircleAlert className="w-4 h-4 shrink-0" aria-hidden />
+              <span>{playerErrorText(playError, t)}</span>
+              <button
+                type="button"
+                data-testid="sports-play-change-source"
+                onClick={() => {
+                  setErrorInfo(null);
+                  focusSourceList();
+                }}
+                className="px-3 py-1 bg-brand-primary hover:bg-brand-hover text-white rounded-lg text-xs font-medium transition-colors"
+              >
+                {t("sports.playback.change_source")}
+              </button>
+            </p>
+          ) : null}
+
           {noticeMessage !== null ? (
             <p
               data-testid="sports-sources-message"
@@ -298,6 +493,7 @@ export function SportsMatchDetail({
 
           {eligible && sortedSources.length > 0 && noticeMessage === null ? (
             <ul
+              ref={sourceListRef}
               data-testid="sports-source-list"
               className="flex flex-col gap-2 list-none p-0 m-0"
             >
@@ -305,26 +501,18 @@ export function SportsMatchDetail({
                 <SourceRow
                   key={source.id}
                   matchId={matchId}
+                  matchName={row.title || fallbackName}
+                  fixture={row}
                   source={source}
                   selected={selectedSourceId === source.id}
+                  showRecord={activeRecording === undefined}
                   onSelect={(id) => {
-                    setSelectedSourceId(id);
-                    setShowNextStep(true);
+                    const picked = sortedSources.find((item) => item.id === id);
+                    if (picked !== undefined) playSource(picked);
                   }}
                 />
               ))}
             </ul>
-          ) : null}
-
-          {showNextStep && selectedSourceId !== null ? (
-            <p
-              data-testid="sports-source-notice"
-              role="status"
-              aria-live="polite"
-              className="mt-2 text-xs text-gray-500 dark:text-gray-400"
-            >
-              {t("sports.sources.play_next_step")}
-            </p>
           ) : null}
         </SkeletonTransition>
       </div>

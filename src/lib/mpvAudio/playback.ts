@@ -13,12 +13,15 @@ import {
   markPlayback,
   startPlaybackTimeline,
 } from "../playbackTiming";
+import { isSportsTrack } from "../../utils/sportsRoot";
 import { MpvAudioControllerEvents } from "./events";
 import { logError, logWarn } from "./log";
 import {
   buildLoadfileCommand,
   buildPausePropertyCommand,
+  buildSportsLiveProfileCommands,
   buildVideoPropertyCommand,
+  buildVodProfileRestoreCommands,
 } from "./protocol";
 
 /** Keep a seek target at least this far before the known end so an exact-EOF
@@ -26,6 +29,11 @@ import {
 const SEEK_EOF_GUARD_SECS = 0.5;
 
 export abstract class MpvAudioControllerPlayback extends MpvAudioControllerEvents {
+  /** True once the sports live cache/live-edge profile was applied; the next
+   *  non-sports load must restore the VOD cache values (engine options are
+   *  process-global and persist across loadfile). */
+  private liveProfileApplied = false;
+
   protected async sendCommand(
     cmd: string[],
     orderSeq?: number,
@@ -299,6 +307,21 @@ export abstract class MpvAudioControllerPlayback extends MpvAudioControllerEvent
     this.voConfigured = false;
     this.lastCurrentVo = null;
     this.lastRealTimePos = 0;
+    // Slice C5: live sports use a short cache window + HLS live edge; when the
+    // previous load applied that profile, a VOD load restores the 60s defaults
+    // first. A plain VOD load before any sports keeps the original command set.
+    const liveSports = isSportsTrack(track);
+    const profileCommands = liveSports
+      ? buildSportsLiveProfileCommands()
+      : this.liveProfileApplied
+        ? buildVodProfileRestoreCommands()
+        : [];
+    if (liveSports) this.liveProfileApplied = true;
+    else if (this.liveProfileApplied) this.liveProfileApplied = false;
+    for (const profileCommand of profileCommands) {
+      await this.sendCommand(profileCommand, commandSeq);
+      if (this.loadRequestStale(epoch, requestSeq)) return;
+    }
     // Phase B: mpv's `video` is a PROCESS-GLOBAL option (like `pause`), so it
     // is set on EVERY load — a video->audio switch must turn the video output
     // back off or the last movie's window stays up. Set before the loadfile so

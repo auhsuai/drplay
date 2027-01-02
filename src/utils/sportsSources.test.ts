@@ -61,6 +61,26 @@ describe("sports source sorting", () => {
     ]);
   });
 
+  it("sorts Vietnamese green before other green, then orange, red, unknown", () => {
+    const sorted = sortSportsSources([
+      source("u", "A-unknown", null, { language: "vi" }),
+      source("r", "A-red", "red", { language: "vi" }),
+      source("o", "A-orange", "orange", { language: "vi" }),
+      source("en", "Alpha", "green", { language: "en" }),
+      source("vi", "Zulu", "green", { language: "vi" }),
+      source("none", "Beta", "green", { language: null }),
+    ]);
+    expect(sorted.map((item) => item.id)).toEqual([
+      "vi",
+      "en",
+      "none",
+      "o",
+      "r",
+      "u",
+    ]);
+    expect(sorted[0]?.language).toBe("vi");
+  });
+
   it("treats unknown health strings as the last rank and as red LED", () => {
     const sorted = sortSportsSources([
       source("a", "A", "purple" as unknown as SportsStreamSource["health"]),
@@ -73,7 +93,9 @@ describe("sports source sorting", () => {
     expect(resolveSportsSourceLed(null)).toBe("red");
     expect(resolveSportsSourceLed(undefined)).toBe("red");
     expect(
-      resolveSportsSourceLed("purple" as unknown as SportsStreamSource["health"]),
+      resolveSportsSourceLed(
+        "purple" as unknown as SportsStreamSource["health"],
+      ),
     ).toBe("red");
   });
 });
@@ -83,9 +105,9 @@ describe("sports source fetch eligibility", () => {
   const MIN = 60_000;
 
   it("fetches for live/halftime and upcoming inside the 60m pre-live window only", () => {
-    expect(isSportsSourcesFetchable({ status: "live", kickoff: NOW }, NOW)).toBe(
-      true,
-    );
+    expect(
+      isSportsSourcesFetchable({ status: "live", kickoff: NOW }, NOW),
+    ).toBe(true);
     expect(
       isSportsSourcesFetchable({ status: "halftime", kickoff: NOW }, NOW),
     ).toBe(true);

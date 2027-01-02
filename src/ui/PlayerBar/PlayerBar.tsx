@@ -14,7 +14,11 @@ import { VolumeSlider } from "./VolumeSlider";
 import { MoreMenu } from "../components/MoreMenu";
 import { ErrorToast } from "./ErrorToast";
 import { VideoTimeDisplay } from "../NowPlaying/components/VideoTimeDisplay";
+import { SportsLiveBadge } from "../components/SportsLiveBadge";
+import { SportsRecordingControl } from "../components/SportsRecordingControl";
 import { classifyMediaKind, MEDIA_KIND_VIDEO } from "../../utils/mediaKind";
+import { isSportsTrack } from "../../utils/sportsRoot";
+import { requestSportsChangeSource } from "../../utils/sportsPlayback";
 import { DEBUG_EVENTS, onDebugEvent } from "../debug/debugEvents";
 import { resetAdvanceGuard, retryCurrentTrack } from "../../utils/playerError";
 
@@ -36,11 +40,18 @@ function PlayerBarImpl({
 
   // A video file uses the same bar layout as the Now Playing video surface
   // even while the video is hidden (overlay closed), instead of the audio bar.
+  const liveMeta =
+    currentTrack !== null &&
+    isSportsTrack(currentTrack) &&
+    currentTrack.sports !== undefined
+      ? currentTrack.sports
+      : null;
+  const isLive = liveMeta !== null;
   const isVideoTrack =
     currentTrack !== null &&
-    classifyMediaKind(currentTrack.originalName ?? currentTrack.title) ===
-      MEDIA_KIND_VIDEO;
-
+    (isLive ||
+      classifyMediaKind(currentTrack.originalName ?? currentTrack.title) ===
+        MEDIA_KIND_VIDEO);
   // Local UI state (không gây ảnh hưởng global). Seek/volume/favorite state
   // is owned by SeekBar/VolumeSlider/TrackInfo — this composition layer only
   // keeps transport-level state (PLAN v2 — render-critical isolation).
@@ -52,6 +63,24 @@ function PlayerBarImpl({
   // manual retry live in utils/playerError.
   const errorInfo = usePlayerStore((state) => state.errorInfo);
   const setErrorInfo = usePlayerStore((state) => state.setErrorInfo);
+  const liveLatencyMs = usePlayerStore((state) => state.sportsLiveLatencyMs);
+  const liveStatus = isLive
+    ? errorInfo !== null
+      ? null
+      : isDownloading === true
+        ? "connecting"
+        : isBuffering
+          ? "buffering"
+          : null
+    : null;
+  const isSportsErrorContext =
+    isLive ||
+    errorInfo?.sportsMatchId !== undefined ||
+    (currentTrack !== null && isSportsTrack(currentTrack));
+  const handleChangeSportsSource = useCallback(() => {
+    requestSportsChangeSource(liveMeta?.matchId ?? errorInfo?.sportsMatchId);
+    setErrorInfo(null);
+  }, [errorInfo?.sportsMatchId, liveMeta?.matchId, setErrorInfo]);
 
   // Fix I: manual transport actions (buttons + keyboard) reset the guard
   // before delegating to the App-level handlers. Auto-advance
@@ -136,12 +165,24 @@ function PlayerBarImpl({
             onTogglePlay={handleManualTogglePlay}
             onPrevTrack={handleManualPrev}
             onNextTrack={handleManualNext}
+            showSkipControls={!isLive}
             leading={
-              <VideoTimeDisplay
-                currentTrack={currentTrack}
-                audio={audio}
-                active
-              />
+              liveMeta !== null ? (
+                <SportsLiveBadge
+                  clock={liveMeta.clock}
+                  matchStatus={liveMeta.status}
+                  scoreHome={liveMeta.scoreHome}
+                  scoreAway={liveMeta.scoreAway}
+                  playbackStatus={liveStatus}
+                  latencyMs={liveLatencyMs}
+                />
+              ) : (
+                <VideoTimeDisplay
+                  currentTrack={currentTrack}
+                  audio={audio}
+                  active
+                />
+              )
             }
           />
 
@@ -157,6 +198,13 @@ function PlayerBarImpl({
 
           <div className="shrink-0 flex items-center gap-1">
             <VolumeSlider audio={audio} />
+            {liveMeta !== null ? (
+              <SportsRecordingControl
+                matchId={liveMeta.matchId}
+                matchName={currentTrack.title}
+                sourceId={liveMeta.sourceId}
+              />
+            ) : null}
             <button
               type="button"
               aria-label={t("player.show_video")}
@@ -166,14 +214,16 @@ function PlayerBarImpl({
             >
               <ChevronUp className="w-5 h-5" />
             </button>
-            <div className="hidden lg:block shrink-0">
-              <MoreMenu
-                track={currentTrack}
-                isPlayerBarMode={true}
-                isQueueOpen={isQueueOpen}
-                onToggleQueue={onToggleQueue}
-              />
-            </div>
+            {!isLive ? (
+              <div className="hidden lg:block shrink-0">
+                <MoreMenu
+                  track={currentTrack}
+                  isPlayerBarMode={true}
+                  isQueueOpen={isQueueOpen}
+                  onToggleQueue={onToggleQueue}
+                />
+              </div>
+            ) : null}
           </div>
         </div>
       ) : (
@@ -262,15 +312,22 @@ function PlayerBarImpl({
           the bar's top; the read-out lives next to the transport
           (VideoTimeDisplay), so the rail's own labels stay hidden (the nodes
           remain mounted for SeekBar's DOM-direct writes). */}
-      <SeekBar
-        currentTrack={currentTrack}
-        audio={audio}
-        variant="top"
-        showClocks={false}
-      />
+      {!isLive ? (
+        <SeekBar
+          currentTrack={currentTrack}
+          audio={audio}
+          variant="top"
+          showClocks={false}
+        />
+      ) : null}
 
       {/* Error Toast */}
-      <ErrorToast errorInfo={errorInfo} />
+      <ErrorToast
+        errorInfo={errorInfo}
+        onChangeSource={
+          isSportsErrorContext ? handleChangeSportsSource : undefined
+        }
+      />
     </div>
   );
 }

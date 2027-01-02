@@ -7,6 +7,9 @@ import { dismissPrompt, skipPromptNow } from "../player/usePlayerSkipSegments";
 import { retryCurrentTrack } from "../../utils/playerError";
 import { logPipError, safePlaybackTime } from "../pipStateReaders";
 import type { PipControllerDeps } from "./types";
+import { usePlayerStore } from "../../store/playerStore";
+import { isSportsTrack } from "../../utils/sportsRoot";
+import { requestSportsChangeSource } from "../../utils/sportsPlayback";
 
 interface UsePipActionBridgeParams {
   isPipActiveRef: { current: boolean };
@@ -23,11 +26,9 @@ export function usePipActionBridge({
   returnFromPip,
   closePipToBackground,
 }: UsePipActionBridgeParams): void {
-  const returnFromPipRef = useRef<() => void>(() => {});
+  const returnFromPipRef = useRef<() => Promise<void>>(async () => {});
   useEffect(() => {
-    returnFromPipRef.current = () => {
-      void returnFromPip();
-    };
+    returnFromPipRef.current = () => returnFromPip();
   }, [returnFromPip]);
 
   // Same ref-delegate pattern as returnFromPipRef: the action listener is
@@ -160,8 +161,23 @@ export function usePipActionBridge({
             retryCurrentTrack();
             break;
           case "return":
-            returnFromPipRef.current();
+            void returnFromPipRef.current();
             break;
+          case "changeSource": {
+            const current = usePlayerStore.getState().currentTrack;
+            const matchId =
+              current !== null && isSportsTrack(current)
+                ? current.sports?.matchId
+                : undefined;
+            void returnFromPipRef.current().then(() => {
+              if (!isPipActiveRef.current) {
+                depsRef.current.setIsNowPlayingOpen(false);
+                depsRef.current.setIsPlayerFullscreen(false);
+                requestSportsChangeSource(matchId);
+              }
+            });
+            break;
+          }
           case "closePip":
             closePipToBackgroundRef.current();
             break;

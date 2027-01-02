@@ -22,6 +22,7 @@ mod response;
 pub(crate) mod server;
 mod sieutamphim;
 mod source3;
+mod sports;
 mod telegram;
 mod timing;
 mod types;
@@ -34,6 +35,9 @@ pub(crate) use sieutamphim::SieutamphimStreamHub;
 pub use sieutamphim::StpStreamHandle;
 pub use source3::Source3StreamHandle;
 pub(crate) use source3::Source3StreamHub;
+pub use sports::SportsStreamHandle;
+pub use sports::SportsStreamHealth;
+pub(crate) use sports::{select_variant_uri, SportsStreamHub};
 
 // The credential policy for one upstream hop is shared with the download
 // transport (src/file_download.rs): both follow redirects manually, and both
@@ -318,6 +322,8 @@ struct StartedProxy {
     sieutamphim: Arc<SieutamphimStreamHub>,
     /// Video source 3 relay session hub shared with the running server.
     source3: Arc<Source3StreamHub>,
+    /// Live sports relay session hub shared with the running server.
+    sports: Arc<SportsStreamHub>,
 }
 
 /// Serialized shape of `stream_proxy_start`: the frontend needs the capability
@@ -383,6 +389,8 @@ pub async fn stream_proxy_start(app: tauri::AppHandle) -> Result<StreamProxyInfo
         SieutamphimStreamHub::new().map_err(|error| crate::log_redaction::redact_text(&error))?;
     let source3 =
         Source3StreamHub::new().map_err(|error| crate::log_redaction::redact_text(&error))?;
+    let sports =
+        SportsStreamHub::new().map_err(|error| crate::log_redaction::redact_text(&error))?;
     let port = server::spawn_proxy_with_telegram_and_relays(
         sink,
         DRIVE_BASE_URL.to_string(),
@@ -397,6 +405,7 @@ pub async fn stream_proxy_start(app: tauri::AppHandle) -> Result<StreamProxyInfo
         Arc::clone(&hhpanda),
         Arc::clone(&sieutamphim),
         Arc::clone(&source3),
+        Arc::clone(&sports),
     )
     .map_err(|error| crate::log_redaction::redact_text(&error))?;
     *guard = Some(StartedProxy {
@@ -406,6 +415,7 @@ pub async fn stream_proxy_start(app: tauri::AppHandle) -> Result<StreamProxyInfo
         hhpanda,
         sieutamphim,
         source3,
+        sports,
     });
     log::info!("[stream-proxy] started on 127.0.0.1:{port}");
     Ok(StreamProxyInfo { port, capability })
@@ -684,6 +694,82 @@ pub fn video_source_3_close_stream(app: tauri::AppHandle, url: String) -> Result
     Ok(started.source3.close_session(sid))
 }
 
+/// Opens a live sports relay session from a freshly resolved HLS target,
+/// starting the localhost proxy first when needed (idempotent).
+pub(crate) async fn open_sports_resolved_stream(
+    app: &tauri::AppHandle,
+    resolved: &crate::sports::ResolvedSportsPlan,
+    match_id: &str,
+    source_id: &str,
+) -> Result<SportsStreamHandle, String> {
+    stream_proxy_start(app.clone()).await?;
+    let state = proxy_state(app);
+    let (port, capability, hub) = {
+        let guard = lock_state(&state)?;
+        let started = guard
+            .as_ref()
+            .ok_or_else(|| "stream proxy is not started".to_string())?;
+        (
+            started.port,
+            started.capability.clone(),
+            Arc::clone(&started.sports),
+        )
+    };
+    hub.open_stream(
+        &resolved.url,
+        resolved.referer.as_deref(),
+        match_id,
+        source_id,
+        port,
+        &capability,
+    )
+    .await
+    .map_err(|error| {
+        let clean = crate::log_redaction::redact_text(&error);
+        log::warn!("[sports] open_stream relay failed: {clean}");
+        clean
+    })
+}
+
+/// Grace-closes a live sports relay session from its localhost handle URL.
+/// Idempotent: false when the proxy is not started or the URL is not a sports
+/// handle.
+#[tauri::command]
+pub fn sports_close_stream(app: tauri::AppHandle, url: String) -> Result<bool, String> {
+    let Some(sid) = sports::session_id_from_url(&url) else {
+        return Ok(false);
+    };
+    let state = proxy_state(&app);
+    let guard = lock_state(&state)?;
+    let Some(started) = guard.as_ref() else {
+        return Ok(false);
+    };
+    Ok(started.sports.close_session(sid))
+}
+
+/// Relay health for a live sports session: active plus consecutive upstream
+/// segment failures since the last successful segment. Never exposes upstream
+/// URLs/referers.
+#[tauri::command]
+pub fn sports_stream_health(
+    app: tauri::AppHandle,
+    url: String,
+) -> Result<SportsStreamHealth, String> {
+    let Some(sid) = sports::session_id_from_url(&url) else {
+        return Err("invalid_input [url] malformed sports stream url".to_string());
+    };
+    let state = proxy_state(&app);
+    let guard = lock_state(&state)?;
+    let Some(started) = guard.as_ref() else {
+        return Ok(SportsStreamHealth {
+            active: false,
+            consecutive_failures: 0,
+            live_latency_ms: None,
+        });
+    };
+    Ok(started.sports.stream_health(sid, std::time::Instant::now()))
+}
+
 /// Extracts `{sid}` from `http://127.0.0.1:{port}/stream/{capability}/v3/{sid}/...`.
 pub(crate) fn source3_session_id_from_url(url: &str) -> Option<&str> {
     let (_, tail) = url.split_once("/v3/")?;
@@ -713,3 +799,5 @@ mod sieutamphim_tests;
 mod source3_integration_tests;
 #[cfg(test)]
 mod source3_tests;
+#[cfg(test)]
+mod sports_tests;

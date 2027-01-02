@@ -3,6 +3,7 @@ import { sanitizeString } from "./logRedaction";
 import { captureError } from "./errorLog";
 import { isHhpandaGateEnabled } from "./hhpandaGate";
 import type {
+  SportsLanguage,
   SportsMatchSources,
   SportsMatchSourcesState,
   SportsStreamSource,
@@ -287,6 +288,14 @@ function normalizeSourceHealth(value: unknown): SportsHealthState | null {
     : null;
 }
 
+function normalizeSourceLanguage(
+  value: unknown,
+): SportsLanguage | null | undefined {
+  if (value === "vi" || value === "en") return value;
+  if (value === null) return null;
+  return undefined;
+}
+
 function normalizeStreamSource(raw: unknown): SportsStreamSource | null {
   if (!isRecord(raw)) return null;
   const id = nonEmptyString(raw.id);
@@ -299,6 +308,7 @@ function normalizeStreamSource(raw: unknown): SportsStreamSource | null {
   const healthReasonRaw = nonEmptyString(raw.healthReason);
   const healthReason =
     healthReasonRaw !== undefined ? sanitizeString(healthReasonRaw) : undefined;
+  const language = normalizeSourceLanguage(raw.language);
   return {
     id,
     name,
@@ -306,6 +316,7 @@ function normalizeStreamSource(raw: unknown): SportsStreamSource | null {
     ...(qualityHint !== undefined ? { qualityHint } : {}),
     health: normalizeSourceHealth(raw.health),
     ...(healthReason !== undefined ? { healthReason } : {}),
+    ...(language !== undefined ? { language } : {}),
   };
 }
 

@@ -17,7 +17,6 @@ use super::sources;
 use super::time;
 use super::types::{
     ProviderMatch, SourceFailure, SportsHealth, SportsListResult, SportsMatch, SportsMatchSources,
-    SportsStreamSource,
 };
 use crate::source_registry;
 
@@ -151,7 +150,14 @@ fn provider_alias(source: &str) -> String {
 
 fn sanitize_match(item: &mut SportsMatch) {
     let raw_sources = std::mem::take(&mut item.sources);
-    source_registry::register_sports_match(&item.id, item.footybite_url.as_deref(), &raw_sources);
+    source_registry::register_sports_match(
+        &item.id,
+        item.footybite_url.as_deref(),
+        &raw_sources,
+        Some(item.home_team.as_str()),
+        Some(item.away_team.as_str()),
+        Some(item.kickoff_utc.as_str()),
+    );
     item.home_team_logo_id = item
         .home_team_logo
         .as_deref()
@@ -189,20 +195,77 @@ fn sanitize_list_result(mut result: SportsListResult) -> SportsListResult {
     result
 }
 
-fn sanitize_stream_source(match_id: &str, source: &mut SportsStreamSource) {
-    source.id = source_registry::opaque_token("ss", &[match_id, &source.id]);
-    source.name = crate::log_redaction::redact_text(&source.name);
-    source.provider = provider_alias(&source.provider);
-    if let Some(reason) = source.health_reason.as_deref() {
-        source.health_reason = Some(crate::log_redaction::redact_text(reason));
-    }
-}
-
-fn sanitize_match_sources(mut result: SportsMatchSources) -> SportsMatchSources {
+/// Registers each probed source in the ephemeral sports registry under a
+/// random opaque id and strips/sanitizes every field before the result is
+/// returned to the frontend. Internal re-resolution plans never reach JS.
+pub(crate) fn sanitize_match_sources(mut result: SportsMatchSources) -> SportsMatchSources {
+    let match_id = result.match_id.clone();
     for source in &mut result.sources {
-        sanitize_stream_source(&result.match_id, source);
+        source.name = crate::log_redaction::redact_text(&source.name);
+        source.provider = provider_alias(&source.provider);
+        if let Some(reason) = source.health_reason.as_deref() {
+            source.health_reason = Some(crate::log_redaction::redact_text(reason));
+        }
+        let internal_id = source.id.clone();
+        let plan = source.plan.take();
+        let opaque = source_registry::register_sports_source(
+            source_registry::SportsSourceRecord {
+                match_id: match_id.clone(),
+                internal_id,
+                name: source.name.clone(),
+                provider: source.provider.clone(),
+                quality_hint: source.quality_hint.clone(),
+                health: source.health.clone(),
+                health_reason: source.health_reason.clone(),
+                language: source.language.clone(),
+                plan,
+            },
+        );
+        source.id = opaque;
+        source.link_url = None;
     }
     result
+}
+
+/// Validates the opaque source id against its match and refuses red/unresolved
+/// sources with a clear, URL-free error before any network work starts.
+pub(crate) fn lookup_sports_source_for_open(
+    match_id: &str,
+    source_id: &str,
+) -> Result<source_registry::SportsSourceRecord, String> {
+    let match_id = match_id.trim();
+    let source_id = source_id.trim();
+    if match_id.is_empty() {
+        return Err("invalid_input [match_id] match_id must not be empty".to_string());
+    }
+    if source_id.is_empty() {
+        return Err("invalid_input [source_id] source_id must not be empty".to_string());
+    }
+    let record = match source_registry::sports_source_lookup(source_id) {
+        Ok(record) => record,
+        Err(source_registry::LookupError::InvalidIdFormat) => {
+            return Err("invalid_input [source_id] malformed source id".to_string());
+        }
+        Err(
+            source_registry::LookupError::UnknownId
+            | source_registry::LookupError::RegistryUnavailable,
+        ) => {
+            return Err("source_unavailable [source_id] source not found or expired".to_string());
+        }
+    };
+    if record.match_id != match_id {
+        return Err("invalid_input [source_id] source does not belong to this match".to_string());
+    }
+    if record.health.as_deref() == Some("red") {
+        let reason = record.health_reason.as_deref().unwrap_or("source_red");
+        return Err(format!(
+            "source_unavailable [source_id] source is red ({reason})"
+        ));
+    }
+    if record.plan.is_none() {
+        return Err("source_unavailable [source_id] source cannot be resolved".to_string());
+    }
+    Ok(record)
 }
 
 #[tauri::command]
@@ -263,8 +326,28 @@ pub async fn sports_match_sources(match_id: String) -> Result<SportsMatchSources
         crate::log_redaction::redact_text(&error.to_string())
     })?;
     let now_epoch = time::now_epoch();
-    let page_url = source_registry::sports_match(&match_id).and_then(|record| record.page_url);
-    let result = sources::list_sources_with(&transport, now_epoch, &match_id, page_url.as_deref())
+    let record = source_registry::sports_match(&match_id);
+    let page_url = record.as_ref().and_then(|item| item.page_url.clone());
+    let match_info = record.as_ref().and_then(|item| {
+        let home = item.home_team.as_deref()?.trim();
+        let away = item.away_team.as_deref()?.trim();
+        let kickoff = time::parse_iso_utc(item.kickoff_utc.as_deref()?)?;
+        if home.is_empty() || away.is_empty() {
+            return None;
+        }
+        Some(sources::SportsMatchInfo {
+            home_team: home.to_string(),
+            away_team: away.to_string(),
+            kickoff_epoch: kickoff,
+        })
+    });
+    let result = sources::list_sources_with_match(
+        &transport,
+        now_epoch,
+        &match_id,
+        page_url.as_deref(),
+        match_info.as_ref(),
+    )
         .await
         .map_err(|error| {
             log::warn!("[sports] match_sources failed: {error}");
@@ -276,4 +359,36 @@ pub async fn sports_match_sources(match_id: String) -> Result<SportsMatchSources
         result.sources.len()
     );
     Ok(sanitize_match_sources(result))
+}
+
+/// Opens a live sports stream: re-resolves the registered source plan fresh,
+/// creates a live relay session in the localhost proxy and returns the local
+/// mpv URL. Upstream URLs/referers stay server-side only.
+#[tauri::command]
+pub async fn sports_open_stream(
+    app: tauri::AppHandle,
+    match_id: String,
+    source_id: String,
+) -> Result<crate::stream_proxy::SportsStreamHandle, String> {
+    let record = lookup_sports_source_for_open(&match_id, &source_id)?;
+    let plan = record.plan.clone().ok_or_else(|| {
+        "source_unavailable [source_id] source cannot be resolved".to_string()
+    })?;
+    let transport = client::ReqwestTransport::new().map_err(|error| {
+        log::warn!("[sports] open_stream client init failed: {error}");
+        crate::log_redaction::redact_text(&error.to_string())
+    })?;
+    let resolved = sources::resolve_plan_fresh(&transport, &plan)
+        .await
+        .map_err(|error| {
+            log::warn!("[sports] open_stream resolve failed: {error}");
+            crate::log_redaction::redact_text(&error.to_string())
+        })?;
+    crate::stream_proxy::open_sports_resolved_stream(
+        &app,
+        &resolved,
+        &record.match_id,
+        source_id.trim(),
+    )
+    .await
 }

@@ -6,6 +6,7 @@ import { recordWatchPosition } from "../../../utils/history";
 import { isForeignTrackEvent } from "../../../lib/audioNativeEvents";
 import { AudioController } from "../../../lib/AudioController";
 import { usePlayerStore } from "../../../store/playerStore";
+import { isSportsTrack } from "../../../utils/sportsRoot";
 import { classifyPlayerError } from "../utils";
 import { PLAYER_SESSION_MODULE } from "./constants";
 
@@ -37,6 +38,10 @@ export function usePlayerSessionSave(
       const now = performance.now();
       const { currentTrack } = usePlayerStore.getState();
       if (!currentTrack) return;
+      // Live sports streams are ephemeral (session URLs die with the process),
+      // so they are never persisted as a restorable player session or watch
+      // position.
+      if (isSportsTrack(currentTrack)) return;
       // A track change bypasses the 5s throttle: the previous track's save
       // must never suppress the newly playing track's first write.
       const trackChanged = currentTrack.id !== lastSavedTrackId;

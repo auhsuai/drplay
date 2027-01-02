@@ -24,6 +24,11 @@ pub(crate) use throttle::{CooldownTracker, MediaThrottle, SleepFn, ThrottleConfi
 #[allow(unused_imports)]
 pub use commands::{video_source_1_download_media, video_source_2_download_media};
 
+#[allow(unused_imports)]
+pub(crate) use playlist::{parse_hls_playlist, HlsKey, HlsPlan};
+#[allow(unused_imports)]
+pub(crate) use types::MediaDownloadError;
+
 // `#[tauri::command]` generates wrapper/name macros in `commands`; re-export
 // them here so `generate_handler![media_download::<command>]` resolves the path.
 pub(crate) use commands::{

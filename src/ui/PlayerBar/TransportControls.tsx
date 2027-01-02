@@ -23,6 +23,8 @@ export interface TransportControlsProps {
   leading?: React.ReactNode;
   /** Rendered in the right cell after Next (the PlayerBar's play-mode button). */
   trailing?: React.ReactNode;
+  /** Live streams have no previous/next track; defaults to true. */
+  showSkipControls?: boolean;
 }
 
 export function TransportControls({
@@ -37,6 +39,7 @@ export function TransportControls({
   onNextTrack,
   leading,
   trailing,
+  showSkipControls = true,
 }: TransportControlsProps) {
   const { t } = useTranslation();
 
@@ -62,16 +65,18 @@ export function TransportControls({
           <div aria-hidden="true" className="w-10 h-10 shrink-0" />
         ) : null}
 
-        <button
-          onClick={() => {
-            onPrevTrack();
-          }}
-          aria-label={t("player.prev")}
-          className="text-gray-500 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-[#2a2b2f] p-2 rounded-full transition-all active:scale-[0.92] disabled:opacity-50 disabled:hover:bg-transparent shrink-0"
-          disabled={!currentTrack}
-        >
-          <SkipBack className="w-6 h-6" />
-        </button>
+        {showSkipControls ? (
+          <button
+            onClick={() => {
+              onPrevTrack();
+            }}
+            aria-label={t("player.prev")}
+            className="text-gray-500 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-[#2a2b2f] p-2 rounded-full transition-all active:scale-[0.92] disabled:opacity-50 disabled:hover:bg-transparent shrink-0"
+            disabled={!currentTrack}
+          >
+            <SkipBack className="w-6 h-6" />
+          </button>
+        ) : null}
       </div>
 
       <button
@@ -98,16 +103,18 @@ export function TransportControls({
       </button>
 
       <div className="flex items-center justify-start gap-3 sm:gap-6">
-        <button
-          onClick={() => {
-            onNextTrack(false);
-          }}
-          aria-label={t("player.next")}
-          className="text-gray-500 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-[#2a2b2f] p-2 rounded-full transition-all active:scale-[0.92] disabled:opacity-50 disabled:hover:bg-transparent shrink-0"
-          disabled={!currentTrack}
-        >
-          <SkipForward className="w-6 h-6" />
-        </button>
+        {showSkipControls ? (
+          <button
+            onClick={() => {
+              onNextTrack(false);
+            }}
+            aria-label={t("player.next")}
+            className="text-gray-500 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-[#2a2b2f] p-2 rounded-full transition-all active:scale-[0.92] disabled:opacity-50 disabled:hover:bg-transparent shrink-0"
+            disabled={!currentTrack}
+          >
+            <SkipForward className="w-6 h-6" />
+          </button>
+        ) : null}
         {trailing}
       </div>
     </div>

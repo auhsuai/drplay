@@ -672,6 +672,8 @@
     "clear_cache_error": "Không xóa được dữ liệu ứng dụng. Thử lại nhé.",
     "clear_cache_btn": "Xóa dữ liệu ứng dụng",
     "download_location": "Thư mục tải xuống",
+    "sports_recordings_folder": "Thư mục bản ghi trận đấu",
+    "select_sports_recordings_folder": "Chọn thư mục bản ghi trận đấu",
     "select_download_folder": "Chọn thư mục tải xuống",
     "select_folder_error": "Không chọn được thư mục này. Thử lại nhé.",
     "open_trash": "Mở Thùng rác",
@@ -1442,6 +1444,21 @@
   },
   "sports": {
     "root_name": "Thể thao",
+    "tabs": {
+      "matches": "Lịch trận",
+      "recordings": "Bản ghi"
+    },
+    "card": {
+      "recording": "Đang ghi",
+      "scheduled": "Đã đặt lịch"
+    },
+    "context": {
+      "watch_live": "Xem trực tiếp",
+      "record": "Ghi trận",
+      "stop_recording": "Dừng ghi",
+      "schedule": "Đặt lịch ghi",
+      "cancel_schedule": "Huỷ lịch ghi"
+    },
     "empty": "Hiện chưa có trận đấu nào để hiển thị.",
     "load_failed": "Không tải được danh sách trận đấu. Vui lòng thử lại.",
     "refresh": "Làm mới thể thao",
@@ -1463,9 +1480,16 @@
     },
     "halftime_transition": "Nghỉ giữa hiệp: {{home}} vs {{away}}. Hiệp hai sẽ bắt đầu sau ít phút.",
     "halftime_enter": "Nghỉ giữa hiệp: {{home}} vs {{away}}. Đang ở giờ giải lao, hiệp sau sẽ bắt đầu sau ít phút.",
+    "language": {
+      "vi": "VN",
+      "en": "EN",
+      "vi_label": "Bình luận tiếng Việt",
+      "en_label": "Bình luận tiếng Anh"
+    },
     "detail": {
       "loading": "Đang tải trận đấu…",
-      "not_found": "Trận đấu này không còn khả dụng."
+      "not_found": "Trận đấu này không còn khả dụng.",
+      "watch_best_source": "Xem nguồn tốt nhất"
     },
     "sources": {
       "title": "Nguồn phát",
@@ -1475,8 +1499,84 @@
       "unavailable": "Không có nguồn phát khả dụng cho trận này.",
       "empty": "Không tìm thấy nguồn phát nào.",
       "not_open_yet": "Trận chưa mở nguồn phát — link thường mở trước giờ bóng lăn khoảng 60 phút.",
-      "finished": "Trận đã kết thúc — không có nguồn phát trực tiếp.",
-      "play_next_step": "Phát trực tiếp sẽ có ở bước tiếp theo."
+      "finished": "Trận đã kết thúc — không có nguồn phát trực tiếp."
+    },
+    "playback": {
+      "live": "TRỰC TIẾP",
+      "latency": "Trễ ~{{seconds}}s",
+      "connecting": "Đang kết nối…",
+      "buffering": "Đang đệm…",
+      "change_source": "Đổi nguồn",
+      "gate_disabled": "Thể thao đang tắt.",
+      "source_unavailable": "Nguồn phát này hiện không khả dụng. Hãy thử nguồn khác.",
+      "network_error": "Lỗi mạng khi mở nguồn phát. Hãy thử nguồn khác.",
+      "open_failed": "Không mở được nguồn phát này. Hãy thử nguồn khác.",
+      "switching_source": "Đang chuyển nguồn: {{from}} → {{to}}{{latency}}",
+      "notice_switched": "Đã chuyển nguồn: {{from}} → {{to}}",
+      "notice_high_latency": "Độ trễ cao (~{{seconds}}s)",
+      "notice_buffering_long": "Đang đệm khá lâu…",
+      "all_sources_failed": "Tất cả nguồn trực tiếp đã lỗi. Hãy chọn nguồn khác để tiếp tục xem.",
+      "auto_switch_paused": "Đã tạm dừng tự chuyển nguồn. Hãy chọn nguồn để tiếp tục.",
+      "current_source": "Nguồn đang phát"
+    },
+    "recording": {
+      "start": "Ghi",
+      "start_match": "Ghi trận",
+      "stop": "Dừng ghi",
+      "pill_label": "Bản ghi đang chạy",
+      "start_failed": "Không thể bắt đầu ghi. Vui lòng thử lại.",
+      "stop_failed": "Không thể dừng ghi. Vui lòng thử lại.",
+      "stop_undo": "Đã dừng ghi: {{name}}",
+      "undo": "Hoàn tác",
+      "undo_failed": "Không thể hoàn tác dừng ghi. Bản ghi đã được lưu.",
+      "watch_now": "Xem ngay",
+      "open_folder": "Mở thư mục",
+      "watch_now_failed": "Không mở được bản ghi. Vui lòng thử lại.",
+      "open_folder_failed": "Không mở được thư mục ghi. Vui lòng thử lại.",
+      "switched": "Đã chuyển nguồn ghi: {{from}} → {{to}}",
+      "disk_low_label": "Dung lượng đĩa sắp đầy",
+      "disk_low": "Dung lượng đĩa sắp đầy (còn {{free}}). Tiếp tục ghi.",
+      "disk_stopping": "Đĩa đầy — dừng ghi để giữ file an toàn.",
+      "disk_full_start": "Không đủ dung lượng đĩa để bắt đầu ghi.",
+      "disk_full_stopped": "Đĩa đầy — đã dừng ghi và lưu: {{name}}",
+      "stopped": "Đã lưu bản ghi: {{name}}",
+      "failed": "Ghi thất bại: {{name}}. File một phần vẫn được giữ."
+    },
+    "schedule": {
+      "add": "Đặt lịch ghi",
+      "cancel": "Huỷ lịch ghi",
+      "scheduled": "Đã đặt lịch",
+      "starting": "Đang bắt đầu…",
+      "recording": "Đang ghi theo lịch",
+      "countdown": "Bắt đầu sau {{time}}",
+      "source_hint": "Tự chọn nguồn tốt nhất khi tới giờ",
+      "best_source": "Nguồn tốt nhất: {{source}}",
+      "condition": "Cần app mở và máy thức",
+      "add_failed": "Không thể đặt lịch ghi. Vui lòng thử lại.",
+      "cancel_failed": "Không thể huỷ lịch ghi. Vui lòng thử lại.",
+      "started": "Bắt đầu ghi theo lịch: {{name}}",
+      "stopped": "Đã lưu bản ghi theo lịch: {{name}}",
+      "failed": "Ghi theo lịch thất bại: {{name}}",
+      "missed": "Bỏ lỡ lịch ghi: {{name}}",
+      "skipped": "Bỏ qua lịch ghi (trận đang được ghi): {{name}}"
+    },
+    "recordings": {
+      "title": "Bản ghi",
+      "total_size": "Tổng {{size}}",
+      "free_space": "Còn trống {{size}}",
+      "refresh": "Làm mới bản ghi",
+      "change_folder": "Đổi thư mục",
+      "select_folder": "Chọn thư mục ghi",
+      "load_failed": "Không tải được danh sách bản ghi. Vui lòng thử lại.",
+      "empty": "Chưa có bản ghi nào.",
+      "incomplete": "Chưa trọn",
+      "play": "Phát bản ghi",
+      "delete": "Xoá",
+      "delete_title": "Xoá bản ghi?",
+      "delete_confirm": "Xoá {{name}}? Không thể hoàn tác.",
+      "cancel": "Huỷ",
+      "delete_failed": "Không xoá được bản ghi. Vui lòng thử lại.",
+      "change_dir_failed": "Không đổi được thư mục ghi. Vui lòng thử lại."
     }
   },
   "hhpanda_gate": {

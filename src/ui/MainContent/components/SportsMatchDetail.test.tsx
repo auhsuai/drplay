@@ -16,9 +16,15 @@ import { db } from "../../../db/db";
 import type { SportsFixtureRow } from "../../../db/types";
 import en from "../../../locales/en/translation.json";
 import { useAuthStore } from "../../../store/authStore";
+import { usePlayerStore } from "../../../store/playerStore";
 import { setHhpandaGateEnabled } from "../../../utils/hhpandaGate";
 import { __resetSportsMatchSourcesForTests } from "../../../hooks/useSportsMatchSources";
+import type { Track } from "../../../types";
 import { SportsMatchDetail } from "./SportsMatchDetail";
+import {
+  __resetSportsRecordingStoreForTests,
+  useSportsRecordingStore,
+} from "../../../store/sportsRecordingStore";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../../../utils/errorLog", () => ({ captureError: vi.fn() }));
@@ -99,6 +105,7 @@ beforeEach(async () => {
   await Dexie.delete(DB_NAME);
   localStorage.clear();
   __resetSportsMatchSourcesForTests();
+  usePlayerStore.setState({ errorInfo: null });
   setHhpandaGateEnabled(true);
   await putFixture(fixture());
   act(() => {
@@ -112,11 +119,37 @@ afterEach(async () => {
   await Dexie.delete(DB_NAME);
   localStorage.clear();
   __resetSportsMatchSourcesForTests();
+  usePlayerStore.setState({ errorInfo: null });
   setHhpandaGateEnabled(false);
   useAuthStore.setState({ activeAccountId: null });
 });
 
 describe("SportsMatchDetail multi-source list", () => {
+  it("shows VN/EN language badges and sorts Vietnamese green first", async () => {
+    mockedInvoke.mockResolvedValue(
+      sourcesPayload([
+        source("en1", "Alpha", "green", { language: "en" }),
+        source("vi1", "Zulu", "green", { language: "vi" }),
+      ]),
+    );
+    render(<SportsMatchDetail matchId="live1" fallbackName="Fallback" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-source-list")).toBeInTheDocument();
+    });
+    const items = screen.getAllByTestId("sports-source-item");
+    expect(items.map((item) => item.getAttribute("data-source-id"))).toEqual([
+      "vi1",
+      "en1",
+    ]);
+    expect(
+      within(items[0] as HTMLElement).getByTestId("sports-source-language")
+        .textContent,
+    ).toBe("VN");
+    expect(
+      within(items[1] as HTMLElement).getByTestId("sports-source-language")
+        .textContent,
+    ).toBe("EN");
+  });
   it("loads and renders every source sorted green -> orange -> red -> unknown with LED + quality", async () => {
     mockedInvoke.mockResolvedValue(
       sourcesPayload([
@@ -174,11 +207,18 @@ describe("SportsMatchDetail multi-source list", () => {
     expect(mockedInvoke).toHaveBeenCalledTimes(1);
   });
 
-  it("selects a source safely with highlight + next-step notice and no playback/Drive call", async () => {
+  it("clicking a source starts live playback with a sports track and no next-step notice", async () => {
     mockedInvoke.mockResolvedValue(
       sourcesPayload([source("g1", "Alpha", "green", { qualityHint: "HD" })]),
     );
-    render(<SportsMatchDetail matchId="live1" fallbackName="Fallback" />);
+    const onPlay = vi.fn<(track: Track) => void>();
+    render(
+      <SportsMatchDetail
+        matchId="live1"
+        fallbackName="Fallback"
+        onPlay={onPlay}
+      />,
+    );
     await waitFor(() => {
       expect(screen.getByTestId("sports-source-item")).toBeInTheDocument();
     });
@@ -186,11 +226,48 @@ describe("SportsMatchDetail multi-source list", () => {
     expect(item.getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(item);
     expect(item.getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByTestId("sports-source-notice").textContent).toBe(
-      en.sports.sources.play_next_step,
-    );
+    expect(screen.queryByTestId("sports-source-notice")).toBeNull();
     expect(item.className).toContain("ring-brand-primary");
     expect(mockedInvoke).toHaveBeenCalledTimes(1);
+    expect(onPlay).toHaveBeenCalledTimes(1);
+    expect(onPlay.mock.calls[0]?.[0]).toMatchObject({
+      id: "sports-src:live1:g1",
+      source: "sports",
+      title: "Real Madrid vs Arsenal",
+      originalName: "Real Madrid vs Arsenal.mp4",
+      sports: {
+        matchId: "live1",
+        sourceId: "g1",
+        sourceName: "Alpha",
+        leagueName: "Premier League",
+        homeTeam: "Real Madrid",
+        awayTeam: "Arsenal",
+        status: "live",
+        clock: "34'",
+      },
+    });
+  });
+
+  it("shows a play error for this match with a change-source action that clears the error", async () => {
+    mockedInvoke.mockResolvedValue(
+      sourcesPayload([source("g1", "Alpha", "green")]),
+    );
+    usePlayerStore.setState({
+      errorInfo: {
+        code: "sports_stream_error",
+        message: en.sports.playback.source_unavailable,
+        sportsMatchId: "live1",
+      },
+    });
+    render(<SportsMatchDetail matchId="live1" fallbackName="Fallback" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-play-error")).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("sports-play-error").textContent).toContain(
+      en.sports.playback.source_unavailable,
+    );
+    fireEvent.click(screen.getByTestId("sports-play-change-source"));
+    expect(usePlayerStore.getState().errorInfo).toBeNull();
   });
 
   it("renders pre_live and unavailable/empty states without fabricating sources", async () => {
@@ -450,5 +527,179 @@ describe("SportsMatchDetail multi-source list", () => {
     });
     expect(screen.queryByTestId("sports-source-item")).toBeNull();
     expect(screen.queryByTestId("sports-sources-message")).toBeNull();
+  });
+
+  it("starts recording the picked source from a detail row and the best source from the header", async () => {
+    __resetSportsRecordingStoreForTests();
+    mockedInvoke.mockImplementation((command: string) => {
+      if (command === "sports_match_sources") {
+        return Promise.resolve(
+          sourcesPayload([
+            source("g1", "Alpha", "green", { language: "vi" }),
+            source("g2", "Beta", "green", { language: "en" }),
+          ]),
+        );
+      }
+      if (command === "sports_recording_start") {
+        return Promise.resolve({
+          recordingId: "rec_1",
+          matchId: "live1",
+          matchName: "Real Madrid vs Arsenal",
+          sourceId: "g1",
+          sourceName: "Alpha",
+          language: "vi",
+          elapsedMs: 0,
+          size: 0,
+          status: "recording",
+          diskLow: false,
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+    render(<SportsMatchDetail matchId="live1" fallbackName="Fallback" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-source-list")).toBeInTheDocument();
+    });
+    const rowRecords = screen.getAllByTestId("sports-source-record");
+    expect(rowRecords.length).toBeGreaterThanOrEqual(1);
+    const firstRecord = rowRecords[0];
+    if (firstRecord === undefined)
+      throw new Error("missing source record button");
+    fireEvent.click(firstRecord);
+    await waitFor(() => {
+      expect(mockedInvoke).toHaveBeenCalledWith("sports_recording_start", {
+        matchId: "live1",
+        sourceId: "g1",
+        matchName: "Real Madrid vs Arsenal",
+        homeTeam: "Real Madrid",
+        awayTeam: "Arsenal",
+        leagueName: "Premier League",
+        kickoffUtc: new Date(NOW - 30 * MIN).toISOString(),
+        scoreHome: 1,
+        scoreAway: 0,
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-match-record")).toHaveAttribute(
+        "aria-label",
+        en.sports.recording.stop,
+      );
+    });
+    expect(screen.getByTestId("sports-record-dot")).toBeInTheDocument();
+    expect(screen.getByTestId("sports-record-elapsed")).toBeInTheDocument();
+    __resetSportsRecordingStoreForTests();
+    useSportsRecordingStore.setState({ recordings: [] });
+  });
+
+  it("starts recording the best green source from the match header", async () => {
+    __resetSportsRecordingStoreForTests();
+    mockedInvoke.mockImplementation((command: string) => {
+      if (command === "sports_match_sources") {
+        return Promise.resolve(
+          sourcesPayload([source("g1", "Alpha", "green", { language: "vi" })]),
+        );
+      }
+      if (command === "sports_recording_start") {
+        return Promise.resolve({
+          recordingId: "rec_2",
+          matchId: "live1",
+          matchName: "Real Madrid vs Arsenal",
+          sourceId: "g1",
+          sourceName: "Alpha",
+          language: "vi",
+          elapsedMs: 0,
+          size: 0,
+          status: "recording",
+          diskLow: false,
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+    render(<SportsMatchDetail matchId="live1" fallbackName="Fallback" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-match-record")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("sports-match-record"));
+    await waitFor(() => {
+      expect(mockedInvoke).toHaveBeenCalledWith("sports_recording_start", {
+        matchId: "live1",
+        matchName: "Real Madrid vs Arsenal",
+        homeTeam: "Real Madrid",
+        awayTeam: "Arsenal",
+        leagueName: "Premier League",
+        kickoffUtc: new Date(NOW - 30 * MIN).toISOString(),
+        scoreHome: 1,
+        scoreAway: 0,
+      });
+    });
+    __resetSportsRecordingStoreForTests();
+    useSportsRecordingStore.setState({ recordings: [] });
+  });
+
+  it("shows the live action row, watches the best source and records without triggering playback", async () => {
+    __resetSportsRecordingStoreForTests();
+    mockedInvoke.mockImplementation((command: string) => {
+      if (command === "sports_match_sources") {
+        return Promise.resolve(
+          sourcesPayload([
+            source("g1", "Alpha", "green", {
+              language: "vi",
+              qualityHint: "HD",
+            }),
+            source("g2", "Beta", "green", { language: "en" }),
+          ]),
+        );
+      }
+      if (command === "sports_recording_start") {
+        return Promise.resolve({
+          recordingId: "rec_action",
+          matchId: "live1",
+          matchName: "Real Madrid vs Arsenal",
+          sourceId: "g1",
+          sourceName: "Alpha",
+          language: "vi",
+          elapsedMs: 0,
+          size: 0,
+          status: "recording",
+          diskLow: false,
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+    const onPlay = vi.fn<(track: Track) => void>();
+    render(
+      <SportsMatchDetail
+        matchId="live1"
+        fallbackName="Fallback"
+        onPlay={onPlay}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-source-list")).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("sports-live-actions")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("sports-watch-best"));
+    expect(onPlay).toHaveBeenCalledTimes(1);
+    expect(onPlay.mock.calls[0]?.[0].sports).toMatchObject({
+      matchId: "live1",
+      sourceId: "g1",
+      scoreHome: 1,
+      scoreAway: 0,
+    });
+
+    expect(screen.getByTestId("sports-live-record-action")).toBeInTheDocument();
+
+    onPlay.mockClear();
+    const rowRecord = screen.getAllByTestId("sports-source-record")[0];
+    if (rowRecord === undefined) throw new Error("missing row record button");
+    fireEvent.click(rowRecord);
+    await waitFor(() => {
+      expect(mockedInvoke).toHaveBeenCalledWith(
+        "sports_recording_start",
+        expect.objectContaining({ matchId: "live1", sourceId: "g1" }),
+      );
+    });
+    expect(onPlay).not.toHaveBeenCalled();
+    __resetSportsRecordingStoreForTests();
   });
 });

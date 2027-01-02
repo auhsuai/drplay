@@ -11,6 +11,7 @@ import {
 } from "../../utils/playerError";
 import { beginIntent } from "./playbackIntent";
 import { clearTelegramPlaybackIfTrack } from "./usePlayerLifecycle";
+import { isSportsTrack } from "../../utils/sportsRoot";
 
 export interface PlayerPlaybackPolicyOptions {
   /**
@@ -67,6 +68,11 @@ export function usePlayerPlaybackPolicy({
       isForeignTrackEvent(payload, usePlayerStore.getState().currentTrack?.id);
     const unsubErr = audio.on("error", (err) => {
       if (isForeign(err)) return;
+      const current = usePlayerStore.getState().currentTrack;
+      const sportsMatchId =
+        current !== null && isSportsTrack(current)
+          ? current.sports?.matchId
+          : undefined;
       // Task D: an unrecoverable playback failure (format_error — broken
       // format/decode or retry give-up) marks the current track broken so the
       // auto-advance guard in usePlayerQueue skips it instead of looping it
@@ -75,8 +81,7 @@ export function usePlayerPlaybackPolicy({
       // track. Read the store rather than a prop: this subscription is
       // memoized and must not close over a stale track.
       if (err.code === "format_error") {
-        const { currentTrack: current, markTrackBroken } =
-          usePlayerStore.getState();
+        const { markTrackBroken } = usePlayerStore.getState();
         if (current) markTrackBroken(current.id);
 
         // Fix I: count the failure against the shared storm window
@@ -87,14 +92,17 @@ export function usePlayerPlaybackPolicy({
           usePlayerStore.getState().setErrorInfo({
             code: "advance_stopped",
             message: "Drive is overloaded or locked — auto-playback paused.",
+            ...(sportsMatchId !== undefined ? { sportsMatchId } : {}),
           });
           return;
         }
       }
       // Store only the UI surface — the engine identity is not part of it.
-      usePlayerStore
-        .getState()
-        .setErrorInfo({ code: err.code, message: err.message });
+      usePlayerStore.getState().setErrorInfo({
+        code: err.code,
+        message: err.message,
+        ...(sportsMatchId !== undefined ? { sportsMatchId } : {}),
+      });
       // R3.2: the engine's terminal playbackFailure fact (retryable transport
       // failure) used to flip isPlaying=false itself. Project it here, after
       // the UI surface, exactly where the engine's write landed. A

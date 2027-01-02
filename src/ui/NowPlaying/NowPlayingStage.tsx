@@ -1,6 +1,6 @@
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 import type { PlayMode, Track } from "../../types";
-import { ChevronDown, Music } from "lucide-react";
+import { ChevronDown, CircleAlert, Music, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AudioController } from "../../lib/AudioController";
 import { retryCurrentTrack } from "../../utils/playerError";
@@ -9,12 +9,16 @@ import { VideoSurface } from "./components/VideoSurface";
 import { VideoPlayerBar } from "./components/VideoPlayerBar";
 import { SeekBar } from "../components/SeekBar";
 import { VolumeSlider } from "../PlayerBar/VolumeSlider";
-import { ErrorToast } from "../PlayerBar/ErrorToast";
+import { ErrorToast, playerErrorText } from "../PlayerBar/ErrorToast";
+import { SportsPlaybackNotice } from "../components/SportsPlaybackNotice";
 import type { MenuSection } from "../../player/menuModel";
 import type { VideoMenuAnchor } from "../../player/useVideoMenu";
 import type { ChromeHoverHandlers } from "../../player/useFullscreenChrome";
 import type { NowPlayingViewModel } from "./useNowPlayingViewModel";
 import { STAGE_HOLE_CLIP_PATH } from "./components/videoHostHole";
+import { isSportsTrack } from "../../utils/sportsRoot";
+import { requestSportsChangeSource } from "../../utils/sportsPlayback";
+import { SportsSourcePanel } from "./components/SportsSourcePanel";
 
 /**
  * S4: clips the player background layer to everything EXCEPT the native host
@@ -107,6 +111,11 @@ export function NowPlayingStage({
     handleManualNext,
     handleManualPrev,
   } = vm;
+  const isLiveSports = isSportsTrack(currentTrack);
+  const sportsMatchId =
+    currentTrack.sports?.matchId ?? errorInfo?.sportsMatchId;
+  const sportsError = isLiveSports ? errorInfo : null;
+  const [sourcesOpen, setSourcesOpen] = useState(false);
 
   return (
     <main
@@ -134,7 +143,20 @@ export function NowPlayingStage({
           #content-area at z-50, i.e. BEHIND this z-[9999] overlay — the
           full-screen view renders the same banner inline so the error state
           stays visible (and the center button below becomes the retry). */}
-      <ErrorToast errorInfo={errorInfo} inline />
+      {sportsError === null ? (
+        <ErrorToast
+          errorInfo={errorInfo}
+          inline
+          onChangeSource={
+            isLiveSports || errorInfo?.sportsMatchId !== undefined
+              ? () => {
+                  requestSportsChangeSource(sportsMatchId);
+                  setSourcesOpen(true);
+                }
+              : undefined
+          }
+        />
+      ) : null}
 
       {/* Collapse chevron — BOTH surfaces. In fullscreen it follows
           useFullscreenChrome exactly like the floating bar (opacity +
@@ -205,12 +227,47 @@ export function NowPlayingStage({
               e.preventDefault();
               e.stopPropagation();
               // While PiP owns the surface there is no picture in this window,
-              // so a video menu anchored here would act on nothing.
-              if (isPipActive) return;
+              // so a video menu anchored here would act on nothing. Live
+              // streams also omit the seek/queue video menu.
+              if (isPipActive || isLiveSports) return;
               onOpenVideoMenuAt?.(e.clientX, e.clientY);
             }}
           >
-            {isPipActive ? (
+            {sportsError !== null ? (
+              <div
+                data-testid="sports-error-screen"
+                className="w-full h-full flex flex-col md:flex-row overflow-y-auto bg-[#121212] text-white"
+              >
+                <div className="flex-1 min-w-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
+                  <CircleAlert
+                    className="w-8 h-8 text-red-500"
+                    aria-hidden="true"
+                  />
+                  <p
+                    data-testid="sports-error-message"
+                    role="alert"
+                    className="max-w-md text-sm font-medium text-white/90 break-words"
+                  >
+                    {playerErrorText(sportsError, t)}
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="sports-error-retry"
+                    onClick={retryCurrentTrack}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-brand-primary hover:bg-brand-hover px-3.5 py-2 text-xs font-semibold text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                    {t("common.retry")}
+                  </button>
+                </div>
+                <div
+                  data-testid="sports-error-manual-list"
+                  className="w-full md:w-80 shrink-0 border-t md:border-t-0 md:border-l border-white/10 bg-white dark:bg-[#202124] text-gray-900 dark:text-gray-100 overflow-y-auto max-h-full"
+                >
+                  <SportsSourcePanel currentTrack={currentTrack} />
+                </div>
+              </div>
+            ) : isPipActive ? (
               /* The picture is in the PiP window; this window only gets a
                  neutral placeholder. No VideoSurface: a second instance would
                  flip the global host-visible class and blank the shell. */
@@ -231,6 +288,9 @@ export function NowPlayingStage({
               />
             )}
           </div>
+          {isLiveSports && sportsError === null ? (
+            <SportsPlaybackNotice isBuffering={isBuffering} />
+          ) : null}
           <VideoPlayerBar
             currentTrack={currentTrack}
             isPlaying={isPlaying}
@@ -248,7 +308,24 @@ export function NowPlayingStage({
             active={isOpen}
             chromeVisible={chromeVisible}
             chromeHoverHandlers={chromeHoverHandlers}
+            sourcesOpen={sourcesOpen}
+            onToggleSources={() => {
+              setSourcesOpen((open) => !open);
+            }}
           />
+          {isLiveSports && sourcesOpen && sportsError === null ? (
+            <div
+              data-testid="sports-source-panel-host"
+              className="absolute right-3 top-3 bottom-16 z-40 w-72 max-w-[calc(100%-1.5rem)] max-h-[60%] overflow-y-auto rounded-xl border border-gray-200 dark:border-[#2A2A2A] bg-white/95 dark:bg-[#202124]/95 shadow-lg"
+            >
+              <SportsSourcePanel
+                currentTrack={currentTrack}
+                onClose={() => {
+                  setSourcesOpen(false);
+                }}
+              />
+            </div>
+          ) : null}
         </div>
       ) : (
         // No entrance fade/zoom here: the overlay's own slide is the ONLY

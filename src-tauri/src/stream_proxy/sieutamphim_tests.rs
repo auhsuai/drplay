@@ -1695,6 +1695,7 @@ async fn sieutamphim_relay_live_hx_and_kp() {
         hhpanda,
         Arc::clone(&hub),
         Source3StreamHub::new().expect("source3 hub"),
+        crate::stream_proxy::SportsStreamHub::new().expect("sports hub"),
     )
     .expect("live proxy");
     let client = reqwest::Client::builder()

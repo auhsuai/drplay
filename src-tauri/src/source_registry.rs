@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -198,6 +199,144 @@ pub(crate) struct SportsRecord {
     pub(crate) page_url: Option<String>,
     #[serde(default)]
     pub(crate) sources: Vec<String>,
+    #[serde(default)]
+    pub(crate) home_team: Option<String>,
+    #[serde(default)]
+    pub(crate) away_team: Option<String>,
+    #[serde(default)]
+    pub(crate) kickoff_utc: Option<String>,
+}
+
+/// Live sports source TTL: ephemeral in-memory only (never persisted to disk)
+/// because opening a stream always re-resolves the plan fresh.
+pub(crate) const SPORTS_SOURCE_TTL: Duration = Duration::from_secs(15 * 60);
+const SPORTS_SOURCE_MAX_ENTRIES: usize = 512;
+const SPORTS_SOURCE_ID_PREFIX: &str = "ss_";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SportsSourcePlan {
+    Hls {
+        url: String,
+        referer: Option<String>,
+    },
+    FollowPage {
+        url: String,
+        referer: Option<String>,
+    },
+    /// Re-resolved via the Thapcam API on every open/reconnect (signed token).
+    Thapcam {
+        match_id: String,
+        live_id: Option<String>,
+        commentator_source: Option<String>,
+        commentator: Option<String>,
+    },
+    /// Cakhia free stream id resolved to CDN 004 then 005 with Referer.
+    Cakhia {
+        stream_id: String,
+        suffix: String,
+        referer: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SportsSourceRecord {
+    pub(crate) match_id: String,
+    pub(crate) internal_id: String,
+    pub(crate) name: String,
+    pub(crate) provider: String,
+    pub(crate) quality_hint: Option<String>,
+    pub(crate) health: Option<String>,
+    pub(crate) health_reason: Option<String>,
+    pub(crate) language: Option<String>,
+    pub(crate) plan: Option<SportsSourcePlan>,
+}
+
+struct TimedSportsSource {
+    record: SportsSourceRecord,
+    expires_at: Instant,
+}
+
+pub(crate) struct SportsSourceStore {
+    entries: Mutex<HashMap<String, TimedSportsSource>>,
+    ttl: Duration,
+    max_entries: usize,
+}
+
+impl SportsSourceStore {
+    pub(crate) fn new(ttl: Duration, max_entries: usize) -> Self {
+        Self {
+            entries: Mutex::new(HashMap::new()),
+            ttl,
+            max_entries: max_entries.max(1),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, TimedSportsSource>> {
+        self.entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub(crate) fn register_at(&self, record: SportsSourceRecord, now: Instant) -> String {
+        let mut entries = self.lock();
+        entries.retain(|_, entry| now < entry.expires_at);
+        while entries.len() >= self.max_entries {
+            let Some(oldest) = entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.expires_at)
+                .map(|(key, _)| key.clone())
+            else {
+                break;
+            };
+            entries.remove(&oldest);
+        }
+        loop {
+            let raw = uuid::Uuid::new_v4().simple().to_string();
+            let id = format!("{SPORTS_SOURCE_ID_PREFIX}{}", &raw[..ID_HEX_CHARS]);
+            if !entries.contains_key(&id) {
+                entries.insert(
+                    id.clone(),
+                    TimedSportsSource {
+                        record: record.clone(),
+                        expires_at: now + self.ttl,
+                    },
+                );
+                return id;
+            }
+        }
+    }
+
+    pub(crate) fn lookup_at(
+        &self,
+        id: &str,
+        now: Instant,
+    ) -> Result<SportsSourceRecord, LookupError> {
+        if !is_canonical_opaque_id(SPORTS_SOURCE_ID_PREFIX, id) {
+            return Err(LookupError::InvalidIdFormat);
+        }
+        let mut entries = self.lock();
+        match entries.get(id) {
+            Some(entry) if now < entry.expires_at => Ok(entry.record.clone()),
+            Some(_) => {
+                entries.remove(id);
+                Err(LookupError::UnknownId)
+            }
+            None => Err(LookupError::UnknownId),
+        }
+    }
+}
+
+fn sports_source_store() -> &'static SportsSourceStore {
+    static STORE: OnceLock<SportsSourceStore> = OnceLock::new();
+    STORE.get_or_init(|| SportsSourceStore::new(SPORTS_SOURCE_TTL, SPORTS_SOURCE_MAX_ENTRIES))
+}
+
+pub(crate) fn register_sports_source(record: SportsSourceRecord) -> String {
+    sports_source_store().register_at(record, Instant::now())
+}
+
+pub(crate) fn sports_source_lookup(id: &str) -> Result<SportsSourceRecord, LookupError> {
+    sports_source_store().lookup_at(id, Instant::now())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -280,6 +419,7 @@ fn load_from_path(path: &Path) -> RegistryData {
     }
 }
 
+#[allow(dead_code)] // deterministic tokens still used by legacy test fixtures.
 pub(crate) fn opaque_token(prefix: &str, parts: &[&str]) -> String {
     opaque_id(prefix, parts)
 }
@@ -540,10 +680,16 @@ pub(crate) fn register_sports_match(
     match_id: &str,
     page_url: Option<&str>,
     sources: &[String],
+    home_team: Option<&str>,
+    away_team: Option<&str>,
+    kickoff_utc: Option<&str>,
 ) -> SportsRecord {
     let record = SportsRecord {
         page_url: page_url.map(str::to_string),
         sources: sources.to_vec(),
+        home_team: home_team.map(str::to_string),
+        away_team: away_team.map(str::to_string),
+        kickoff_utc: kickoff_utc.map(str::to_string),
     };
     with_data(|data| {
         data.sports.insert(match_id.to_string(), record.clone());
@@ -847,7 +993,14 @@ fn migrate_legacy_records(
                     .iter()
                     .map(|source| crate::log_redaction::alias_for_target(source))
                     .collect();
-                register_sports_match(match_id, record.footybite_url.as_deref(), &aliases);
+                register_sports_match(
+                    match_id,
+                    record.footybite_url.as_deref(),
+                    &aliases,
+                    None,
+                    None,
+                    None,
+                );
                 let home_logo_id = record.home_logo.as_deref().map(register_sports_logo);
                 let away_logo_id = record.away_logo.as_deref().map(register_sports_logo);
                 LegacyResult {
@@ -933,6 +1086,7 @@ mod tests {
             SportsRecord {
                 page_url: Some("https://example.invalid/match".to_string()),
                 sources: vec!["sports-source-2".to_string()],
+                ..Default::default()
             },
         );
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -953,6 +1107,7 @@ mod tests {
             SportsRecord {
                 page_url: Some("https://example.invalid/secret-match".to_string()),
                 sources: vec!["sports-source-2".to_string()],
+                ..Default::default()
             },
         );
         write_registry_file(&path, &serde_json::to_vec(&data).unwrap()).unwrap();
@@ -1242,5 +1397,50 @@ mod tests {
         assert_eq!(old_loaded.shows[&show_id].slug, "old-show");
         assert!(old_loaded.source3_episodes.is_empty());
         let _ = std::fs::remove_dir_all(old_path.parent().unwrap());
+    }
+
+    #[test]
+    fn sports_source_store_uses_random_opaque_ids_and_fifteen_minute_ttl() {
+        let store = SportsSourceStore::new(SPORTS_SOURCE_TTL, 8);
+        let base = Instant::now();
+        let record = SportsSourceRecord {
+            match_id: "match-1".to_string(),
+            internal_id: "match-1:footybite:abc".to_string(),
+            name: "TNT Sports".to_string(),
+            provider: "sports-source-2".to_string(),
+            quality_hint: Some("HD".to_string()),
+            health: Some("green".to_string()),
+            health_reason: Some("stable_hd".to_string()),
+            language: Some("vi".to_string()),
+            plan: Some(SportsSourcePlan::Hls {
+                url: "https://secret.invalid/live.m3u8".to_string(),
+                referer: Some("https://ref.invalid/watch".to_string()),
+            }),
+        };
+        let id_a = store.register_at(record.clone(), base);
+        let id_b = store.register_at(record.clone(), base);
+        assert!(is_canonical_opaque_id("ss_", &id_a));
+        assert_eq!(id_a.len(), "ss_".len() + ID_HEX_CHARS);
+        assert!(!id_a.contains("match-1"));
+        assert!(!id_a.contains("secret"));
+        assert_ne!(id_a, id_b, "opaque ids are random per registration");
+
+        let alive_at = base + Duration::from_secs(14 * 60);
+        assert_eq!(store.lookup_at(&id_a, alive_at), Ok(record.clone()));
+        assert_eq!(store.lookup_at(&id_b, alive_at), Ok(record));
+
+        let expired_at = base + SPORTS_SOURCE_TTL;
+        assert_eq!(
+            store.lookup_at(&id_a, expired_at),
+            Err(LookupError::UnknownId)
+        );
+        assert_eq!(
+            store.lookup_at(&id_b, expired_at),
+            Err(LookupError::UnknownId)
+        );
+        assert_eq!(
+            store.lookup_at("not-an-id", base),
+            Err(LookupError::InvalidIdFormat)
+        );
     }
 }

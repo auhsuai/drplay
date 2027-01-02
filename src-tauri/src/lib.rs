@@ -401,6 +401,13 @@ pub fn run() {
                 }
             }
 
+            let recording_manager = sports::create_recording_manager(app.handle());
+            app.manage(std::sync::Arc::clone(&recording_manager));
+            app.manage(sports::create_schedule_manager(
+                app.handle(),
+                recording_manager,
+            ));
+
             setup_tray(app)?;
 
             // Hidden HHPanda gate: Super+Shift+K shows the main window and asks
@@ -524,12 +531,27 @@ pub fn run() {
             sports::sports_list_matches,
             sports::sports_probe_health,
             sports::sports_match_sources,
+            sports::sports_open_stream,
+            sports::sports_recording_start,
+            sports::sports_recordings_list,
+            sports::sports_recording_stop,
+            sports::sports_recording_undo_stop,
+            sports::sports_recordings_get_settings,
+            sports::sports_recordings_set_directory,
+            sports::sports_recordings_saved_list,
+            sports::sports_recordings_saved_delete,
+            sports::sports_recordings_open_folder,
+            sports::sports_recording_schedule_add,
+            sports::sports_recording_schedule_cancel,
+            sports::sports_recording_schedules_list,
             stream_proxy::video_source_1_open_stream,
             stream_proxy::video_source_1_close_stream,
             stream_proxy::video_source_2_open_stream,
             stream_proxy::video_source_2_close_stream,
             stream_proxy::video_source_3_open_stream,
             stream_proxy::video_source_3_close_stream,
+            stream_proxy::sports_close_stream,
+            stream_proxy::sports_stream_health,
             stream_proxy::stream_proxy_start,
             stream_proxy::stream_proxy_clear_token,
             // Embedded chapter metadata: reads the chapter list of the track
