@@ -282,10 +282,10 @@ describe("LikedSongs keyboard card navigation setting", () => {
   });
 });
 
-// MyDrive parity: SongCard lifts on hover (hover:-translate-y-1 +
-// hover:shadow-md). The row is BOTH the `group` owner and the card, so
-// group-hover:-translate-y-1 would compile to a descendant selector and
-// silently do nothing — the lift MUST be a plain hover: utility.
+// MyDrive parity: SongCard lifts on hover (group-hover:-translate-y-1 +
+// hover:shadow-md). The focusable row root is the stationary hitbox; the inner
+// card is the visual that lifts so the hover state cannot oscillate when the
+// pointer rests near the row's bottom edge.
 describe("LikedSongs row hover lift (MyDrive parity)", () => {
   afterEach(() => {
     cleanup();
@@ -298,26 +298,40 @@ describe("LikedSongs row hover lift (MyDrive parity)", () => {
     return row as HTMLElement;
   }
 
-  it("row carries the hover lift, shadow and transition duration", async () => {
+  function innerEl(title: string): HTMLElement {
+    return rowEl(title).firstElementChild as HTMLElement;
+  }
+
+  it("inner card carries the hover lift, shadow and transition duration; root hitbox stays put", async () => {
     mocks.getFavorites.mockResolvedValue([TRACK]);
     renderView();
     await screen.findByText("Liked Track 1");
 
     const row = rowEl("Liked Track 1");
-    expect(row.className).toContain("hover:-translate-y-1");
-    expect(row.className).toContain("hover:shadow-md");
-    expect(row.className).toContain("duration-300");
+    const inner = innerEl("Liked Track 1");
+    expect(row.className).toContain("group");
+    expect(row.className).not.toMatch(
+      /(^|\s)(?:group-hover:|hover:)?-translate-y-1(\s|$)/,
+    );
+    expect(inner.className).toContain("group-hover:-translate-y-1");
+    expect(inner.className).toContain("hover:shadow-md");
+    expect(inner.className).toContain("duration-300");
+    expect(inner.className).toContain("active:scale-[0.99]");
   });
 
-  it("row never uses group-hover:-translate-y-1 (group and card are the same element)", async () => {
+  it("root never translates on hover; only the inner card uses group-hover:-translate-y-1", async () => {
     mocks.getFavorites.mockResolvedValue([TRACK]);
     renderView();
     await screen.findByText("Liked Track 1");
 
-    expect(rowEl("Liked Track 1").className).not.toContain(
+    const row = rowEl("Liked Track 1");
+    expect(row.className).not.toMatch(
+      /(^|\s)(?:group-hover:|hover:)?-translate-y-1(\s|$)/,
+    );
+    expect(innerEl("Liked Track 1").className).toContain(
       "group-hover:-translate-y-1",
     );
-    expect(rowEl("Liked Track 1").className).toContain("group");
+    expect(row.className).toContain("group");
   });
 
   it("keeps estimateSize at 64px — the 8px slack already absorbs the lift", async () => {
@@ -330,15 +344,17 @@ describe("LikedSongs row hover lift (MyDrive parity)", () => {
     expect(last?.[0].estimateSize(0)).toBe(64);
   });
 
-  it("the playing row still lifts (MyDrive parity: current card lifts too)", async () => {
+  it("the playing row still lifts on the inner card (MyDrive parity: current card lifts too)", async () => {
     mocks.getFavorites.mockResolvedValue([TRACK]);
     renderView();
     await screen.findByText("Liked Track 1");
 
     const row = rowEl("Liked Track 1");
     // No conditional guard strips the lift from the current row.
-    expect(row.className).toContain("hover:-translate-y-1");
-    expect(row.className).not.toContain("group-hover:-translate-y-1");
+    expect(innerEl("Liked Track 1").className).toContain(
+      "group-hover:-translate-y-1",
+    );
+    expect(row.className).not.toContain("hover:-translate-y-1");
   });
 });
 

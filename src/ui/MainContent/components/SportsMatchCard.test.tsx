@@ -1031,3 +1031,20 @@ describe("SportsMatchCard inline team badges/flags", () => {
     }
   });
 });
+
+describe("SportsMatchCard hover hitbox (stationary root, inner lift)", () => {
+  it("root hitbox stays put; inner card carries the hover lift", () => {
+    render(<SportsMatchCard match={row()} />);
+    const inner = screen.getByTestId("sports-match-card");
+    const root = inner.parentElement as HTMLElement;
+    expect(root).not.toBeNull();
+    expect(root.className).toContain("group");
+    expect(root.className).not.toMatch(
+      /(^|\s)(?:group-hover:|hover:)?-translate-y-1(\s|$)/,
+    );
+    expect(inner.className).toContain("group-hover:-translate-y-1");
+    expect(inner.className).toContain("hover:shadow-md");
+    expect(inner.className).toContain("active:scale-[0.98]");
+    expect(inner.className).toContain("rounded-xl");
+  });
+});

@@ -167,92 +167,94 @@ export function PlaylistTrackList({
                   y: e.clientY,
                 });
               }}
-              className={`flex items-center gap-4 p-2 pb-3 rounded-lg group transition-all duration-300 hover:shadow-md hover:-translate-y-1 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] active:scale-[0.99] ${
+              className={`group relative w-full rounded-lg ${
                 arrangeMode && isSelected
                   ? "cursor-grab touch-none"
                   : "cursor-pointer"
               } ${isDragGhost ? "opacity-50" : ""}`}
             >
-              <div
-                className={`w-8 text-center text-sm ${selectionMode ? "flex items-center justify-center" : isCurrent ? "text-brand-text hidden group-hover:block" : "text-gray-400 group-hover:hidden"}`}
-              >
-                {selectionMode ? (
-                  <QueueRowCheckbox
-                    checked={isSelected}
-                    label={track.title}
-                    onToggle={() => {
-                      toggleSelected(identity);
-                    }}
-                  />
-                ) : isCurrent ? (
-                  <Music className="w-4 h-4 mx-auto" />
-                ) : (
-                  virtualRow.index + 1
-                )}
-              </div>
-              <div
-                className={`w-8 text-center items-center justify-center ${selectionMode ? "flex" : isCurrent ? "flex group-hover:hidden" : "hidden group-hover:flex"}`}
-              >
-                {!selectionMode && (
-                  <Play
-                    className={`w-4 h-4 ${isCurrent ? "text-brand-text" : "text-gray-900 dark:text-white"}`}
-                    fill="currentColor"
-                  />
-                )}
-                {/* Arrange mode: grip marks the draggable (selected)
+              <div className="relative flex items-center gap-4 p-2 pb-3 rounded-lg transition-all duration-300 hover:shadow-md group-hover:-translate-y-1 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] active:scale-[0.99]">
+                <div
+                  className={`w-8 text-center text-sm ${selectionMode ? "flex items-center justify-center" : isCurrent ? "text-brand-text hidden group-hover:block" : "text-gray-400 group-hover:hidden"}`}
+                >
+                  {selectionMode ? (
+                    <QueueRowCheckbox
+                      checked={isSelected}
+                      label={track.title}
+                      onToggle={() => {
+                        toggleSelected(identity);
+                      }}
+                    />
+                  ) : isCurrent ? (
+                    <Music className="w-4 h-4 mx-auto" />
+                  ) : (
+                    virtualRow.index + 1
+                  )}
+                </div>
+                <div
+                  className={`w-8 text-center items-center justify-center ${selectionMode ? "flex" : isCurrent ? "flex group-hover:hidden" : "hidden group-hover:flex"}`}
+                >
+                  {!selectionMode && (
+                    <Play
+                      className={`w-4 h-4 ${isCurrent ? "text-brand-text" : "text-gray-900 dark:text-white"}`}
+                      fill="currentColor"
+                    />
+                  )}
+                  {/* Arrange mode: grip marks the draggable (selected)
                     group items; non-selected keep the slot empty so the
                     row layout never shifts (§7.2). */}
-                {arrangeMode && isSelected && (
-                  <GripVertical
-                    aria-hidden="true"
-                    className="w-4 h-4 text-gray-400 dark:text-gray-500"
-                  />
-                )}
-              </div>
+                  {arrangeMode && isSelected && (
+                    <GripVertical
+                      aria-hidden="true"
+                      className="w-4 h-4 text-gray-400 dark:text-gray-500"
+                    />
+                  )}
+                </div>
 
-              <div
-                className={`w-10 h-10 rounded-md flex items-center justify-center shrink-0 overflow-hidden ${isCurrent ? "bg-brand-primary/10 text-brand-text" : "bg-gray-200 dark:bg-gray-800"}`}
-              >
-                <Music
-                  className={`w-5 h-5 ${isCurrent ? "text-brand-text" : "text-gray-400"}`}
-                />
-              </div>
-
-              <div className="flex-1 min-w-0 flex flex-col justify-center">
-                <h4
-                  className={`text-[15px] font-semibold truncate transition-colors leading-tight mb-0.5 ${isCurrent ? "text-brand-text" : "text-gray-900 dark:text-white group-hover:text-brand-text"}`}
-                  title={track.title}
+                <div
+                  className={`w-10 h-10 rounded-md flex items-center justify-center shrink-0 overflow-hidden ${isCurrent ? "bg-brand-primary/10 text-brand-text" : "bg-gray-200 dark:bg-gray-800"}`}
                 >
-                  {track.title}
-                </h4>
-                <p className="text-[13px] text-gray-500 truncate leading-tight">
-                  {track.artist || t("unknown_artist")}
-                </p>
-              </div>
-
-              {!selectionMode && (
-                <div className="absolute right-2 top-1/2 z-10 -translate-y-1/2 opacity-0 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 transition-opacity">
-                  <MoreMenu
-                    variant="playlist"
-                    track={track}
-                    forceOpen={isContextTarget}
-                    anchorPoint={
-                      isContextTarget
-                        ? { x: contextMenu.x, y: contextMenu.y }
-                        : null
-                    }
-                    onClose={() => {
-                      setContextMenu(null);
-                    }}
-                    onRemoveFromPlaylist={() => {
-                      void removeTrackById(identity);
-                    }}
-                    onSelectMultiple={() => {
-                      enterSelection(identity);
-                    }}
+                  <Music
+                    className={`w-5 h-5 ${isCurrent ? "text-brand-text" : "text-gray-400"}`}
                   />
                 </div>
-              )}
+
+                <div className="flex-1 min-w-0 flex flex-col justify-center">
+                  <h4
+                    className={`text-[15px] font-semibold truncate transition-colors leading-tight mb-0.5 ${isCurrent ? "text-brand-text" : "text-gray-900 dark:text-white group-hover:text-brand-text"}`}
+                    title={track.title}
+                  >
+                    {track.title}
+                  </h4>
+                  <p className="text-[13px] text-gray-500 truncate leading-tight">
+                    {track.artist || t("unknown_artist")}
+                  </p>
+                </div>
+
+                {!selectionMode && (
+                  <div className="absolute right-2 top-1/2 z-10 -translate-y-1/2 opacity-0 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 transition-opacity">
+                    <MoreMenu
+                      variant="playlist"
+                      track={track}
+                      forceOpen={isContextTarget}
+                      anchorPoint={
+                        isContextTarget
+                          ? { x: contextMenu.x, y: contextMenu.y }
+                          : null
+                      }
+                      onClose={() => {
+                        setContextMenu(null);
+                      }}
+                      onRemoveFromPlaylist={() => {
+                        void removeTrackById(identity);
+                      }}
+                      onSelectMultiple={() => {
+                        enterSelection(identity);
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         );

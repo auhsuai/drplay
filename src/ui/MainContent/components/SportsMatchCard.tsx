@@ -292,7 +292,7 @@ export function SportsMatchCard({
     activeSchedule !== undefined;
 
   return (
-    <div className="group relative w-full rounded-xl transition-all duration-300 hover:-translate-y-1 cursor-pointer">
+    <div className="group relative w-full rounded-xl transition-all duration-300 cursor-pointer">
       {/* min-h-[72px] matches the standard row (p-3 24px + 48px content) so
           sports rows keep the same height without a leading icon track. */}
       <div
@@ -312,7 +312,7 @@ export function SportsMatchCard({
           event.preventDefault();
           handleClick();
         }}
-        className={`relative ${SPORTS_CARD_PADDING} min-h-[72px] rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} w-full cursor-pointer hover:shadow-md active:scale-[0.98] ${cardStateClass(false, false, false)}`}
+        className={`relative ${SPORTS_CARD_PADDING} min-h-[72px] rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} w-full cursor-pointer hover:shadow-md active:scale-[0.98] group-hover:-translate-y-1 ${cardStateClass(false, false, false)}`}
       >
         <div
           className={`${SPORTS_NAME_TRACK} overflow-hidden flex flex-col justify-center min-w-0 pr-2`}

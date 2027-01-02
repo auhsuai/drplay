@@ -38,14 +38,15 @@ describe("SongCard now-playing visual distinction (hover-like gray, no lift)", (
     expect(card?.className).toContain("shadow-sm");
   });
 
-  it("playing card is NOT lifted in its static state (no standalone -translate-y-1; only the shared hover lift on the focusable card root survives)", () => {
+  it("playing card is NOT lifted in its static state (no standalone -translate-y-1; only the shared hover lift on the inner card survives while the root hitbox stays put)", () => {
     const { container } = render(
       <SongCard {...baseProps} item={makeItem()} isCurrent />,
     );
     const card = cardDiv(container);
     expect(card?.className).not.toMatch(/(^|\s)-translate-y-1(\s|$)/);
+    expect(card?.className).toContain("group-hover:-translate-y-1");
     const root = container.querySelector<HTMLDivElement>('div[role="button"]');
-    expect(root?.className).toContain("hover:-translate-y-1");
+    expect(root?.className).not.toContain("hover:-translate-y-1");
   });
 
   it("playing card keeps the blue title and blue icon accents (hover-like)", () => {
