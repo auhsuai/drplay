@@ -1,12 +1,25 @@
 // @vitest-environment jsdom
-import { enText, enSource, onCommit, onCancel, renderFlow, slotButton, sourceTypePicker, sourceCard, pickIntoSlot, enterEditMode, flowConfirmButton, openConfirmDialog, changeButton, addRootButton } from "./testUtils";
+import {
+  enText,
+  enSource,
+  onCommit,
+  onCancel,
+  renderFlow,
+  slotButton,
+  sourceTypePicker,
+  sourceCard,
+  pickIntoSlot,
+  enterEditMode,
+  flowConfirmButton,
+  openConfirmDialog,
+  changeButton,
+  addRootButton,
+} from "./testUtils";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { useAuthStore } from "../../store/authStore";
 
 describe("RootFolderSetupFlow merged mode screen", () => {
-
-
   it("(25) the type picker shows all three sources in order on add and edit/change; cancel keeps the draft", () => {
     renderFlow({ currentRoots: [{ id: "root-a", name: "Root A" }], onCancel });
     enterEditMode();
@@ -44,7 +57,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 
-
   it("(26) unavailable sources are dimmed, labelled, keep song-card hover lift and ignore clicks/keys", () => {
     useAuthStore.setState({ googleConnected: false, telegramConnected: false });
     renderFlow({ currentRoots: [{ id: "root-a", name: "Root A" }], onCancel });
@@ -53,14 +65,18 @@ describe("RootFolderSetupFlow merged mode screen", () => {
 
     for (const source of ["google", "telegram", "shared"] as const) {
       const card = sourceCard(source);
+      const inner = card.firstElementChild as HTMLElement;
       expect(card.getAttribute("aria-disabled")).toBe("true");
       expect(card.className).toContain("cursor-not-allowed");
-      expect(card.className).toContain("opacity-50");
-      expect(card.className).toContain("transition-all");
-      expect(card.className).toContain("duration-300");
-      expect(card.className).toContain("hover:shadow-md");
-      expect(card.className).toContain("group-hover:-translate-y-1");
-      expect(card.className).toContain("active:scale-[0.98]");
+      expect(card.className).not.toMatch(
+        /(^|\s)(?:group-hover:|hover:)?-translate-y-1(\s|$)/,
+      );
+      expect(inner.className).toContain("opacity-50");
+      expect(inner.className).toContain("transition-all");
+      expect(inner.className).toContain("duration-300");
+      expect(inner.className).toContain("hover:shadow-md");
+      expect(inner.className).toContain("group-hover:-translate-y-1");
+      expect(inner.className).toContain("active:scale-[0.98]");
       expect(card.parentElement?.className).toContain("group");
       expect(card.textContent).toContain(enSource.service_unavailable);
     }
@@ -76,7 +92,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 
-
   it("(27) available sources have no unavailable text; Telegram card opens the dialog", () => {
     useAuthStore.setState({ googleConnected: true, telegramConnected: true });
     renderFlow({ currentRoots: [{ id: "root-a", name: "Root A" }], onCancel });
@@ -85,13 +100,18 @@ describe("RootFolderSetupFlow merged mode screen", () => {
 
     for (const source of ["google", "telegram", "shared"] as const) {
       const card = sourceCard(source);
+      const inner = card.firstElementChild as HTMLElement;
       expect(card.getAttribute("aria-disabled")).toBeNull();
       expect(card.className).not.toContain("cursor-not-allowed");
-      expect(card.className).toContain("transition-all");
-      expect(card.className).toContain("duration-300");
-      expect(card.className).toContain("hover:shadow-md");
-      expect(card.className).toContain("group-hover:-translate-y-1");
-      expect(card.className).toContain("active:scale-[0.98]");
+      expect(card.className).not.toMatch(
+        /(^|\s)(?:group-hover:|hover:)?-translate-y-1(\s|$)/,
+      );
+      expect(inner.className).not.toContain("opacity-50");
+      expect(inner.className).toContain("transition-all");
+      expect(inner.className).toContain("duration-300");
+      expect(inner.className).toContain("hover:shadow-md");
+      expect(inner.className).toContain("group-hover:-translate-y-1");
+      expect(inner.className).toContain("active:scale-[0.98]");
       expect(card.parentElement?.className).toContain("group");
       expect(card.textContent).not.toContain(enSource.service_unavailable);
     }
@@ -111,7 +131,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(screen.getByText("Root A")).toBeTruthy();
     expect(onCommit).not.toHaveBeenCalled();
   });
-
 
   it("(28) shared card opens the shared dialog; confirmed root stages fields and commits them", async () => {
     renderFlow({ currentRoots: [{ id: "root-a", name: "Root A" }], onCancel });
@@ -145,7 +164,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     ]);
   });
 
-
   it("(29) shared cancel returns to the type picker; duplicate shared id shows the duplicate alert", () => {
     renderFlow({
       currentRoots: [{ id: "shared-1", name: "Existing Shared" }],
@@ -167,7 +185,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(screen.getByRole("alert").textContent).toBe(enText.roots_duplicate);
     expect(flowConfirmButton()).toBeDisabled();
   });
-
 
   it("(30) telegram card opens the telegram dialog; confirmed root stages fields and commits them", async () => {
     useAuthStore.setState({ googleConnected: true, telegramConnected: true });
@@ -202,7 +219,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     ]);
   });
 
-
   it("(31) telegram cancel returns to the type picker; duplicate telegram id shows the duplicate alert", () => {
     useAuthStore.setState({ googleConnected: true, telegramConnected: true });
     renderFlow({
@@ -225,7 +241,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(screen.getByRole("alert").textContent).toBe(enText.roots_duplicate);
     expect(flowConfirmButton()).toBeDisabled();
   });
-
 
   it("(32) Telegram-only (no Google token) enables only Telegram; Google and Shared stay disabled", () => {
     useAuthStore.setState({
@@ -255,7 +270,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(screen.getByTestId("telegram-dialog-stub")).toBeTruthy();
   });
 
-
   it("(33) active Telegram with Google connected keeps Telegram available but disables Google and Shared", () => {
     useAuthStore.setState({
       googleConnected: true,
@@ -281,7 +295,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(screen.queryByTestId("shared-dialog-stub")).toBeNull();
     expect(sourceTypePicker()).toBeTruthy();
   });
-
 
   it("(33b) active Telegram changes the folder through the Telegram channel dialog and commits the Telegram root", async () => {
     useAuthStore.setState({
@@ -334,7 +347,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     ]);
   });
 
-
   it("(33c) active Google changes the folder through the Drive picker and commits the Drive root", async () => {
     useAuthStore.setState({
       googleConnected: true,
@@ -371,7 +383,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(onCommit).toHaveBeenCalledWith([{ id: "id-2", name: "Beta" }]);
   });
 
-
   it("(34) Telegram card stays disabled when Telegram is not connected", () => {
     useAuthStore.setState({
       googleConnected: true,
@@ -396,7 +407,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(screen.queryByTestId("telegram-dialog-stub")).toBeNull();
     expect(sourceTypePicker()).toBeTruthy();
   });
-
 
   it("(35) each root row shows its source icon in view mode, defaulting legacy roots to Google", () => {
     renderFlow({
@@ -427,7 +437,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
       expect(icon.getAttribute("aria-hidden")).toBe("true");
     });
   });
-
 
   it("(36) edit mode shows the source icon for staged roots and keeps the folder icon on the empty placeholder", () => {
     useAuthStore.setState({ googleConnected: true, telegramConnected: true });

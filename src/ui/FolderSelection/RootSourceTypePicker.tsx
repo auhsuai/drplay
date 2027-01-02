@@ -73,38 +73,44 @@ export function RootSourceTypePicker({
                     }
                   : undefined
               }
-              className={`relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} active:scale-[0.98] w-full hover:shadow-md group-hover:-translate-y-1 ${
-                available
-                  ? "cursor-pointer bg-[#F8F9FA] dark:bg-[#202124] hover:bg-gray-100 dark:hover:bg-[#2a2b2f]"
-                  : "cursor-not-allowed opacity-50 bg-[#F8F9FA] dark:bg-[#202124]"
+              className={`relative w-full rounded-xl ${
+                available ? "cursor-pointer" : "cursor-not-allowed"
               }`}
             >
               <div
-                className={`relative ${LIST_ICON_TRACK} h-12 rounded-lg flex items-center justify-center shrink-0 overflow-hidden transition-colors bg-amber-100 dark:bg-amber-900/30 ${
+                className={`relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} active:scale-[0.98] w-full hover:shadow-md group-hover:-translate-y-1 ${
                   available
-                    ? "text-amber-500"
-                    : "text-gray-400 dark:text-gray-500"
+                    ? "bg-[#F8F9FA] dark:bg-[#202124] hover:bg-gray-100 dark:hover:bg-[#2a2b2f]"
+                    : "opacity-50 bg-[#F8F9FA] dark:bg-[#202124]"
                 }`}
               >
-                <SourceIcon source={source} className="w-6 h-6" />
-              </div>
-              <div className="overflow-hidden flex-1 flex flex-col justify-center">
-                <h3
-                  className={`font-semibold text-[15px] transition-colors truncate leading-tight mb-0.5 ${
+                <div
+                  className={`relative ${LIST_ICON_TRACK} h-12 rounded-lg flex items-center justify-center shrink-0 overflow-hidden transition-colors bg-amber-100 dark:bg-amber-900/30 ${
                     available
-                      ? "text-gray-800 dark:text-gray-200 group-hover:text-brand-text"
-                      : "text-gray-500 dark:text-gray-400"
+                      ? "text-amber-500"
+                      : "text-gray-400 dark:text-gray-500"
                   }`}
                 >
-                  {label}
-                </h3>
-                {!available && (
-                  <div className="flex items-center gap-2 text-[13px] text-gray-500 dark:text-gray-400 mt-0.5 min-w-0">
-                    <span className="truncate">
-                      {t("drive.service_unavailable")}
-                    </span>
-                  </div>
-                )}
+                  <SourceIcon source={source} className="w-6 h-6" />
+                </div>
+                <div className="overflow-hidden flex-1 flex flex-col justify-center">
+                  <h3
+                    className={`font-semibold text-[15px] transition-colors truncate leading-tight mb-0.5 ${
+                      available
+                        ? "text-gray-800 dark:text-gray-200 group-hover:text-brand-text"
+                        : "text-gray-500 dark:text-gray-400"
+                    }`}
+                  >
+                    {label}
+                  </h3>
+                  {!available && (
+                    <div className="flex items-center gap-2 text-[13px] text-gray-500 dark:text-gray-400 mt-0.5 min-w-0">
+                      <span className="truncate">
+                        {t("drive.service_unavailable")}
+                      </span>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           </div>

@@ -139,14 +139,15 @@ describe("SongCard watch-progress bar (Recent Files resume position)", () => {
     ).toBe(1);
   });
 
-  it("places the bar INSIDE the inner card; the focusable card root owns the hover lift", () => {
+  it("places the bar INSIDE the inner card (which owns the hover lift); the focusable root hitbox stays put", () => {
     render(<SongCard {...baseProps} item={makeItem()} watchProgress={40} />);
     const bar = screen.getByTestId(WATCH_PROGRESS_TESTID);
     const innerCard = bar.parentElement;
     expect(innerCard).not.toBeNull();
-    expect(innerCard?.className).not.toContain("group-hover:-translate-y-1");
+    expect(innerCard?.className).toContain("group-hover:-translate-y-1");
     const cardRoot = document.querySelector('div[role="button"]');
-    expect(cardRoot?.className).toContain("hover:-translate-y-1");
+    expect(cardRoot?.className).toContain("group");
+    expect(cardRoot?.className).not.toContain("hover:-translate-y-1");
     expect(innerCard?.className).toContain("relative");
     // No clip on the inner card — that would cut the hover shadow.
     expect(innerCard?.className).not.toContain("overflow-hidden");

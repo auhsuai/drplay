@@ -274,82 +274,86 @@ export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
                           }),
                         );
                       }}
-                      className={`relative flex items-center gap-4 p-2 rounded-lg group cursor-pointer transition-all duration-300 hover:shadow-md hover:-translate-y-1 active:scale-[0.99] ${
-                        currentTrack?.id === track.id
-                          ? "bg-gray-100 dark:bg-[#2A2A2A]"
-                          : "hover:bg-gray-100 dark:hover:bg-[#2A2A2A]"
-                      }`}
+                      className="group relative w-full cursor-pointer rounded-lg"
                     >
-                      {/* Watch bar: "where the user last was in this file".
+                      <div
+                        className={`relative flex items-center gap-4 p-2 rounded-lg transition-all duration-300 hover:shadow-md group-hover:-translate-y-1 active:scale-[0.99] ${
+                          currentTrack?.id === track.id
+                            ? "bg-gray-100 dark:bg-[#2A2A2A]"
+                            : "hover:bg-gray-100 dark:hover:bg-[#2A2A2A]"
+                        }`}
+                      >
+                        {/* Watch bar: "where the user last was in this file".
                           This row is a custom element (not SongCard), so the bar
                           is repeated here with SongCard's exact tokens/testids —
                           a deliberate small duplication instead of reshaping the
                           row around a component it does not use. */}
-                      {percent !== undefined && (
+                        {percent !== undefined && (
+                          <div
+                            aria-hidden="true"
+                            data-testid="song-card-watch-progress"
+                            className="pointer-events-none absolute inset-x-0 top-0 h-3 overflow-hidden rounded-t-xl"
+                          >
+                            <div
+                              data-testid="song-card-watch-progress-track"
+                              className="absolute inset-x-0 top-0 h-1 bg-gray-300 transition-[height] duration-200 group-hover:h-1.5 dark:bg-[#2A2A2A]"
+                            />
+                            <div
+                              data-testid="song-card-watch-progress-fill"
+                              className="absolute top-0 left-0 h-1 rounded-r-sm bg-brand-primary transition-[height,width] duration-200 group-hover:h-1.5 transform-gpu will-change-[width]"
+                              style={{ width: `${String(percent)}%` }}
+                            />
+                          </div>
+                        )}
                         <div
-                          aria-hidden="true"
-                          data-testid="song-card-watch-progress"
-                          className="pointer-events-none absolute inset-x-0 top-0 h-3 overflow-hidden rounded-t-xl"
+                          className={`w-12 text-center text-sm ${currentTrack?.id === track.id ? "text-brand-text hidden group-hover:block" : "text-gray-400 group-hover:hidden"}`}
                         >
-                          <div
-                            data-testid="song-card-watch-progress-track"
-                            className="absolute inset-x-0 top-0 h-1 bg-gray-300 transition-[height] duration-200 group-hover:h-1.5 dark:bg-[#2A2A2A]"
-                          />
-                          <div
-                            data-testid="song-card-watch-progress-fill"
-                            className="absolute top-0 left-0 h-1 rounded-r-sm bg-brand-primary transition-[height,width] duration-200 group-hover:h-1.5 transform-gpu will-change-[width]"
-                            style={{ width: `${String(percent)}%` }}
+                          {currentTrack?.id === track.id ? (
+                            <Music className="w-4 h-4 mx-auto" />
+                          ) : (
+                            virtualRow.index + 1
+                          )}
+                        </div>
+                        <div
+                          className={`w-12 text-center items-center justify-center ${currentTrack?.id === track.id ? "flex group-hover:hidden" : "hidden group-hover:flex"}`}
+                        >
+                          <Play
+                            className={`w-4 h-4 ${currentTrack?.id === track.id ? "text-brand-text" : "text-gray-900 dark:text-white"}`}
+                            fill="currentColor"
                           />
                         </div>
-                      )}
-                      <div
-                        className={`w-12 text-center text-sm ${currentTrack?.id === track.id ? "text-brand-text hidden group-hover:block" : "text-gray-400 group-hover:hidden"}`}
-                      >
-                        {currentTrack?.id === track.id ? (
-                          <Music className="w-4 h-4 mx-auto" />
-                        ) : (
-                          virtualRow.index + 1
-                        )}
-                      </div>
-                      <div
-                        className={`w-12 text-center items-center justify-center ${currentTrack?.id === track.id ? "flex group-hover:hidden" : "hidden group-hover:flex"}`}
-                      >
-                        <Play
-                          className={`w-4 h-4 ${currentTrack?.id === track.id ? "text-brand-text" : "text-gray-900 dark:text-white"}`}
-                          fill="currentColor"
-                        />
-                      </div>
 
-                      <div
-                        className={`relative w-10 h-10 rounded-md flex items-center justify-center shrink-0 overflow-hidden ${currentTrack?.id === track.id ? "bg-brand-primary/10 text-brand-text" : "bg-gradient-to-br from-brand-primary/10 to-[#34A853]/10 text-brand-text"}`}
-                      >
-                        <Music className="w-5 h-5 opacity-80" />
-                        {pinnedIds.has(track.id) && <PinBadge size="xs" />}
-                      </div>
-
-                      <div className="flex-1 min-w-0 flex flex-col justify-center">
-                        <h4
-                          className={`text-[15px] font-semibold truncate transition-colors leading-tight mb-0.5 ${currentTrack?.id === track.id ? "text-brand-text" : "text-gray-900 dark:text-white group-hover:text-brand-text"}`}
-                          title={track.title}
+                        <div
+                          className={`relative w-10 h-10 rounded-md flex items-center justify-center shrink-0 overflow-hidden ${currentTrack?.id === track.id ? "bg-brand-primary/10 text-brand-text" : "bg-gradient-to-br from-brand-primary/10 to-[#34A853]/10 text-brand-text"}`}
                         >
-                          {track.title}
-                        </h4>
-                        <p className="text-[13px] text-gray-500 truncate leading-tight">
-                          {track.artist || t("unknown_artist")}
-                        </p>
-                      </div>
+                          <Music className="w-5 h-5 opacity-80" />
+                          {pinnedIds.has(track.id) && <PinBadge size="xs" />}
+                        </div>
 
-                      <div className="absolute right-2 top-1/2 z-10 -translate-y-1/2 flex items-center gap-2 opacity-0 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 transition-opacity">
-                        <button
-                          onClick={(e) => {
-                            void handleUnlike(e, track.id);
-                          }}
-                          className="p-2 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-full transition-all text-brand-text hover:scale-110"
-                          title={t("menu.remove_from_liked")}
-                        >
-                          <Heart className="w-4 h-4" fill="currentColor" />
-                        </button>
-                        <MoreMenu track={track} />
+                        <div className="flex-1 min-w-0 flex flex-col justify-center">
+                          <h4
+                            className={`text-[15px] font-semibold truncate transition-colors leading-tight mb-0.5 ${currentTrack?.id === track.id ? "text-brand-text" : "text-gray-900 dark:text-white group-hover:text-brand-text"}`}
+                            title={track.title}
+                          >
+                            {track.title}
+                          </h4>
+                          <p className="text-[13px] text-gray-500 truncate leading-tight">
+                            {track.artist || t("unknown_artist")}
+                          </p>
+                        </div>
+
+                        <div className="absolute right-2 top-1/2 z-10 -translate-y-1/2 flex items-center gap-2 opacity-0 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 transition-opacity">
+                          <button
+                            onClick={(e) => {
+                              void handleUnlike(e, track.id);
+                            }}
+                            className="p-2 hover:bg-gray-200 dark:hover:bg-gray-700 rounded-full transition-all text-brand-text hover:scale-110"
+                            title={t("menu.remove_from_liked")}
+                          >
+                            <Heart className="w-4 h-4" fill="currentColor" />
+                          </button>
+                          <MoreMenu track={track} />
+                        </div>
                       </div>
                     </div>
                   </div>

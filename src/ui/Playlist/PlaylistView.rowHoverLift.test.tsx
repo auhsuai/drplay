@@ -182,49 +182,62 @@ describe("PlaylistView keyboard card navigation setting", () => {
   });
 });
 
-// MyDrive parity: SongCard lifts on hover (hover:-translate-y-1 +
-// hover:shadow-md). The playlist row is BOTH the `group` owner and the card,
-// so group-hover:-translate-y-1 would compile to a descendant selector and
-// silently do nothing — the lift MUST be a plain hover: utility.
+// MyDrive parity: SongCard lifts on hover (group-hover:-translate-y-1 +
+// hover:shadow-md). The focusable row root is the stationary hitbox; the inner
+// card is the visual that lifts so the hover state cannot oscillate when the
+// pointer rests near the row's bottom edge.
 describe("PlaylistView row hover lift (MyDrive parity)", () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
   });
 
-  it("row carries the hover lift, shadow, transition duration and hover background", async () => {
+  const innerEl = (title: string): HTMLElement =>
+    rowEl(title).firstElementChild as HTMLElement;
+
+  it("inner card carries the hover lift, shadow, transition duration and hover background; root hitbox stays put", async () => {
     mocks.getPlaylistById.mockResolvedValue(FULL_PLAYLIST);
     renderView();
     await screen.findByText("Track 1");
 
     const row = rowEl("Track 1");
-    expect(row.className).toContain("hover:-translate-y-1");
-    expect(row.className).toContain("hover:shadow-md");
-    expect(row.className).toContain("duration-300");
-    expect(row.className).toContain("hover:bg-gray-100");
-    expect(row.className).toContain("dark:hover:bg-[#2a2b2f]");
+    const inner = innerEl("Track 1");
+    expect(row.className).toContain("group");
+    expect(row.className).not.toMatch(
+      /(^|\s)(?:group-hover:|hover:)?-translate-y-1(\s|$)/,
+    );
+    expect(inner.className).toContain("group-hover:-translate-y-1");
+    expect(inner.className).toContain("hover:shadow-md");
+    expect(inner.className).toContain("duration-300");
+    expect(inner.className).toContain("hover:bg-gray-100");
+    expect(inner.className).toContain("dark:hover:bg-[#2a2b2f]");
+    expect(inner.className).toContain("active:scale-[0.99]");
   });
 
-  it("row never uses group-hover:-translate-y-1 (group and card are the same element)", async () => {
+  it("root never translates on hover; only the inner card uses group-hover:-translate-y-1", async () => {
     mocks.getPlaylistById.mockResolvedValue(FULL_PLAYLIST);
     renderView();
     await screen.findByText("Track 1");
 
-    expect(rowEl("Track 1").className).not.toContain(
+    const row = rowEl("Track 1");
+    expect(row.className).not.toMatch(
+      /(^|\s)(?:group-hover:|hover:)?-translate-y-1(\s|$)/,
+    );
+    expect(innerEl("Track 1").className).toContain(
       "group-hover:-translate-y-1",
     );
     // The ancestor `group` utilities on the row itself stay intact.
-    expect(rowEl("Track 1").className).toContain("group");
+    expect(row.className).toContain("group");
   });
 
-  it("row reserves 12px bottom space so the 4px lift never overlaps the row above", async () => {
+  it("inner card reserves 12px bottom space so the 4px lift never overlaps the row above", async () => {
     mocks.getPlaylistById.mockResolvedValue(FULL_PLAYLIST);
     renderView();
     await screen.findByText("Track 1");
 
     // h-10 tile (40px) + pt-2 (8px) + pb-3 (12px) = 60px, which is exactly the
     // virtualizer's estimateSize; the pb-3 half of that pair lives here.
-    expect(rowEl("Track 1").className).toContain("pb-3");
+    expect(innerEl("Track 1").className).toContain("pb-3");
   });
 
   it("virtualizer estimateSize matches the real 60px row height", async () => {

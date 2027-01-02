@@ -217,16 +217,15 @@ export const SongCard = React.memo(
             setContextMenuPos({ x: e.clientX, y: e.clientY });
             setIsContextMenuOpen(true);
           }}
-          // Hover lift lives on this focusable root (not the inner card) so the
-          // App.css :focus-visible outline painted on this box travels with the
-          // lifted card; lifting the inner card covered the ring's top edge.
-          className={`group w-full rounded-xl transition-all duration-300 hover:-translate-y-1 ${needsLogin ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
+          // Root is the stationary hover/click hitbox; the inner card carries
+          // the lift so the root's bottom edge stays under a resting pointer.
+          className={`group w-full rounded-xl transition-all duration-300 ${needsLogin ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
         >
           <div
             className={
               needsLogin
-                ? `relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} active:scale-[0.98] w-full hover:shadow-md bg-[#F8F9FA] dark:bg-[#202124]`
-                : `relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} active:scale-[0.98] w-full hover:shadow-md ${cardStateClass(isFlashOn, isSelected, isCurrent)} ${isFlashOn ? "flash-highlight" : ""}`
+                ? `relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} active:scale-[0.98] w-full hover:shadow-md bg-[#F8F9FA] dark:bg-[#202124] group-hover:-translate-y-1`
+                : `relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} active:scale-[0.98] w-full hover:shadow-md ${cardStateClass(isFlashOn, isSelected, isCurrent)} ${isFlashOn ? "flash-highlight" : ""} group-hover:-translate-y-1`
             }
           >
             {/* Watch bar: "where the user last was in this file".

@@ -76,3 +76,22 @@ describe("RecentFolderCard pin badge", () => {
     expect(onOpenFolder).toHaveBeenCalledWith("folder-1", "Folder One");
   });
 });
+
+describe("RecentFolderCard hover hitbox (stationary root, inner lift)", () => {
+  it("root hitbox stays put; inner visual card carries the hover lift", () => {
+    render(<RecentFolderCard folder={FOLDER} onOpenFolder={vi.fn()} />);
+    const root = screen.getByRole("button");
+    const inner = root.firstElementChild as HTMLElement | null;
+    expect(root.className).toContain("group");
+    expect(root.className).not.toMatch(
+      /(^|\s)(?:group-hover:|hover:)?-translate-y-1(\s|$)/,
+    );
+    expect(inner).not.toBeNull();
+    expect(inner?.className).toContain("group-hover:-translate-y-1");
+    expect(inner?.className).toContain("hover:shadow-lg");
+    expect(inner?.className).toContain("transition-all");
+    expect(inner?.className).toContain("duration-300");
+    expect(inner?.className).toContain("active:scale-[0.98]");
+    expect(inner?.className).toContain("p-3.5");
+  });
+});

@@ -1,10 +1,40 @@
 // @vitest-environment jsdom
-import { enText, onCommit, onDone, onCancel, renderFlow, slotButtons, slotButton, sourceTypePicker, chooseGoogleType, pickIntoSlot, settingsButton, footerActionGroup, enterEditMode, flowConfirmButton, openConfirmDialog, openSingleRootConfirmDialog, expectNoSetupControls, multiRoots, removeButtons, changeButtons, changeButton, addRootButton, removeDialogExists } from "./testUtils";
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  enText,
+  onCommit,
+  onDone,
+  onCancel,
+  renderFlow,
+  slotButtons,
+  slotButton,
+  sourceTypePicker,
+  chooseGoogleType,
+  pickIntoSlot,
+  settingsButton,
+  footerActionGroup,
+  enterEditMode,
+  flowConfirmButton,
+  openConfirmDialog,
+  openSingleRootConfirmDialog,
+  expectNoSetupControls,
+  multiRoots,
+  removeButtons,
+  changeButtons,
+  changeButton,
+  addRootButton,
+  removeDialogExists,
+} from "./testUtils";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 describe("RootFolderSetupFlow merged mode screen", () => {
-
   it("(1) first run starts in edit mode; picking a folder returns to the list and Confirm commits", async () => {
     renderFlow();
 
@@ -55,7 +85,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     });
   });
 
-
   it("(2) an existing multi-root config starts in view mode: static rows, no actions", () => {
     renderFlow({
       currentRoots: [
@@ -79,21 +108,25 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(screen.queryByRole("button", { name: enText.cancel })).toBeNull();
 
     const row = screen.getAllByTestId("root-slot-row")[0] as HTMLElement;
-    // View mode stays inert (no click/cursor/actions) but still lifts like a
-    // song card on hover.
-    expect(row.className).toContain("transition-all");
-    expect(row.className).toContain("duration-300");
-    expect(row.className).toContain("hover:shadow-md");
-    expect(row.className).toContain("hover:-translate-y-1");
-    expect(row.className).toContain("active:scale-[0.98]");
+    const inner = row.firstElementChild as HTMLElement;
+    // View mode stays inert (no click/cursor/actions) but the inner visual
+    // still lifts like a song card on hover; the row root is the stationary
+    // hitbox.
     expect(row.className).toContain("group");
+    expect(row.className).not.toMatch(
+      /(^|\s)(?:group-hover:|hover:)?-translate-y-1(\s|$)/,
+    );
+    expect(inner.className).toContain("transition-all");
+    expect(inner.className).toContain("duration-300");
+    expect(inner.className).toContain("hover:shadow-md");
+    expect(inner.className).toContain("group-hover:-translate-y-1");
+    expect(inner.className).toContain("active:scale-[0.98]");
 
     fireEvent.click(screen.getByText("Root A"));
     expect(screen.queryByTestId("picker-stub")).toBeNull();
     expect(removeDialogExists()).toBe(false);
     expectNoSetupControls();
   });
-
 
   it("(3) the settings button turns edit mode on: rows clickable, minus per row, add tile, Confirm", () => {
     renderFlow({
@@ -150,7 +183,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(screen.getByText("Beta")).toBeTruthy();
     expect(onCommit).not.toHaveBeenCalled();
   });
-
 
   it("(4) a one-root view starts static; settings reveals Refresh and the pick stays staged until Confirm", async () => {
     renderFlow({
@@ -222,7 +254,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     });
   });
 
-
   it("(5) row replacements follow click order and commit ordered Folder 1..N", async () => {
     renderFlow({ currentRoots: multiRoots(3), onCancel });
     enterEditMode();
@@ -253,7 +284,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     });
   });
 
-
   it("(6) canceling a slot picker returns to edit mode and keeps other selections", () => {
     renderFlow({ currentRoots: multiRoots(2), onCancel });
     enterEditMode();
@@ -269,7 +299,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(settingsButton().getAttribute("aria-pressed")).toBe("true");
     expect(onCommit).not.toHaveBeenCalled();
   });
-
 
   it("(7) the confirm modal shows the dynamic count and Cancel/Escape keep the draft", () => {
     for (const total of [2, 3, 5]) {
@@ -302,7 +331,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     }
   });
 
-
   it("(8) Confirm commits the ordered draft exactly once", async () => {
     renderFlow({
       currentRoots: [
@@ -329,7 +357,6 @@ describe("RootFolderSetupFlow merged mode screen", () => {
       expect(onDone).toHaveBeenCalledTimes(1);
     });
   });
-
 
   it("(9) a failed commit keeps the modal open, reports it and blocks double submits", async () => {
     let resolveCommit: (value: boolean) => void = () => {};
@@ -365,5 +392,29 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(
       screen.getByRole("dialog", { name: enText.confirm_roots_title }),
     ).toBeTruthy();
+  });
+});
+
+describe("Add-root tile hover hitbox (stationary button, inner lift)", () => {
+  it("button hitbox stays put; inner visual lifts on hover", () => {
+    renderFlow({
+      currentRoots: [{ id: "root-a", name: "Root A" }],
+      onCancel,
+    });
+    enterEditMode();
+
+    const button = addRootButton() as HTMLElement;
+    const inner = button.firstElementChild as HTMLElement | null;
+    expect(button.className).toContain("group");
+    expect(button.className).toContain("focus:ring-2");
+    expect(button.className).not.toMatch(
+      /(^|\s)(?:group-hover:|hover:)?-translate-y-1(\s|$)/,
+    );
+    expect(inner).not.toBeNull();
+    expect(inner?.className).toContain("group-hover:-translate-y-1");
+    expect(inner?.className).toContain("hover:shadow-md");
+    expect(inner?.className).toContain("transition-all");
+    expect(inner?.className).toContain("duration-300");
+    expect(inner?.className).toContain("bg-amber-100");
   });
 });
