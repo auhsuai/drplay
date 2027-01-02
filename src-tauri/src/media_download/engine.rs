@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tokio::io::{AsyncSeekExt, AsyncWriteExt, SeekFrom};
 
@@ -162,6 +162,34 @@ impl DownloadCtx {
         }
     }
 
+    /// Sleeps `total` in short ticks while honoring cancel and pause: a paused
+    /// transfer does not consume the wait, and a cancel stops within one tick.
+    async fn sleep_cancelable(&mut self, total: Duration) -> Result<(), MediaDownloadError> {
+        let mut remaining = total;
+        while !remaining.is_zero() {
+            self.wait_if_paused().await?;
+            self.check_cancel()?;
+            let tick = remaining.min(PAUSE_POLL);
+            self.throttle.sleep(tick).await;
+            remaining = remaining.saturating_sub(tick);
+            self.check_cancel()?;
+        }
+        self.check_cancel()
+    }
+
+    /// Records content and sleeps the pacing rest cancel/pause-aware.
+    async fn after_content_paced(
+        &mut self,
+        content: Option<Duration>,
+        bytes: u64,
+    ) -> Result<(), MediaDownloadError> {
+        let rest = self.throttle.after_content(content, bytes);
+        if !rest.is_zero() {
+            self.sleep_cancelable(rest).await?;
+        }
+        Ok(())
+    }
+
     /// Sends one GET (optionally ranged) to the relay with the header/idle
     /// timeouts. Only one request is ever in flight because every caller awaits
     /// the full body first. HTTP 429 is retried with the server's Retry-After
@@ -226,7 +254,7 @@ impl DownloadCtx {
                     MAX_RATE_LIMIT_RETRIES,
                     wait.as_millis()
                 );
-                self.throttle.sleep(wait).await;
+                self.sleep_cancelable(wait).await?;
                 continue;
             }
             log_media_error(
@@ -351,14 +379,111 @@ fn log_media_error(code: &str, status: Option<u16>, speed: DownloadSpeed) {
     }
 }
 
-/// Numeric `Retry-After` (delta-seconds), matching the relay's own parser.
 fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
     let value = headers
         .get(reqwest::header::RETRY_AFTER)?
         .to_str()
         .ok()?;
-    let seconds: u64 = value.trim().parse().ok()?;
-    Some(Duration::from_secs(seconds))
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or(0);
+    parse_retry_after_value(value, now_secs)
+}
+
+/// Parses `Retry-After` as delta-seconds or an IMF-fixdate HTTP-date
+/// (`Sun, 06 Nov 1994 08:49:37 GMT`). Past dates clamp to zero.
+pub(crate) fn parse_retry_after_value(value: &str, now_secs: i64) -> Option<Duration> {
+    let trimmed = value.trim();
+    if let Ok(seconds) = trimmed.parse::<u64>() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let (_, rest) = trimmed.split_once(',')?;
+    let mut parts = rest.split_whitespace();
+    let day: u32 = parts.next()?.parse().ok()?;
+    let month = match parts.next()? {
+        "Jan" => 1,
+        "Feb" => 2,
+        "Mar" => 3,
+        "Apr" => 4,
+        "May" => 5,
+        "Jun" => 6,
+        "Jul" => 7,
+        "Aug" => 8,
+        "Sep" => 9,
+        "Oct" => 10,
+        "Nov" => 11,
+        "Dec" => 12,
+        _ => return None,
+    };
+    let year: i64 = parts.next()?.parse().ok()?;
+    let time = parts.next()?;
+    if parts.next()? != "GMT" || parts.next().is_some() {
+        return None;
+    }
+    let mut clock = time.split(':');
+    let hour: u32 = clock.next()?.parse().ok()?;
+    let minute: u32 = clock.next()?.parse().ok()?;
+    let second: u32 = clock.next()?.parse().ok()?;
+    if clock.next().is_some()
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
+        return None;
+    }
+    let epoch_secs = days_from_civil(year, month, day) * 86_400
+        + i64::from(hour) * 3_600
+        + i64::from(minute) * 60
+        + i64::from(second);
+    Some(Duration::from_secs(
+        epoch_secs.saturating_sub(now_secs).max(0) as u64,
+    ))
+}
+
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let month_prime = i64::from((month + 9) % 12);
+    let day_of_year = (153 * month_prime + 2) / 5 + i64::from(day) - 1;
+    let day_of_era =
+        year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+#[cfg(test)]
+mod retry_after_tests {
+    use super::*;
+
+    #[test]
+    fn parses_delta_seconds_and_http_date_retry_after() {
+        assert_eq!(parse_retry_after_value("3", 0), Some(Duration::from_secs(3)));
+        assert_eq!(
+            parse_retry_after_value("Sun, 06 Nov 1994 08:49:37 GMT", 784_111_770),
+            Some(Duration::from_secs(7))
+        );
+        assert_eq!(
+            parse_retry_after_value("Sun, 06 Nov 1994 08:49:37 GMT", 784_111_800),
+            Some(Duration::ZERO),
+            "past HTTP-date clamps to zero"
+        );
+        for invalid in [
+            "",
+            "banana",
+            "Mon, 99 Nov 1994 08:49:37 GMT",
+            "Sun, 06 Nop 1994 08:49:37 GMT",
+            "Sun, 06 Nov 1994 25:49:37 GMT",
+            "Sun, 06 Nov 1994 08:49:37 UTC",
+        ] {
+            assert_eq!(
+                parse_retry_after_value(invalid, 0),
+                None,
+                "invalid Retry-After: {invalid}"
+            );
+        }
+    }
 }
 
 async fn read_response_limited(
@@ -502,7 +627,7 @@ pub(crate) async fn download_hx(
                     format!("expected {expected} bytes in range but received {written}"),
                 ));
             }
-            ctx.throttle.after_content(None, written).await;
+            ctx.after_content_paced(None, written).await?;
             offset += expected;
         }
         file.flush()
@@ -683,7 +808,7 @@ pub(crate) async fn download_hls_with_recovery(
                         .copied()
                         .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
                         .map(Duration::from_secs_f64);
-                    ctx.throttle.after_content(content, segment_bytes).await;
+                    ctx.after_content_paced(content, segment_bytes).await?;
                     index += 1;
                 }
                 Err(error) => {
@@ -871,7 +996,7 @@ pub(crate) async fn download_parts(
             file.flush()
                 .await
                 .map_err(|error| MediaDownloadError::io(format!("flush part file: {error}")))?;
-            ctx.throttle.after_content(None, written).await;
+            ctx.after_content_paced(None, written).await?;
             Ok(())
         }
         .await;

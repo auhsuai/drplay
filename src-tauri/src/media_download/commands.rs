@@ -269,11 +269,46 @@ fn close_session_by_kind(app: &tauri::AppHandle, kind: SessionKind, url: &str) {
     }
 }
 
-fn close_session(app: &tauri::AppHandle, session: &OpenSession) {
+fn session_kind(session: &OpenSession) -> SessionKind {
     match session {
-        OpenSession::Hhpanda { url, .. } => close_session_by_kind(app, SessionKind::Hhpanda, url),
-        OpenSession::Stp { url, .. } => close_session_by_kind(app, SessionKind::Stp, url),
-        OpenSession::Source3 { url, .. } => close_session_by_kind(app, SessionKind::Source3, url),
+        OpenSession::Hhpanda { .. } => SessionKind::Hhpanda,
+        OpenSession::Stp { .. } => SessionKind::Stp,
+        OpenSession::Source3 { .. } => SessionKind::Source3,
+    }
+}
+
+fn session_url(session: &OpenSession) -> &str {
+    match session {
+        OpenSession::Hhpanda { url, .. }
+        | OpenSession::Stp { url, .. }
+        | OpenSession::Source3 { url, .. } => url,
+    }
+}
+
+/// Opens/closes relay sessions; production wraps Tauri commands, tests can
+/// inject a fake to verify the exact open/recover/close lifecycle.
+trait SessionOps: Send + Sync {
+    fn open<'a>(
+        &'a self,
+        source: &'a MediaSource,
+    ) -> Pin<Box<dyn Future<Output = Result<OpenSession, MediaDownloadError>> + Send + 'a>>;
+    fn close(&self, kind: SessionKind, url: &str);
+}
+
+struct TauriSessionOps<'a> {
+    app: &'a tauri::AppHandle,
+}
+
+impl SessionOps for TauriSessionOps<'_> {
+    fn open<'a>(
+        &'a self,
+        source: &'a MediaSource,
+    ) -> Pin<Box<dyn Future<Output = Result<OpenSession, MediaDownloadError>> + Send + 'a>> {
+        Box::pin(async move { open_session(self.app, source).await })
+    }
+
+    fn close(&self, kind: SessionKind, url: &str) {
+        close_session_by_kind(self.app, kind, url);
     }
 }
 
@@ -281,7 +316,7 @@ fn close_session(app: &tauri::AppHandle, session: &OpenSession) {
 /// session is dead, closing the old session first. Source 3 refreshes on
 /// session/token failures; existing HLS sources only re-resolve once on 403.
 struct SessionRecovery<'a> {
-    app: &'a tauri::AppHandle,
+    ops: &'a dyn SessionOps,
     source: &'a MediaSource,
     kind: SessionKind,
     url: String,
@@ -310,8 +345,8 @@ impl HlsRecovery for SessionRecovery<'_> {
         &'a mut self,
     ) -> Pin<Box<dyn Future<Output = Result<String, MediaDownloadError>> + Send + 'a>> {
         Box::pin(async move {
-            close_session_by_kind(self.app, self.kind, &self.url);
-            let refreshed = open_session(self.app, self.source).await?;
+            self.ops.close(self.kind, &self.url);
+            let refreshed = self.ops.open(self.source).await?;
             let (kind, url, subtitle_url) = match refreshed {
                 OpenSession::Hhpanda { url, .. } => (SessionKind::Hhpanda, url, None),
                 OpenSession::Stp { url, .. } => (SessionKind::Stp, url, None),
@@ -326,6 +361,83 @@ impl HlsRecovery for SessionRecovery<'_> {
             Ok(url)
         })
     }
+}
+
+fn recovery_for_session<'a>(
+    ops: &'a dyn SessionOps,
+    source: &'a MediaSource,
+    session: &OpenSession,
+) -> Option<SessionRecovery<'a>> {
+    match session {
+        OpenSession::Hhpanda { url, resolved } if resolved.engine != "parts" => {
+            Some(SessionRecovery {
+                ops,
+                source,
+                kind: SessionKind::Hhpanda,
+                url: url.clone(),
+                subtitle_url: None,
+            })
+        }
+        OpenSession::Stp { url, resolved } if resolved.engine == "kp" => Some(SessionRecovery {
+            ops,
+            source,
+            kind: SessionKind::Stp,
+            url: url.clone(),
+            subtitle_url: None,
+        }),
+        OpenSession::Source3 { url, subtitle_url } => Some(SessionRecovery {
+            ops,
+            source,
+            kind: SessionKind::Source3,
+            url: url.clone(),
+            subtitle_url: subtitle_url.clone(),
+        }),
+        _ => None,
+    }
+}
+
+/// Opens the session, runs the engine with recovery, downloads the optional
+/// Source 3 subtitle after the video, and always closes the latest session.
+async fn run_download_flow(
+    ops: &dyn SessionOps,
+    source: &MediaSource,
+    ctx: &mut DownloadCtx,
+) -> Result<DownloadOutcome, MediaDownloadError> {
+    let session = ops.open(source).await?;
+    let mut recovery = recovery_for_session(ops, source, &session);
+    let result = run_engine(
+        ctx,
+        &session,
+        recovery
+            .as_mut()
+            .map(|hook| hook as &mut dyn HlsRecovery),
+    )
+    .await;
+    let result = match result {
+        Ok(outcome) => {
+            let subtitle_url = recovery
+                .as_ref()
+                .and_then(|hook| hook.subtitle_url())
+                .map(str::to_string);
+            if let Some(subtitle_url) = subtitle_url {
+                match download_subtitle_vtt(ctx, &subtitle_url, &outcome.path).await {
+                    Ok(Some(_)) => log::info!("[media_download] source3 subtitle saved"),
+                    Ok(None) => {}
+                    Err(error) => {
+                        log::warn!("[media_download] source3 subtitle skipped: {error}")
+                    }
+                }
+            }
+            Ok(outcome)
+        }
+        Err(error) => Err(error),
+    };
+    if let Some(hook) = recovery.as_ref() {
+        ops.close(hook.kind, hook.session_url());
+    } else {
+        ops.close(session_kind(&session), session_url(&session));
+    }
+    result
 }
 
 fn resolve_source3_dest_base(
@@ -424,7 +536,6 @@ async fn execute_media(
                 let _ = channel_for_progress.send(event);
             });
 
-        let session = open_session(app, &source).await?;
         let mut ctx = DownloadCtx::new(
             download_id.clone(),
             base_path,
@@ -433,65 +544,8 @@ async fn execute_media(
             client,
             on_progress,
         );
-        let mut recovery = match &session {
-            OpenSession::Hhpanda { url, resolved } if resolved.engine != "parts" => {
-                Some(SessionRecovery {
-                    app,
-                    source: &source,
-                    kind: SessionKind::Hhpanda,
-                    url: url.clone(),
-                    subtitle_url: None,
-                })
-            }
-            OpenSession::Stp { url, resolved } if resolved.engine == "kp" => Some(SessionRecovery {
-                app,
-                source: &source,
-                kind: SessionKind::Stp,
-                url: url.clone(),
-                subtitle_url: None,
-            }),
-            OpenSession::Source3 { url, subtitle_url } => Some(SessionRecovery {
-                app,
-                source: &source,
-                kind: SessionKind::Source3,
-                url: url.clone(),
-                subtitle_url: subtitle_url.clone(),
-            }),
-            _ => None,
-        };
-        let result = run_engine(
-            &mut ctx,
-            &session,
-            recovery
-                .as_mut()
-                .map(|hook| hook as &mut dyn HlsRecovery),
-        )
-        .await;
-        let result = match result {
-            Ok(outcome) => {
-                let subtitle_url = recovery
-                    .as_ref()
-                    .and_then(|hook| hook.subtitle_url())
-                    .map(str::to_string);
-                if let Some(subtitle_url) = subtitle_url {
-                    match download_subtitle_vtt(&mut ctx, &subtitle_url, &outcome.path).await {
-                        Ok(Some(_)) => log::info!("[media_download] source3 subtitle saved"),
-                        Ok(None) => {}
-                        Err(error) => {
-                            log::warn!("[media_download] source3 subtitle skipped: {error}")
-                        }
-                    }
-                }
-                Ok(outcome)
-            }
-            Err(error) => Err(error),
-        };
-        if let Some(hook) = recovery.as_ref() {
-            close_session_by_kind(app, hook.kind, hook.session_url());
-        } else {
-            close_session(app, &session);
-        }
-        result
+        let ops = TauriSessionOps { app };
+        run_download_flow(&ops, &source, &mut ctx).await
     }
     .await;
 
@@ -586,4 +640,206 @@ pub async fn video_source_3_download_media(
         log_command_failure("video-source-3", speed, &error);
         error.to_wire()
     })
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    static TEMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let n = TEMP_COUNTER.fetch_add(1, Ordering::SeqCst);
+            let dir = std::env::temp_dir().join(format!(
+                "drplay-lifecycle-test-{}-{}",
+                std::process::id(),
+                n
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("create temp dir");
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn spawn_http_mock<F>(handler: F) -> (u16, Arc<Mutex<Vec<String>>>)
+    where
+        F: Fn(&str) -> (u16, Vec<u8>) + Send + Sync + 'static,
+    {
+        let server = tiny_http::Server::http("127.0.0.1:0").expect("mock bind");
+        let port = server
+            .server_addr()
+            .to_ip()
+            .expect("mock addr")
+            .port();
+        let hits = Arc::new(Mutex::new(Vec::new()));
+        let thread_hits = Arc::clone(&hits);
+        let handler = Arc::new(handler);
+        std::thread::spawn(move || {
+            for request in server.incoming_requests() {
+                let path = request.url().to_string();
+                thread_hits.lock().unwrap().push(path.clone());
+                let (status, body) = handler(&path);
+                let response =
+                    tiny_http::Response::from_data(body).with_status_code(status);
+                let _ = request.respond(response);
+            }
+        });
+        (port, hits)
+    }
+
+    struct FakeOps {
+        sessions: Mutex<VecDeque<OpenSession>>,
+        events: Arc<Mutex<Vec<String>>>,
+        hits: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl SessionOps for FakeOps {
+        fn open<'a>(
+            &'a self,
+            _source: &'a MediaSource,
+        ) -> Pin<Box<dyn Future<Output = Result<OpenSession, MediaDownloadError>> + Send + 'a>>
+        {
+            Box::pin(async move {
+                let next = self
+                    .sessions
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .ok_or_else(|| MediaDownloadError::media_unavailable("no fake session"))?;
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push(format!("open:{}", session_url(&next)));
+                Ok(next)
+            })
+        }
+
+        fn close(&self, kind: SessionKind, url: &str) {
+            let hits = self.hits.lock().unwrap().len();
+            self.events
+                .lock()
+                .unwrap()
+                .push(format!("close:{kind:?}:{url}:hits={hits}"));
+        }
+    }
+
+    #[tokio::test]
+    async fn source3_flow_recovers_closes_each_session_and_fetches_subtitle_after_video() {
+        let playlist = "#EXTM3U\n#EXTINF:2.0,\nseg/0\n#EXTINF:2.0,\nseg/1\n#EXT-X-ENDLIST\n";
+        let vtt = "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nhello\n".as_bytes().to_vec();
+        let vtt_handler = vtt.clone();
+        let (port, hits) = spawn_http_mock(move |path| match path {
+            "/old/entry.m3u8" | "/new/entry.m3u8" => {
+                (200, playlist.as_bytes().to_vec())
+            }
+            "/old/seg/0" => (200, b"AAA".to_vec()),
+            "/old/seg/1" => (404, b"expired".to_vec()),
+            "/new/seg/0" => (200, b"SHOULD-NOT-REFETCH".to_vec()),
+            "/new/seg/1" => (200, b"BBB".to_vec()),
+            "/subtitle.vtt" => (200, vtt_handler.clone()),
+            _ => (404, b"missing".to_vec()),
+        });
+
+        let dir = TempDir::new();
+        let download_id = format!("lifecycle-{}", std::process::id());
+        let control = crate::file_download::try_register(&download_id).expect("register");
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let base = format!("http://127.0.0.1:{port}");
+        let ops = FakeOps {
+            sessions: Mutex::new(VecDeque::from([
+                OpenSession::Source3 {
+                    url: format!("{base}/old/entry.m3u8"),
+                    subtitle_url: Some(format!("{base}/subtitle.vtt")),
+                },
+                OpenSession::Source3 {
+                    url: format!("{base}/new/entry.m3u8"),
+                    subtitle_url: Some(format!("{base}/subtitle.vtt")),
+                },
+            ])),
+            events: Arc::clone(&events),
+            hits: Arc::clone(&hits),
+        };
+        let source = MediaSource::Source3 {
+            episode_id: "ve3_1234567890abcdef12345678".to_string(),
+            show_title: None,
+        };
+        let throttle =
+            super::super::throttle::MediaThrottle::new(
+                DownloadSpeed::Fast,
+                super::super::throttle::tokio_sleep_fn(),
+            );
+        let client = super::super::engine::media_http_client().expect("client");
+        let mut ctx = DownloadCtx::new(
+            download_id.clone(),
+            dir.0.join("Episode"),
+            control,
+            throttle,
+            client,
+            Box::new(|_| {}),
+        );
+
+        let outcome = run_download_flow(&ops, &source, &mut ctx)
+            .await
+            .expect("flow succeeds after recovery");
+
+        assert_eq!(outcome.path, dir.0.join("Episode.ts"));
+        assert_eq!(std::fs::read(&outcome.path).unwrap(), b"AAABBB");
+        assert_eq!(std::fs::read(dir.0.join("Episode.vtt")).unwrap(), vtt);
+
+        let events = events.lock().unwrap().clone();
+        assert_eq!(events.len(), 4, "open, close old, open new, close new: {events:?}");
+        assert!(events[0].starts_with("open:") && events[0].ends_with("/old/entry.m3u8"));
+        assert!(events[1].starts_with("close:Source3:") && events[1].contains("/old/entry.m3u8"));
+        assert!(events[2].starts_with("open:") && events[2].ends_with("/new/entry.m3u8"));
+        assert!(events[3].starts_with("close:Source3:") && events[3].contains("/new/entry.m3u8"));
+
+        let hits = hits.lock().unwrap().clone();
+        let final_hits: usize = events[3]
+            .rsplit("hits=")
+            .next()
+            .and_then(|value| value.parse().ok())
+            .expect("final close hit count");
+        assert_eq!(
+            final_hits,
+            hits.len(),
+            "final close must happen after the subtitle fetch: {hits:?}"
+        );
+        let subtitle_pos = hits
+            .iter()
+            .position(|path| path == "/subtitle.vtt")
+            .expect("subtitle fetched");
+        assert!(
+            hits[..subtitle_pos]
+                .iter()
+                .any(|path| path == "/new/seg/1"),
+            "video segment must finish before subtitle fetch: {hits:?}"
+        );
+        assert_eq!(
+            hits.iter().filter(|path| path.as_str() == "/new/seg/0").count(),
+            0,
+            "recovery must resume at the failed segment, not restart: {hits:?}"
+        );
+        assert_eq!(
+            hits.iter().filter(|path| path.as_str() == "/old/seg/1").count(),
+            1
+        );
+        assert_eq!(
+            hits.iter().filter(|path| path.as_str() == "/new/seg/1").count(),
+            1
+        );
+
+        crate::file_download::unregister(&download_id);
+    }
 }

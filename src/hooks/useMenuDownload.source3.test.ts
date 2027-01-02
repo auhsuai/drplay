@@ -224,6 +224,47 @@ describe("useMenuDownload Rophim (source3) download flow", () => {
     expect(request.episodeId).toBe(EPISODE_ID);
   });
 
+  it("uses canonical epKey for the episode label even when track.title differs", async () => {
+    const { result } = renderHook(() => useMenuDownload(t));
+    const track = source3Track({
+      title: "Tập 11 - Bản Vietsub",
+      originalName: "Tập 11 - Bản Vietsub.mp4",
+      showTitle: "Đấu La Đại Lục",
+    });
+    clickDownload(result, track);
+
+    expect(result.current.downloadFileName).toBe(
+      "Tập 11 - Đấu La Đại Lục - Rophim",
+    );
+    await act(async () => {
+      await result.current.executeDownload();
+    });
+    const { request } = mediaStartCall("video_source_3_download_media");
+    expect(request.episodeId).toBe(EPISODE_ID);
+    expect(request.destPath).toBe("");
+  });
+
+  it("falls back to track.title when epKey is missing", () => {
+    const { result } = renderHook(() => useMenuDownload(t));
+    const track = source3Track({
+      title: "Tập 12",
+      originalName: "Tập 12.mp4",
+      showTitle: "Đấu La Đại Lục",
+      source3: {
+        showId: SHOW_ID,
+        episodeId: EPISODE_ID,
+        epKey: "",
+        serverKey: "kk:vietsub",
+        serverLabel: "KK - Vietsub",
+      },
+    });
+    clickDownload(result, track);
+
+    expect(result.current.downloadFileName).toBe(
+      "Tập 12 - Đấu La Đại Lục - Rophim",
+    );
+  });
+
   it("falls back to epKey for the episode label when title is empty", async () => {
     const { result } = renderHook(() => useMenuDownload(t));
     const track = source3Track({

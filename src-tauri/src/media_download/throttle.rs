@@ -98,12 +98,11 @@ impl MediaThrottle {
     }
 
     pub(crate) fn with_clock(speed: DownloadSpeed, sleep: SleepFn, now: NowFn) -> Self {
-        let started = now();
         Self {
             speed,
             sleep,
             now,
-            window_started: Some(started),
+            window_started: None,
             window_content: Duration::ZERO,
             pace_level: 0,
         }
@@ -130,32 +129,36 @@ impl MediaThrottle {
 
     /// Records one downloaded segment/chunk. `content` is the EXTINF duration
     /// when known; otherwise the chunk bytes are converted with the fallback
-    /// bitrate. When the 60s window is full, rests for the remaining cycle time
-    /// (if positive) before opening the next window.
-    pub(crate) async fn after_content(&mut self, content: Option<Duration>, bytes: u64) {
+    /// bitrate. The first window starts lazily at the first content record, so
+    /// slow resolve/open_session work before the transfer is not counted.
+    /// Returns the jittered rest for a completed 60s window (zero otherwise);
+    /// the caller sleeps cancel/pause-aware.
+    pub(crate) fn after_content(&mut self, content: Option<Duration>, bytes: u64) -> Duration {
         if self.speed == DownloadSpeed::Fast && self.pace_level == 0 {
-            return;
+            return Duration::ZERO;
         }
         let content = content
             .filter(|duration| !duration.is_zero())
             .unwrap_or_else(|| fallback_content_duration(bytes));
         if content.is_zero() {
-            return;
+            return Duration::ZERO;
         }
         let now = (self.now)();
         let started = *self.window_started.get_or_insert(now);
         self.window_content = self.window_content.saturating_add(content);
         if self.window_content < CONTENT_WINDOW {
-            return;
+            return Duration::ZERO;
         }
         let elapsed = now.saturating_duration_since(started);
         let rest = cycle_rest(self.speed, elapsed, self.pace_level);
-        if !rest.is_zero() {
-            let jittered = apply_jitter(rest, sample_jitter_factor());
-            self.sleep(jittered).await;
-        }
-        self.window_started = Some((self.now)());
+        let jittered = if rest.is_zero() {
+            Duration::ZERO
+        } else {
+            apply_jitter(rest, sample_jitter_factor())
+        };
+        self.window_started = None;
         self.window_content = Duration::ZERO;
+        jittered
     }
 }
 
@@ -236,70 +239,80 @@ mod speed_pacing_tests {
         )
     }
 
-    #[tokio::test]
-    async fn medium_sleeps_after_sixty_seconds_of_content_with_jitter() {
-        let (mut throttle, recorded, _clock) = fake_clock_throttle(DownloadSpeed::Medium);
+    #[test]
+    fn medium_rests_after_sixty_seconds_of_content_with_jitter() {
+        let (mut throttle, _recorded, _clock) = fake_clock_throttle(DownloadSpeed::Medium);
         for _ in 0..14 {
-            throttle
-                .after_content(Some(Duration::from_secs(4)), 0)
-                .await;
+            assert_eq!(
+                throttle.after_content(Some(Duration::from_secs(4)), 0),
+                Duration::ZERO
+            );
         }
-        assert!(recorded.lock().unwrap().is_empty(), "window not full yet");
-        throttle
-            .after_content(Some(Duration::from_secs(4)), 0)
-            .await;
-        let sleeps = recorded.lock().unwrap().clone();
-        assert_eq!(sleeps.len(), 1);
-        assert!(sleeps[0] >= Duration::from_millis(4_250));
-        assert!(sleeps[0] <= Duration::from_millis(5_750));
+        let rest = throttle.after_content(Some(Duration::from_secs(4)), 0);
+        assert!(rest >= Duration::from_millis(4_250), "{rest:?}");
+        assert!(rest <= Duration::from_millis(5_750), "{rest:?}");
     }
 
-    #[tokio::test]
-    async fn slow_is_slower_than_medium_and_fast_never_sleeps() {
-        let (mut slow, slow_recorded, _clock) = fake_clock_throttle(DownloadSpeed::Slow);
-        slow.after_content(Some(Duration::from_secs(60)), 0).await;
-        let slow_sleep = slow_recorded.lock().unwrap()[0];
-        assert!(slow_sleep >= Duration::from_millis(6_375));
-        assert!(slow_sleep <= Duration::from_millis(8_625));
+    #[test]
+    fn slow_is_slower_than_medium_and_fast_never_sleeps() {
+        let (mut slow, _recorded, _clock) = fake_clock_throttle(DownloadSpeed::Slow);
+        let slow_rest = slow.after_content(Some(Duration::from_secs(60)), 0);
+        assert!(slow_rest >= Duration::from_millis(6_375), "{slow_rest:?}");
+        assert!(slow_rest <= Duration::from_millis(8_625), "{slow_rest:?}");
 
-        let (mut fast, fast_recorded, _clock) = fake_clock_throttle(DownloadSpeed::Fast);
-        fast.after_content(Some(Duration::from_secs(600)), 0).await;
-        assert!(fast_recorded.lock().unwrap().is_empty());
+        let (mut fast, _recorded, _clock) = fake_clock_throttle(DownloadSpeed::Fast);
+        assert_eq!(
+            fast.after_content(Some(Duration::from_secs(600)), 0),
+            Duration::ZERO
+        );
     }
 
-    #[tokio::test]
-    async fn no_sleep_when_transfer_was_already_slower_than_target() {
-        let (mut throttle, recorded, clock) = fake_clock_throttle(DownloadSpeed::Medium);
+    #[test]
+    fn no_rest_when_transfer_was_already_slower_than_target() {
+        let (mut throttle, _recorded, clock) = fake_clock_throttle(DownloadSpeed::Medium);
+        assert_eq!(
+            throttle.after_content(Some(Duration::from_secs(30)), 0),
+            Duration::ZERO
+        );
         *clock.lock().unwrap() += Duration::from_secs(10);
-        throttle
-            .after_content(Some(Duration::from_secs(60)), 0)
-            .await;
-        assert!(recorded.lock().unwrap().is_empty());
+        assert_eq!(
+            throttle.after_content(Some(Duration::from_secs(30)), 0),
+            Duration::ZERO
+        );
     }
 
-    #[tokio::test]
-    async fn bytes_fallback_paces_when_content_duration_is_unknown() {
-        let (mut throttle, recorded, _clock) = fake_clock_throttle(DownloadSpeed::Medium);
-        // 15 MB at the 500 KB/s fallback rate == 30s; 30 MB == 60s.
+    #[test]
+    fn bytes_fallback_paces_when_content_duration_is_unknown() {
+        let (mut throttle, _recorded, _clock) = fake_clock_throttle(DownloadSpeed::Medium);
+        // 30 MB at the 500 KB/s fallback rate == 60s content.
         let bytes = (FALLBACK_CONTENT_BYTES_PER_SEC as u64) * 60;
-        throttle.after_content(None, bytes).await;
-        assert_eq!(recorded.lock().unwrap().len(), 1);
+        let rest = throttle.after_content(None, bytes);
+        assert!(rest >= Duration::from_millis(4_250), "{rest:?}");
+        assert!(rest <= Duration::from_millis(5_750), "{rest:?}");
     }
 
-    #[tokio::test]
-    async fn rate_limit_reduce_pace_lengthens_the_cycle() {
-        let (mut throttle, recorded, _clock) = fake_clock_throttle(DownloadSpeed::Medium);
+    #[test]
+    fn rate_limit_reduce_pace_lengthens_the_cycle() {
+        let (mut throttle, _recorded, _clock) = fake_clock_throttle(DownloadSpeed::Medium);
         throttle.reduce_pace();
         assert_eq!(throttle.pace_level(), 1);
         assert_eq!(
             target_cycle(DownloadSpeed::Medium, throttle.pace_level()),
             Some(Duration::from_millis(7_500))
         );
-        throttle
-            .after_content(Some(Duration::from_secs(60)), 0)
-            .await;
-        let sleep = recorded.lock().unwrap()[0];
-        assert!(sleep >= Duration::from_millis(6_375));
-        assert!(sleep <= Duration::from_millis(8_625));
+        let rest = throttle.after_content(Some(Duration::from_secs(60)), 0);
+        assert!(rest >= Duration::from_millis(6_375), "{rest:?}");
+        assert!(rest <= Duration::from_millis(8_625), "{rest:?}");
+    }
+
+    #[test]
+    fn first_window_starts_at_first_content_not_at_throttle_creation() {
+        let (mut throttle, _recorded, clock) = fake_clock_throttle(DownloadSpeed::Medium);
+        // open_session/resolve spent 8s before the first content arrived; the
+        // first 60s window must still get its full Medium rest (5s +/- jitter).
+        *clock.lock().unwrap() += Duration::from_secs(8);
+        let rest = throttle.after_content(Some(Duration::from_secs(60)), 0);
+        assert!(rest >= Duration::from_millis(4_250), "{rest:?}");
+        assert!(rest <= Duration::from_millis(5_750), "{rest:?}");
     }
 }

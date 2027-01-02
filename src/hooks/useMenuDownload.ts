@@ -95,11 +95,12 @@ function webVideoDownloadName(track: Track, t: TFunction): string {
 // `Tập N - Tên phim - Rophim`; the backend still owns the final file name
 // (destPath stays empty unless the user edits the dialog field).
 function source3DownloadName(track: Track): string {
+  // Backend canonical order: episode_key (`Tập N`) first, then the episode
+  // label (`track.title`) only when epKey is unavailable.
   const title = track.title.trim();
   const epKey =
     typeof track.source3?.epKey === "string" ? track.source3.epKey.trim() : "";
-  const rawEp = epKey.startsWith("tap-") ? epKey.slice(4) : epKey;
-  const episode = title !== "" ? title : rawEp !== "" ? `Tập ${rawEp}` : "";
+  const episode = epKey !== "" ? `Tập ${epKey}` : title;
   const showTitle =
     typeof track.showTitle === "string" ? track.showTitle.trim() : "";
   return [episode, showTitle, SOURCE3_ROOT_NAME]

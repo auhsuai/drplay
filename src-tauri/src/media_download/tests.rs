@@ -1011,10 +1011,9 @@ async fn rate_limit_429_respects_retry_after_and_retries_bounded() {
     assert_eq!(std::fs::read(&outcome.path).unwrap(), b"AAA");
     assert_eq!(entry_hits.load(Ordering::SeqCst), 2);
     let sleeps = sleep_durations(&recorded);
-    assert!(
-        sleeps.iter().any(|d| *d >= Duration::from_secs(3)),
-        "Retry-After must be honored: {sleeps:?}"
-    );
+    let total: Duration = sleeps.iter().copied().sum();
+    assert!(total >= Duration::from_secs(3), "Retry-After: {sleeps:?}");
+    assert!(sleeps.iter().all(|d| *d <= Duration::from_millis(250)));
     file_download::unregister(&id);
 
     let always_429 = MockServer::start(route_handler(vec![(
@@ -1043,8 +1042,9 @@ async fn rate_limit_429_respects_retry_after_and_retries_bounded() {
         "bounded retries"
     );
     let sleeps = sleep_durations(&recorded);
-    assert_eq!(sleeps.len(), MAX_RATE_LIMIT_RETRIES);
-    assert!(sleeps.iter().all(|d| *d >= Duration::from_secs(1)));
+    let total: Duration = sleeps.iter().copied().sum();
+    assert!(total >= Duration::from_secs(MAX_RATE_LIMIT_RETRIES as u64));
+    assert!(sleeps.iter().all(|d| *d <= Duration::from_millis(250)));
     assert!(temp_files_left(&fail_dir).is_empty());
     file_download::unregister(&id);
 }
@@ -1095,6 +1095,137 @@ async fn http_403_re_resolves_exactly_once_then_stops() {
     file_download::unregister(&id);
 }
 
+fn cancel_on_first_sleep(
+    control: Arc<DownloadControl>,
+    recorded: Arc<Mutex<Vec<Duration>>>,
+) -> SleepFn {
+    Arc::new(move |duration| {
+        recorded
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(duration);
+        control.cancelled.store(true, Ordering::SeqCst);
+        Box::pin(async {})
+    })
+}
+
+#[tokio::test]
+async fn rate_limit_429_wait_is_cancelable_in_short_ticks() {
+    let dir = TestDir::new();
+    let server = MockServer::start(route_handler(vec![(
+        "/entry.m3u8",
+        MockReply::status(429, "slow down").header("Retry-After", "120"),
+    )]));
+    let (id, control) = fresh_control("hls-429-cancel");
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let sleep = cancel_on_first_sleep(Arc::clone(&control), Arc::clone(&recorded));
+    let mut ctx = make_ctx(
+        &dir,
+        id.clone(),
+        control,
+        DownloadSpeed::Fast,
+        sleep,
+        Arc::new(Mutex::new(Vec::new())),
+    );
+    let error = download_hls(&mut ctx, &server.url("/entry.m3u8"))
+        .await
+        .expect_err("cancel during Retry-After wait");
+    assert_eq!(error.code, "cancelled");
+    let sleeps = sleep_durations(&recorded);
+    assert_eq!(sleeps.len(), 1, "stops after the first short tick");
+    assert!(
+        sleeps[0] <= Duration::from_millis(250),
+        "wait must tick <=250ms, not sleep 120s at once: {sleeps:?}"
+    );
+    file_download::unregister(&id);
+}
+
+#[tokio::test]
+async fn hls_pacing_rest_is_cancelable_and_pause_aware() {
+    let playlist = "#EXTM3U\n#EXTINF:60.0,\n/seg/0\n#EXT-X-ENDLIST\n";
+
+    // Cancel during the pacing rest: stops quickly, cleans the part file.
+    let dir = TestDir::new();
+    let server = MockServer::start(route_handler(vec![
+        ("/entry.m3u8", MockReply::ok(playlist)),
+        ("/seg/0", MockReply::ok(b"AAA".to_vec())),
+    ]));
+    let (id, control) = fresh_control("hls-pace-cancel");
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let sleep = cancel_on_first_sleep(Arc::clone(&control), Arc::clone(&recorded));
+    let mut ctx = make_ctx(
+        &dir,
+        id.clone(),
+        control,
+        DownloadSpeed::Medium,
+        sleep,
+        Arc::new(Mutex::new(Vec::new())),
+    );
+    let error = download_hls(&mut ctx, &server.url("/entry.m3u8"))
+        .await
+        .expect_err("cancel during pacing rest");
+    assert_eq!(error.code, "cancelled");
+    let sleeps = sleep_durations(&recorded);
+    assert_eq!(sleeps.len(), 1, "stops after first tick");
+    assert!(sleeps[0] <= Duration::from_millis(250), "{sleeps:?}");
+    assert!(temp_files_left(&dir).is_empty());
+    file_download::unregister(&id);
+
+    // Pause during the pacing rest: no further ticks while paused; resume
+    // finishes the remaining rest and publishes the file.
+    let pause_dir = TestDir::new();
+    let pause_server = MockServer::start(route_handler(vec![
+        ("/entry.m3u8", MockReply::ok(playlist)),
+        ("/seg/0", MockReply::ok(b"AAA".to_vec())),
+    ]));
+    let (id, control) = fresh_control("hls-pace-pause");
+    let pause_control = Arc::clone(&control);
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let recorded_sink = Arc::clone(&recorded);
+    let first_tick = Arc::new(AtomicBool::new(true));
+    let first_tick_sink = Arc::clone(&first_tick);
+    let sleep: SleepFn = Arc::new(move |duration| {
+        recorded_sink
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(duration);
+        if first_tick_sink.swap(false, Ordering::SeqCst) {
+            pause_control.paused.store(true, Ordering::SeqCst);
+        }
+        Box::pin(async {})
+    });
+    let mut ctx = make_ctx(
+        &pause_dir,
+        id.clone(),
+        control,
+        DownloadSpeed::Medium,
+        sleep,
+        Arc::new(Mutex::new(Vec::new())),
+    );
+    let url = pause_server.url("/entry.m3u8");
+    let task = tokio::spawn(async move { download_hls(&mut ctx, &url).await });
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(!task.is_finished(), "must stay paused during pacing rest");
+    assert_eq!(
+        sleep_durations(&recorded).len(),
+        1,
+        "no further pacing ticks while paused"
+    );
+    assert!(file_download::signal_download(&id, DownloadAction::Resume));
+    let outcome = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("resume finishes pacing rest")
+        .expect("task join")
+        .expect("download succeeds");
+    assert_eq!(std::fs::read(&outcome.path).unwrap(), b"AAA");
+    let sleeps = sleep_durations(&recorded);
+    let total: Duration = sleeps.iter().copied().sum();
+    assert!(total >= Duration::from_millis(4_250), "{sleeps:?}");
+    assert!(total <= Duration::from_millis(5_750), "{sleeps:?}");
+    assert!(sleeps.iter().all(|d| *d <= Duration::from_millis(250)));
+    file_download::unregister(&id);
+}
+
 #[tokio::test]
 async fn download_hls_paces_slow_and_medium_by_content_window_and_fast_never_sleeps() {
     let playlist = "#EXTM3U\n#EXTINF:60.0,\n/seg/0\n#EXT-X-ENDLIST\n";
@@ -1121,15 +1252,17 @@ async fn download_hls_paces_slow_and_medium_by_content_window_and_fast_never_sle
             .await
             .expect("download");
         let sleeps = sleep_durations(&recorded);
-        assert_eq!(sleeps.len(), 1, "one 60s content window => one rest");
+        assert!(!sleeps.is_empty(), "one 60s content window => rest ticks");
+        let total: Duration = sleeps.iter().copied().sum();
         assert!(
-            sleeps[0] >= Duration::from_millis(min_ms),
+            total >= Duration::from_millis(min_ms),
             "{speed:?} {sleeps:?}"
         );
         assert!(
-            sleeps[0] <= Duration::from_millis(max_ms),
+            total <= Duration::from_millis(max_ms),
             "{speed:?} {sleeps:?}"
         );
+        assert!(sleeps.iter().all(|d| *d <= Duration::from_millis(250)));
         file_download::unregister(&id);
     }
 
@@ -1787,4 +1920,320 @@ async fn download_hls_over_source3_relay_produces_monotonic_ts_across_discontinu
         assert_eq!(pair[1] - pair[0], 4 * SEC, "4s EXTINF boundary");
     }
     file_download::unregister(&id);
+}
+
+fn tool_runs(program: &str, version_arg: &str) -> bool {
+    std::process::Command::new(program)
+        .arg(version_arg)
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
+}
+
+fn run_checked_tool(label: &str, command: &mut std::process::Command) -> String {
+    let output = command
+        .output()
+        .unwrap_or_else(|error| panic!("{label}: spawn failed: {error}"));
+    assert!(
+        output.status.success(),
+        "{label} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// Real-media verification for `.ts` files concatenated across an
+/// `#EXT-X-DISCONTINUITY` boundary (ffmpeg -> relay normalization ->
+/// download_hls -> ffprobe/mpv play + seek). Ignored by default because it
+/// needs ffmpeg/ffprobe and mpv on the machine; run with:
+/// `cargo test --manifest-path src-tauri/Cargo.toml --lib discontinuity_ts_real_ffmpeg_mpv_playback_and_seek -- --ignored --nocapture`
+#[tokio::test]
+#[ignore = "requires ffmpeg/ffprobe/mpv; run with --ignored --nocapture"]
+async fn discontinuity_ts_real_ffmpeg_mpv_playback_and_seek() {
+    let ffmpeg = std::env::var("DRPLAY_FFMPEG_BIN").unwrap_or_else(|_| "ffmpeg".to_string());
+    let ffprobe =
+        std::env::var("DRPLAY_FFPROBE_BIN").unwrap_or_else(|_| "ffprobe".to_string());
+    let bundled_mpv = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("bin")
+        .join("mpv-x86_64-pc-windows-msvc.exe");
+    let mpv_candidates = [
+        std::env::var("DRPLAY_MPV_BIN").unwrap_or_default(),
+        bundled_mpv.to_string_lossy().into_owned(),
+        "mpv".to_string(),
+    ];
+    let mpv = mpv_candidates
+        .into_iter()
+        .find(|candidate| !candidate.trim().is_empty() && tool_runs(candidate, "--version"));
+    let (true, true, Some(mpv)) = (
+        tool_runs(&ffmpeg, "-version"),
+        tool_runs(&ffprobe, "-version"),
+        mpv,
+    ) else {
+        eprintln!(
+            "SKIP discontinuity_ts_real_ffmpeg_mpv_playback_and_seek: missing ffmpeg/ffprobe/mpv (ffmpeg={ffmpeg}, ffprobe={ffprobe}, bundled_mpv_exists={})",
+            bundled_mpv.exists()
+        );
+        return;
+    };
+
+    let work = TestDir::new();
+    let seg0_path = work.file("seg0.ts");
+    let seg1_path = work.file("seg1.ts");
+    run_checked_tool(
+        "ffmpeg seg0",
+        std::process::Command::new(&ffmpeg).args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=320x240:rate=25:duration=4",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=4",
+            "-output_ts_offset",
+            "10",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-f",
+            "mpegts",
+        ])
+        .arg(&seg0_path),
+    );
+    run_checked_tool(
+        "ffmpeg seg1",
+        std::process::Command::new(&ffmpeg).args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x240:rate=25:duration=4",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=660:duration=4",
+            "-output_ts_offset",
+            "0",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-f",
+            "mpegts",
+        ])
+        .arg(&seg1_path),
+    );
+    let seg0 = std::fs::read(&seg0_path).expect("read seg0");
+    let seg1 = std::fs::read(&seg1_path).expect("read seg1");
+    let expected_len = seg0.len() + seg1.len();
+    assert!(expected_len > 100_000, "ffmpeg segments unexpectedly small");
+    let playlist = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:4.0,\nseg0.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:4.0,\nseg1.ts\n#EXT-X-ENDLIST\n";
+    let upstream = MockServer::start(Arc::new(move |req| match req.path.as_str() {
+        "/kk/disc/master.m3u8" => MockReply::ok(playlist.as_bytes().to_vec())
+            .header("Content-Type", "application/vnd.apple.mpegurl"),
+        "/kk/disc/seg0.ts" => MockReply::ok(seg0.clone()),
+        "/kk/disc/seg1.ts" => MockReply::ok(seg1.clone()),
+        _ => MockReply::status(404, "missing"),
+    }));
+    let hub = Source3StreamHub::with_test_options(
+        Duration::from_secs(30),
+        4,
+        2,
+        10_000_000,
+        16_000_000,
+    )
+    .expect("hub");
+    let record = Source3EpisodeRecord {
+        show_id: "vs3_0123456789abcdef01234567".to_string(),
+        show_slug: "disc-real-probe".to_string(),
+        source_kind: "kk".to_string(),
+        server_key: "kk:vietsub".to_string(),
+        server_label: "KK - Vietsub".to_string(),
+        episode_key: "1".to_string(),
+        episode_slug: "tap-1".to_string(),
+        episode_label: "Tập 1".to_string(),
+        media_kind: "hls".to_string(),
+        m3u8_url: Some(upstream.url("/kk/disc/master.m3u8")),
+        embed_url: None,
+        subtitle_url: None,
+    };
+    let handle = hub
+        .open_stream(&record, 0, "disc-real-probe")
+        .await
+        .expect("open relay session");
+    let sink: ErrorSink = Arc::new(|_, _| {});
+    let proxy_port = spawn_proxy_with_source3_and_retry(
+        sink,
+        "http://127.0.0.1:9".to_string(),
+        Arc::new(TestProxyTokens),
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+        "disc-real-probe".to_string(),
+        Arc::clone(&hub),
+        RetryPolicy::default(),
+    )
+    .expect("proxy");
+    let entry_url = handle
+        .url
+        .replace("http://127.0.0.1:0", &format!("http://127.0.0.1:{proxy_port}"));
+    let (id, control) = fresh_control("hls-disc-real");
+    let (sleep, _) = recording_sleep();
+    let mut ctx = make_ctx(
+        &work,
+        id.clone(),
+        control,
+        DownloadSpeed::Fast,
+        sleep,
+        Arc::new(Mutex::new(Vec::new())),
+    );
+    let outcome = download_hls(&mut ctx, &entry_url)
+        .await
+        .expect("download real discontinuity playlist");
+    file_download::unregister(&id);
+    assert_eq!(std::fs::read(&outcome.path).unwrap().len(), expected_len);
+
+    // ffprobe: container, streams, duration, monotonic continuous PTS.
+    let duration_text = run_checked_tool(
+        "ffprobe duration",
+        std::process::Command::new(&ffprobe)
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=nw=1:nk=1",
+            ])
+            .arg(&outcome.path),
+    );
+    let duration: f64 = duration_text.trim().parse().expect("parse duration");
+    assert!(
+        (7.5..=8.6).contains(&duration),
+        "unexpected duration {duration}"
+    );
+    let format_text = run_checked_tool(
+        "ffprobe format",
+        std::process::Command::new(&ffprobe)
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "format=format_name,start_time",
+                "-of",
+                "default=nw=1",
+            ])
+            .arg(&outcome.path),
+    );
+    assert!(format_text.contains("format_name=mpegts"), "{format_text}");
+    assert!(format_text.contains("start_time=0.000000"), "{format_text}");
+    let streams_text = run_checked_tool(
+        "ffprobe streams",
+        std::process::Command::new(&ffprobe)
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_name,codec_type",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(&outcome.path),
+    );
+    assert!(streams_text.contains("h264,video"), "{streams_text}");
+    assert!(streams_text.contains("aac,audio"), "{streams_text}");
+    let frames_text = run_checked_tool(
+        "ffprobe frames",
+        std::process::Command::new(&ffprobe)
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "frame=pts_time",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(&outcome.path),
+    );
+    let pts: Vec<f64> = frames_text
+        .lines()
+        .filter_map(|line| {
+            let raw = line.trim().trim_end_matches(',').trim();
+            (!raw.is_empty()).then(|| raw.parse::<f64>().ok()).flatten()
+        })
+        .collect();
+    assert!(pts.len() >= 150, "expected real decoded frames, got {}", pts.len());
+    for pair in pts.windows(2) {
+        assert!(
+            pair[1] > pair[0] && pair[1] - pair[0] < 0.2,
+            "PTS must stay continuous across 4s discontinuity: {} -> {}",
+            pair[0],
+            pair[1]
+        );
+    }
+    assert!(pts.first().copied().unwrap_or(1.0) < 0.2);
+    assert!(pts.last().copied().unwrap_or(0.0) > 7.5);
+    let across_boundary = pts
+        .iter()
+        .filter(|pts| **pts >= 3.8 && **pts <= 4.3)
+        .count();
+    assert!(across_boundary >= 4, "frames around 4s boundary: {across_boundary}");
+
+    // mpv: play and seek across the discontinuity boundary.
+    let play = std::process::Command::new(&mpv)
+        .args([
+            "--no-config",
+            "--vo=null",
+            "--ao=null",
+            "--frames=50",
+            "--msg-level=all=warn",
+        ])
+        .arg(&outcome.path)
+        .output()
+        .expect("mpv play spawn");
+    assert!(
+        play.status.success(),
+        "mpv play failed: {}",
+        String::from_utf8_lossy(&play.stderr)
+    );
+    let seek = std::process::Command::new(&mpv)
+        .args([
+            "--no-config",
+            "--vo=null",
+            "--ao=null",
+            "--start=5.5",
+            "--frames=10",
+            "--msg-level=all=warn",
+        ])
+        .arg(&outcome.path)
+        .output()
+        .expect("mpv seek spawn");
+    assert!(
+        seek.status.success(),
+        "mpv seek failed: {}",
+        String::from_utf8_lossy(&seek.stderr)
+    );
+    println!(
+        "REAL_TS_OK path={} bytes={} duration={duration:.3} frames={} boundary_frames={across_boundary} mpv_play=0 mpv_seek=0",
+        outcome.path.display(),
+        std::fs::metadata(&outcome.path).unwrap().len(),
+        pts.len()
+    );
 }
