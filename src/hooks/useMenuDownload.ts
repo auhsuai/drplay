@@ -35,7 +35,7 @@ import type { TFunction } from "i18next";
 import { isHhpandaTrack } from "../utils/hhpandaRoot";
 import { isHhpandaGateEnabled } from "../utils/hhpandaGate";
 import { isStpTrack } from "../utils/sieutamphimRoot";
-import { isSource3Track } from "../utils/source3Root";
+import { isSource3Track, SOURCE3_ROOT_NAME } from "../utils/source3Root";
 import { sourceLabelKey } from "../utils/sourceLabels";
 import { buildHhpandaDownloadCandidates } from "../utils/hhpandaPlayback";
 import { useMediaDownloadSpeed } from "./useMediaDownloadSpeed";
@@ -87,6 +87,22 @@ function isWebVideoSource(track: Track): boolean {
 function webVideoDownloadName(track: Track, t: TFunction): string {
   const showTitle = (track.parentName ?? track.showTitle ?? "").trim();
   return [track.title.trim(), showTitle, t(sourceLabelKey(track.source))]
+    .filter((part) => part !== "")
+    .join(" - ");
+}
+
+// Rophim default name mirrors the backend's canonical fallback
+// `Tập N - Tên phim - Rophim`; the backend still owns the final file name
+// (destPath stays empty unless the user edits the dialog field).
+function source3DownloadName(track: Track): string {
+  const title = track.title.trim();
+  const epKey =
+    typeof track.source3?.epKey === "string" ? track.source3.epKey.trim() : "";
+  const rawEp = epKey.startsWith("tap-") ? epKey.slice(4) : epKey;
+  const episode = title !== "" ? title : rawEp !== "" ? `Tập ${rawEp}` : "";
+  const showTitle =
+    typeof track.showTitle === "string" ? track.showTitle.trim() : "";
+  return [episode, showTitle, SOURCE3_ROOT_NAME]
     .filter((part) => part !== "")
     .join(" - ");
 }
@@ -164,15 +180,9 @@ export function useMenuDownload(t: TFunction) {
       setIsOpen(false);
       return;
     }
-    // Video source 3 never supports downloading; refuse loudly.
-    if (isSource3Track(track)) {
-      setDownloadMessage(t("menu.download_failed_media"));
-      setDownloadMessageKind("error");
-      setIsOpen(false);
-      return;
-    }
-    // HHPanda / SieuTamPhim synthetic tracks only exist behind the shared
-    // gate; with the gate off refuse loudly instead of silently doing nothing.
+    // HHPanda / SieuTamPhim / Rophim synthetic tracks only exist behind the
+    // shared gate; with the gate off refuse loudly instead of silently doing
+    // nothing.
     if (isHhpandaTrack(track) && !isHhpandaGateEnabled()) {
       setDownloadMessage(t("menu.download_failed_media"));
       setDownloadMessageKind("error");
@@ -184,9 +194,11 @@ export function useMenuDownload(t: TFunction) {
     setDownloadFileName(
       manifestTarget !== null
         ? stripAudioExtension(track.originalName?.trim() || track.title)
-        : isWebVideoSource(track)
-          ? webVideoDownloadName(track, t)
-          : `${track.title} - ${track.artist || t("common.unknown")}`,
+        : isSource3Track(track)
+          ? source3DownloadName(track)
+          : isWebVideoSource(track)
+            ? webVideoDownloadName(track, t)
+            : `${track.title} - ${track.artist || t("common.unknown")}`,
     );
     setDownloadProgress(null);
     setDownloadPaused(false);
@@ -269,11 +281,6 @@ export function useMenuDownload(t: TFunction) {
     setDownloadPaused(false);
 
     const track = downloadTrack;
-    if (isSource3Track(track)) {
-      throw new Error(
-        "media_unavailable: Video source 3 download is not supported",
-      );
-    }
     const manifestTarget = parseTelegramManifestTrackId(track.id);
     const telegram = isTelegramTrack(track) || manifestTarget !== null;
     isTelegramDownloadRef.current = telegram;
@@ -321,15 +328,50 @@ export function useMenuDownload(t: TFunction) {
             scopeErr instanceof Error ? scopeErr.message : String(scopeErr);
           throw new Error(`invalid_path: ${detail}`);
         }
-        const baseName = sanitizeFilename(
-          downloadFileName.trim() || track.title || "video",
-          t("menu.untitled"),
-        );
-        const destPath = await join(dir, baseName);
+        let destPath = "";
+        if (isSource3Track(track)) {
+          // The backend owns the canonical Rophim filename when destPath is
+          // empty; only a user-edited dialog name overrides the base path.
+          const edited = downloadFileName.trim();
+          if (edited !== "" && edited !== source3DownloadName(track)) {
+            destPath = await join(
+              dir,
+              sanitizeFilename(edited, t("menu.untitled")),
+            );
+          }
+        } else {
+          const baseName = sanitizeFilename(
+            downloadFileName.trim() || track.title || "video",
+            t("menu.untitled"),
+          );
+          destPath = await join(dir, baseName);
+        }
         const channel = createProgressChannel();
         const speed = mediaDownloadSpeed;
         let result: FileDownloadResult;
-        if (isStpTrack(track)) {
+        if (isSource3Track(track)) {
+          const meta = track.source3;
+          const episodeId =
+            typeof meta?.episodeId === "string" ? meta.episodeId.trim() : "";
+          if (episodeId === "") {
+            throw new Error("media_unavailable: missing episode metadata");
+          }
+          const showTitle =
+            typeof track.showTitle === "string" ? track.showTitle.trim() : "";
+          result = await invoke<FileDownloadResult>(
+            "video_source_3_download_media",
+            {
+              request: {
+                downloadId,
+                destPath,
+                episodeId,
+                ...(showTitle !== "" ? { showTitle } : {}),
+                speed,
+              },
+              onProgress: channel,
+            },
+          );
+        } else if (isStpTrack(track)) {
           const meta = track.stp;
           const showId = typeof meta?.slug === "string" ? meta.slug.trim() : "";
           const ep = typeof meta?.ep === "string" ? meta.ep.trim() : "";

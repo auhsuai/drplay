@@ -356,6 +356,57 @@ describe("MoreMenu — Download visibility for HHPanda / SieuTamPhim", () => {
       within(menuEl()).getByRole("menuitem", { name: en.menu.download }),
     ).toBeInTheDocument();
   });
+
+  it("Rophim (source3) episode row offers Download while the gate is on and hides it when off", () => {
+    localStorage.setItem(HHPANDA_GATE_ENABLED_KEY, "true");
+    const showId = "vs3_1234567890abcdef12345678";
+    const episodeId = "ve3_abcdef1234567890abcdef12";
+    const track = makeTrack({
+      id: `source3:${showId}:${episodeId}`,
+      title: "Tập 11",
+      source: "source3",
+      parentId: `source3-server:${showId}:kk:vietsub`,
+      parentName: "KK - Vietsub (12 tập)",
+      showTitle: "Đấu La Đại Lục",
+      source3: {
+        showId,
+        episodeId,
+        epKey: "11",
+        serverKey: "kk:vietsub",
+        serverLabel: "KK - Vietsub",
+      },
+    });
+    const renderMenu = () =>
+      render(
+        <MoreMenu
+          variant="default"
+          track={track}
+          driveItem={makeDriveItem({
+            id: `source3:${showId}:${episodeId}`,
+            title: "Tập 11",
+            isFolder: false,
+            sourceKind: "source3",
+            parentId: `source3-server:${showId}:kk:vietsub`,
+            trackInfo: track,
+          })}
+          token="google-tok"
+        />,
+      );
+
+    const first = renderMenu();
+    openTrigger();
+    expect(
+      within(menuEl()).getByRole("menuitem", { name: en.menu.download }),
+    ).toBeInTheDocument();
+    first.unmount();
+
+    localStorage.setItem(HHPANDA_GATE_ENABLED_KEY, "false");
+    renderMenu();
+    openTrigger();
+    expect(
+      within(menuEl()).queryByRole("menuitem", { name: en.menu.download }),
+    ).toBeNull();
+  });
 });
 
 const SOURCE3_SHOW_ID = "vs3_1234567890abcdef12345678";

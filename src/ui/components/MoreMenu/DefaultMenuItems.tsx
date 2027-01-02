@@ -112,20 +112,17 @@ export function DefaultMenuItems({
     !isHhpanda && canActOnSharedItem(driveItem, "canEdit", sharedContext);
   const canDelete =
     !isHhpanda && canActOnSharedItem(driveItem, "canDelete", sharedContext);
-  // HHPanda/SieuTamPhim episodes can be downloaded one episode at a time
-  // while the shared gate is on; show folders/roots never offer Download
+  // HHPanda/SieuTamPhim/Rophim episodes can be downloaded one episode at a
+  // time while the shared gate is on; show folders/roots never offer Download
   // (whole-show download is not supported) and stay hidden silently.
   const isMediaEpisodeTrack =
     track !== undefined &&
     (track.hhpanda !== undefined ||
       track.stp !== undefined ||
+      isSource3Track(track) ||
       parseHhpandaEpisodeId(track.id) !== null ||
       parseStpEpisodeId(track.id) !== null);
-  const isSource3 =
-    driveItem?.sourceKind === "source3" ||
-    (track !== undefined && isSource3Track(track));
   const canDownload =
-    !isSource3 &&
     canActOnSharedItem(driveItem, "canDownload", sharedContext) &&
     (!isHhpanda || (isMediaEpisodeTrack && isHhpandaGateEnabled()));
   const isTelegram =
