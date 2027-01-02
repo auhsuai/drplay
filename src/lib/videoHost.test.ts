@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const tauriMocks = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -374,5 +375,120 @@ describe("S4 native slide commands", () => {
     expect(getVideoHostSlideMode()).toBe("idle");
     await Promise.resolve();
     expect(calls(VIDEO_HOST_COMMANDS.slideEnd)).toEqual([{ offsetDip: 768 }]);
+  });
+});
+
+/** Extract the IPC payload keys of a `#[tauri::command]` from Rust source:
+ *  Tauri's default `rename_all = "camelCase"` exposes each non-injected
+ *  parameter under its camelCase name, so the JS invoke payload must use the
+ *  exact same keys (a mismatch is silently rejected at runtime). */
+function rustCommandPayloadKeys(source: string, fnName: string): string[] {
+  const marker = `pub fn ${fnName}(`;
+  const start = source.indexOf(marker);
+  if (start < 0) throw new Error(`Rust command ${fnName} not found`);
+  const open = start + marker.length - 1;
+  let depth = 0;
+  let end = -1;
+  for (let index = open; index < source.length; index += 1) {
+    const ch = source[index];
+    if (ch === "(") depth += 1;
+    else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) {
+        end = index;
+        break;
+      }
+    }
+  }
+  if (end < 0) throw new Error(`unterminated signature for ${fnName}`);
+  const params = source.slice(open + 1, end);
+  const parts: string[] = [];
+  let current = "";
+  let nested = 0;
+  for (const ch of params) {
+    if ("<([{".includes(ch)) nested += 1;
+    else if (">)]}".includes(ch)) nested -= 1;
+    if (ch === "," && nested === 0) {
+      parts.push(current);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  parts.push(current);
+  const injected =
+    /\b(?:tauri::)?(?:AppHandle|WebviewWindow|Window|State|CommandScope)\b/;
+  return parts
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const colon = part.indexOf(":");
+      if (colon < 0) throw new Error(`cannot parse Rust param: ${part}`);
+      return {
+        name: part.slice(0, colon).trim(),
+        type: part.slice(colon + 1).trim(),
+      };
+    })
+    .filter(({ type }) => !injected.test(type))
+    .map(({ name }) =>
+      name.replace(/_+([a-z0-9])/g, (_match, ch: string) => ch.toUpperCase()),
+    )
+    .sort();
+}
+
+describe("IPC contract: videoHost payload keys match Rust Tauri command params", () => {
+  const compositionHostSource = readFileSync(
+    new URL("../../src-tauri/src/composition_host.rs", import.meta.url),
+    "utf8",
+  );
+  const videoHostSource = readFileSync(
+    new URL("../../src-tauri/src/video_host.rs", import.meta.url),
+    "utf8",
+  );
+
+  it("video_host_slide_start sends exactly the camelCase keys from the Rust params", async () => {
+    tauriMocks.invoke.mockResolvedValueOnce(true);
+    await startVideoHostSlide({
+      direction: "open",
+      fromDip: 768,
+      toDip: 0,
+      durationMs: 280,
+      beginTimeEpochMs: 1_700_000_000_000,
+    });
+    expect(VIDEO_HOST_COMMANDS.slideStart).toBe("video_host_slide_start");
+    const sent = calls(VIDEO_HOST_COMMANDS.slideStart);
+    expect(sent).toHaveLength(1);
+    expect(Object.keys(sent[0] ?? {}).sort()).toEqual(
+      rustCommandPayloadKeys(compositionHostSource, "video_host_slide_start"),
+    );
+  });
+
+  it("video_host_slide_end sends exactly the camelCase key from the Rust params", () => {
+    tauriMocks.invoke.mockClear();
+    finishVideoHostSlide(768, true);
+    expect(VIDEO_HOST_COMMANDS.slideEnd).toBe("video_host_slide_end");
+    const sent = calls(VIDEO_HOST_COMMANDS.slideEnd);
+    expect(sent).toHaveLength(1);
+    expect(Object.keys(sent[0] ?? {}).sort()).toEqual(
+      rustCommandPayloadKeys(compositionHostSource, "video_host_slide_end"),
+    );
+  });
+
+  it("set_rect and set_visible payload keys match their Rust command params", () => {
+    tauriMocks.invoke.mockClear();
+    setVideoHostRect({ x: 1, y: 2, w: 3, h: 4 });
+    const rect = calls(VIDEO_HOST_COMMANDS.setRect);
+    expect(rect).toHaveLength(1);
+    expect(Object.keys(rect[0] ?? {}).sort()).toEqual(
+      rustCommandPayloadKeys(videoHostSource, "video_host_set_rect"),
+    );
+
+    tauriMocks.invoke.mockClear();
+    setVideoHostVisible(true);
+    const visible = calls(VIDEO_HOST_COMMANDS.setVisible);
+    expect(visible).toHaveLength(1);
+    expect(Object.keys(visible[0] ?? {}).sort()).toEqual(
+      rustCommandPayloadKeys(videoHostSource, "video_host_set_visible"),
+    );
   });
 });

@@ -61,7 +61,7 @@
 //!   visual makes a copy of the animation and replaces any previous animation,
 //!   so rapid toggles simply install a new animation starting at the current
 //!   DOM offset. The frontend sends one shared wall-clock epoch deadline
-//!   (`begin_epoch_ms`); the host converts it to QPC ticks (DComp's clock,
+//!   (`begin_time_epoch_ms`); the host converts it to QPC ticks (DComp's clock,
 //!   same base as `DCOMPOSITION_FRAME_STATISTICS.currentTime`) and calls
 //!   `SetAbsoluteBeginTime`, so the native slide starts on the exact instant of
 //!   the DOM WAAPI `startTime`. A late IPC (deadline already in the past) is
@@ -160,7 +160,7 @@ fn curve_for(direction: SlideDirection) -> &'static [CurveSegment] {
 }
 
 /// Validated native slide request (DIP / seconds). `duration_s == 0` means a
-/// static snap to `to_dip` (reduced motion / no WAAPI). `begin_epoch_ms` is
+/// static snap to `to_dip` (reduced motion / no WAAPI). `begin_time_epoch_ms` is
 /// the shared wall-clock deadline (Unix epoch ms) the slide must start at.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct SlideRequest {
@@ -168,7 +168,7 @@ pub(crate) struct SlideRequest {
     pub from_dip: f32,
     pub to_dip: f32,
     pub duration_s: f64,
-    pub begin_epoch_ms: f64,
+    pub begin_time_epoch_ms: f64,
 }
 
 /// Parse + validate the frontend payload. Pure so it is unit-tested without
@@ -178,7 +178,7 @@ pub(crate) fn parse_slide_request(
     from_dip: f64,
     to_dip: f64,
     duration_ms: f64,
-    begin_epoch_ms: f64,
+    begin_time_epoch_ms: f64,
 ) -> Result<SlideRequest, String> {
     let direction = match direction.trim().to_ascii_lowercase().as_str() {
         "open" => SlideDirection::Open,
@@ -188,7 +188,7 @@ pub(crate) fn parse_slide_request(
     if !from_dip.is_finite() || !to_dip.is_finite() || !duration_ms.is_finite() {
         return Err("slide values must be finite".to_string());
     }
-    if !begin_epoch_ms.is_finite() || begin_epoch_ms <= 0.0 {
+    if !begin_time_epoch_ms.is_finite() || begin_time_epoch_ms <= 0.0 {
         return Err("slide begin time must be a positive finite epoch ms".to_string());
     }
     if from_dip.abs() > MAX_SLIDE_OFFSET_DIP || to_dip.abs() > MAX_SLIDE_OFFSET_DIP {
@@ -202,7 +202,7 @@ pub(crate) fn parse_slide_request(
         from_dip: from_dip as f32,
         to_dip: to_dip as f32,
         duration_s: duration_ms / 1000.0,
-        begin_epoch_ms,
+        begin_time_epoch_ms,
     })
 }
 
@@ -234,17 +234,17 @@ fn query_performance_now() -> Result<(i64, i64), String> {
 /// makes DComp sample the animation mid-curve (late IPC catch-up).
 fn qpc_begin_from_epoch(
     now_epoch_ms: f64,
-    begin_epoch_ms: f64,
+    begin_time_epoch_ms: f64,
     qpc_now: i64,
     qpc_freq: i64,
 ) -> Result<i64, String> {
-    if !now_epoch_ms.is_finite() || !begin_epoch_ms.is_finite() {
+    if !now_epoch_ms.is_finite() || !begin_time_epoch_ms.is_finite() {
         return Err("epoch times must be finite".to_string());
     }
     if qpc_freq <= 0 {
         return Err(format!("invalid QPC frequency {qpc_freq}"));
     }
-    let delta_ms = begin_epoch_ms - now_epoch_ms;
+    let delta_ms = begin_time_epoch_ms - now_epoch_ms;
     if !delta_ms.is_finite() {
         return Err("slide begin time delta is not finite".to_string());
     }
@@ -456,7 +456,7 @@ impl MainCompositionHost {
         let (qpc_now, qpc_freq) = query_performance_now()?;
         let begin_qpc = qpc_begin_from_epoch(
             system_epoch_ms()?,
-            request.begin_epoch_ms,
+            request.begin_time_epoch_ms,
             qpc_now,
             qpc_freq,
         )?;
@@ -735,14 +735,14 @@ pub fn video_host_slide_start(
     from_dip: f64,
     to_dip: f64,
     duration_ms: f64,
-    begin_epoch_ms: f64,
+    begin_time_epoch_ms: f64,
 ) -> Result<bool, String> {
     let request = parse_slide_request(
         &direction,
         from_dip,
         to_dip,
         duration_ms,
-        begin_epoch_ms,
+        begin_time_epoch_ms,
     )?;
     let handled = MAIN_HOST.with(|slot| match slot.borrow_mut().as_mut() {
         Some(host) => match host.slide_start(request) {
@@ -1264,7 +1264,7 @@ mod tests {
                 from_dip: 768.0,
                 to_dip: 0.0,
                 duration_s: 0.28,
-                begin_epoch_ms: 1_700_000_000_000.0,
+                begin_time_epoch_ms: 1_700_000_000_000.0,
             }
         );
         let snap = parse_slide_request("CLOSE", 0.0, 120.5, 0.0, 1_700_000_000_000.0)
@@ -1272,7 +1272,7 @@ mod tests {
         assert_eq!(snap.direction, SlideDirection::Close);
         assert_eq!(snap.duration_s, 0.0);
         assert_eq!(snap.to_dip, 120.5);
-        assert_eq!(snap.begin_epoch_ms, 1_700_000_000_000.0);
+        assert_eq!(snap.begin_time_epoch_ms, 1_700_000_000_000.0);
     }
 
     #[test]
