@@ -61,7 +61,7 @@ describe("FileListHeader columns settings panel", () => {
     expect(headers[1]?.className).toContain("w-[128px]");
     expect(headers[1]?.className).toContain("shrink-0");
     expect(headers[1]?.className).not.toContain("hidden");
-    expect(headers[2]?.className).toContain("w-[96px]");
+    expect(headers[2]?.className).toContain("w-[88px]");
     expect(headers[2]?.className).toContain("shrink-0");
     expect(headers[2]?.className).toContain("text-right");
     expect(container.querySelector("[data-column-placeholder]")).toBeNull();
@@ -159,7 +159,7 @@ describe("FileListHeader columns settings panel", () => {
     ).toHaveLength(2);
   });
 
-  it("toggling a column off keeps an exact-width placeholder so other columns do not shift", () => {
+  it("toggling a column off removes its track entirely so Name expands; re-enabling takes the space back", () => {
     renderHeader();
     const panel = openPanel();
     openSlot(panel, 1);
@@ -168,9 +168,11 @@ describe("FileListHeader columns settings panel", () => {
         name: "filters.fields.artist.label",
       }),
     );
-    const artistBefore = screen.getByRole("columnheader", {
-      name: "filters.fields.artist.label",
-    }).className;
+    expect(
+      screen.getByRole("columnheader", {
+        name: "filters.fields.artist.label",
+      }).className,
+    ).toContain("w-[160px]");
     const sizeBefore = screen.getByRole("columnheader", {
       name: "drive.col_size",
     }).className;
@@ -179,30 +181,73 @@ describe("FileListHeader columns settings panel", () => {
     fireEvent.click(
       within(panel).getByRole("button", { name: "drive.col_none" }),
     );
-    const placeholder = document.querySelector(
-      '[data-column-placeholder="artist"]',
-    ) as HTMLElement;
-    expect(placeholder).not.toBeNull();
-    expect(artistBefore).toContain(placeholder.className);
-    expect(placeholder.className).toContain("w-[160px]");
-    expect(placeholder.className).not.toContain("hidden");
+    expect(
+      document.querySelector('[data-column-placeholder="artist"]'),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("columnheader", {
+        name: "filters.fields.artist.label",
+      }),
+    ).toBeNull();
+    const nameHeader = screen.getByRole("columnheader", {
+      name: "drive.col_name",
+    });
+    expect(nameHeader.className).toContain("flex-1");
+    expect(nameHeader.className).toContain("min-w-0");
     expect(
       screen.getByRole("columnheader", { name: "drive.col_size" }).className,
     ).toBe(sizeBefore);
+
+    openSlot(panel, 1);
+    fireEvent.click(
+      within(panel).getByRole("button", {
+        name: "filters.fields.artist.label",
+      }),
+    );
+    const reenabled = screen.getByRole("columnheader", {
+      name: "filters.fields.artist.label",
+    });
+    expect(reenabled.className).toContain("w-[160px]");
+    expect(reenabled.className).toContain("shrink-0");
+    expect(nameHeader.className).toContain("flex-1");
 
     const sizeToggle = panel.querySelector(
       '[data-scope="column"][data-field="size"]',
     ) as HTMLButtonElement;
     fireEvent.click(sizeToggle);
-    const sizePlaceholder = document.querySelector(
-      '[data-column-placeholder="size"]',
-    ) as HTMLElement;
-    expect(sizePlaceholder.className).toBe(sizeBefore);
+    expect(
+      document.querySelector('[data-column-placeholder="size"]'),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("columnheader", { name: "drive.col_size" }),
+    ).toBeNull();
     expect(
       screen.getByRole("columnheader", { name: "drive.col_date_modified" })
         .className,
     ).toContain("w-[128px]");
     expect(panel.isConnected).toBe(true);
+  });
+
+  it("hides disabled optional, Date modified and Size tracks completely with Name expanding", () => {
+    const config: ListColumnsConfig = {
+      ...DEFAULT_LIST_COLUMNS_CONFIG,
+      optionalColumns: [
+        { field: "artist", visible: false },
+        { field: null, visible: false },
+      ],
+      modifiedVisible: false,
+      sizeVisible: false,
+    };
+    writeListColumnsConfig(config);
+    renderHeader();
+    expect(document.querySelector("[data-column-placeholder]")).toBeNull();
+    const headers = screen.getAllByRole("columnheader");
+    expect(headers.map((el) => el.textContent)).toEqual(["drive.col_name"]);
+    expect(headers[0]?.className).toContain("flex-1");
+    expect(headers[0]?.className).toContain("min-w-0");
+    expect(document.querySelector('[data-column="artist"]')).toBeNull();
+    expect(document.querySelector('[data-column="modified"]')).toBeNull();
+    expect(document.querySelector('[data-column="size"]')).toBeNull();
   });
 
   it("enforces exclusivity: field in column is dimmed+blocked in Metadata with tooltip, and back", () => {
@@ -264,7 +309,10 @@ describe("FileListHeader columns settings panel", () => {
     expect(readListColumnsConfig().metadataFields).toEqual(["size"]);
     expect(
       document.querySelector('[data-column-placeholder="size"]'),
-    ).not.toBeNull();
+    ).toBeNull();
+    expect(
+      screen.queryByRole("columnheader", { name: "drive.col_size" }),
+    ).toBeNull();
 
     fireEvent.click(sizeToggle);
     expect(readListColumnsConfig().sizeVisible).toBe(true);
@@ -321,7 +369,10 @@ describe("FileListHeader columns settings panel", () => {
     });
     expect(
       document.querySelector('[data-column-placeholder="size"]'),
-    ).not.toBeNull();
+    ).toBeNull();
+    expect(
+      screen.queryByRole("columnheader", { name: "drive.col_size" }),
+    ).toBeNull();
   });
 });
 

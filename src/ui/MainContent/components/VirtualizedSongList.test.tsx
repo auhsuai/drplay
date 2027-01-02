@@ -705,9 +705,9 @@ describe("VirtualizedSongList column/metadata config pass-through", () => {
     expect(view.container.querySelector('[data-column="type"]')).toBeNull();
     expect(
       view.container.querySelector('[data-column-placeholder="type"]'),
-    ).not.toBeNull();
+    ).toBeNull();
     expect(
-      view.container.querySelector('[data-column="album"]'),
-    ).not.toBeNull();
+      view.container.querySelector('[data-column="album"]')?.className,
+    ).toContain("w-[160px]");
   });
 });

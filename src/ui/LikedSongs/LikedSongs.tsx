@@ -339,7 +339,7 @@ export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
                         </p>
                       </div>
 
-                      <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
+                      <div className="absolute right-2 top-1/2 z-10 -translate-y-1/2 flex items-center gap-2 opacity-0 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 transition-opacity">
                         <button
                           onClick={(e) => {
                             void handleUnlike(e, track.id);

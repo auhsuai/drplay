@@ -12,10 +12,16 @@ import {
 } from "./SongCard/songCardModel";
 import {
   LIST_DATE_WIDTH,
+  LIST_DATE_WIDTH_PX,
   LIST_NUMBER_WIDTH,
+  LIST_NUMBER_WIDTH_PX,
   LIST_OPTIONAL_RESPONSIVE,
+  LIST_SHORT_TEXT_WIDTH,
+  LIST_SHORT_TEXT_WIDTH_PX,
   LIST_SIZE_WIDTH,
+  LIST_SIZE_WIDTH_PX,
   LIST_TEXT_WIDTH,
+  LIST_TEXT_WIDTH_PX,
 } from "./listColumnLayout";
 
 /**
@@ -203,13 +209,14 @@ function textField(
   id: OptionalListFieldId,
   labelKey: ListFieldLabelKey,
   getValue: (ctx: ListFieldValueContext) => string | undefined,
+  short = false,
 ): ListFieldDef {
   return {
     id,
     kind: "text",
     labelKey,
-    widthPx: 160,
-    widthClass: `${LIST_TEXT_WIDTH} shrink-0`,
+    widthPx: short ? LIST_SHORT_TEXT_WIDTH_PX : LIST_TEXT_WIDTH_PX,
+    widthClass: `${short ? LIST_SHORT_TEXT_WIDTH : LIST_TEXT_WIDTH} shrink-0`,
     align: "left",
     getValue,
   };
@@ -225,7 +232,7 @@ function numberField(
     id,
     kind,
     labelKey,
-    widthPx: 96,
+    widthPx: LIST_NUMBER_WIDTH_PX,
     widthClass: `${LIST_NUMBER_WIDTH} shrink-0 text-right whitespace-nowrap tabular-nums`,
     align: "right",
     getValue,
@@ -250,7 +257,7 @@ export const LIST_FIELD_DEFS: readonly ListFieldDef[] = [
     "filters.fields.duration.label",
     durationValue,
   ),
-  textField("quality", "filters.fields.quality.label", qualityValue),
+  textField("quality", "filters.fields.quality.label", qualityValue, true),
   numberField(
     "bitrate",
     "number",
@@ -278,28 +285,43 @@ export const LIST_FIELD_DEFS: readonly ListFieldDef[] = [
       return depth === undefined ? undefined : `${String(depth)}-bit`;
     },
   ),
-  textField("codec", "filters.fields.codec.label", ({ meta }) =>
-    meta.loaded ? nonEmpty(meta.codec) : undefined,
+  textField(
+    "codec",
+    "filters.fields.codec.label",
+    ({ meta }) => (meta.loaded ? nonEmpty(meta.codec) : undefined),
+    true,
   ),
-  textField("resolution", "filters.fields.resolution.label", ({ meta }) => {
-    if (!meta.loaded) return undefined;
-    const width = positiveFinite(meta.videoWidth);
-    const height = positiveFinite(meta.videoHeight);
-    return width === undefined || height === undefined
-      ? undefined
-      : `${String(width)}×${String(height)}`;
-  }),
-  textField("subtitle", "filters.fields.subtitle.label", ({ meta, t }) => {
-    if (!meta.loaded || typeof meta.hasSubtitle !== "boolean") return undefined;
-    return t(meta.hasSubtitle ? "drive.meta_yes" : "drive.meta_no");
-  }),
-  textField("type", "filters.fields.type.label", typeValue),
-  textField("source", "filters.fields.source.label", sourceValue),
+  textField(
+    "resolution",
+    "filters.fields.resolution.label",
+    ({ meta }) => {
+      if (!meta.loaded) return undefined;
+      const width = positiveFinite(meta.videoWidth);
+      const height = positiveFinite(meta.videoHeight);
+      return width === undefined || height === undefined
+        ? undefined
+        : `${String(width)}×${String(height)}`;
+    },
+    true,
+  ),
+  textField(
+    "subtitle",
+    "filters.fields.subtitle.label",
+    ({ meta, t }) => {
+      if (!meta.loaded || typeof meta.hasSubtitle !== "boolean") {
+        return undefined;
+      }
+      return t(meta.hasSubtitle ? "drive.meta_yes" : "drive.meta_no");
+    },
+    true,
+  ),
+  textField("type", "filters.fields.type.label", typeValue, true),
+  textField("source", "filters.fields.source.label", sourceValue, true),
   {
     id: "modified",
     kind: "date",
     labelKey: "drive.col_date_modified",
-    widthPx: 128,
+    widthPx: LIST_DATE_WIDTH_PX,
     widthClass: `${LIST_DATE_WIDTH} shrink-0`,
     align: "left",
     getValue: ({ item }) => formatModifiedDateValue(item.modifiedTime),
@@ -308,7 +330,7 @@ export const LIST_FIELD_DEFS: readonly ListFieldDef[] = [
     id: "size",
     kind: "size",
     labelKey: "drive.col_size",
-    widthPx: 96,
+    widthPx: LIST_SIZE_WIDTH_PX,
     widthClass: `${LIST_SIZE_WIDTH} shrink-0 text-right whitespace-nowrap`,
     align: "right",
     getValue: ({ item }) => formatSizeValue(item.size),
@@ -324,10 +346,15 @@ export const LIST_FIELD_DEFS: readonly ListFieldDef[] = [
         : undefined;
     },
   ),
-  textField("watched", "filters.fields.watched.label", ({ history, t }) => {
-    if (history?.watched === undefined) return undefined;
-    return t(history.watched ? "drive.meta_yes" : "drive.meta_no");
-  }),
+  textField(
+    "watched",
+    "filters.fields.watched.label",
+    ({ history, t }) => {
+      if (history?.watched === undefined) return undefined;
+      return t(history.watched ? "drive.meta_yes" : "drive.meta_no");
+    },
+    true,
+  ),
 ];
 
 const FIELD_DEF_BY_ID: Readonly<Record<ListFieldId, ListFieldDef>> =
@@ -357,9 +384,9 @@ export type ListFieldSlot = "fixed" | 0 | 1;
 
 /**
  * Width classes for one column slot, shared by the header and rows. Every
- * configured column stays visible at all widths (no responsive hiding);
- * toggling a column off keeps the exact same track (placeholder) so the
- * remaining columns never shift.
+ * visible configured column stays visible at all widths (no responsive
+ * hiding); hidden columns are not rendered at all, so Name expands into the
+ * freed space while Date/Size stay right-anchored.
  */
 export function listFieldTrackClass(
   def: ListFieldDef,

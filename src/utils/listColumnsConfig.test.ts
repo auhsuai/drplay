@@ -213,7 +213,7 @@ describe("list columns config exclusivity transforms", () => {
     });
   });
 
-  it("assigning null hides an optional slot but keeps its field so the width placeholder survives", () => {
+  it("assigning null hides an optional slot but keeps its field so it can be re-enabled", () => {
     let config = assignOptionalColumn(DEFAULT_LIST_COLUMNS_CONFIG, 0, "album");
     config = assignOptionalColumn(config, 0, null);
     expect(config.optionalColumns[0]).toEqual({

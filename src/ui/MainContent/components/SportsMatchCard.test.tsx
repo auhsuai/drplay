@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import type { SportsFixtureRow } from "../../../db/types";
 
 vi.mock("react-i18next", () => ({
@@ -14,7 +20,9 @@ vi.mock("react-i18next", () => ({
 vi.mock("i18next", () => ({
   default: {
     t: (key: string, options?: Record<string, string>) =>
-      options !== undefined ? `${key}:${Object.values(options).join("|")}` : key,
+      options !== undefined
+        ? `${key}:${Object.values(options).join("|")}`
+        : key,
   },
 }));
 vi.mock("../../../utils/simpleToast", () => ({ showInfoToast: vi.fn() }));
@@ -179,7 +187,9 @@ describe("SportsMatchCard score/metadata", () => {
         })}
       />,
     );
-    expect(screen.getByTestId("sports-home-team").textContent).toBe("Real Madrid");
+    expect(screen.getByTestId("sports-home-team").textContent).toBe(
+      "Real Madrid",
+    );
     expect(screen.getByTestId("sports-away-team").textContent).toBe("Arsenal");
     expect(screen.getByTestId("sports-score").textContent).toBe("2 - 1");
     expect(screen.getByTestId("sports-score-stage").textContent).toBe("67'");
@@ -193,14 +203,21 @@ describe("SportsMatchCard score/metadata", () => {
 
   it("defaults live LED to red and shows orange when probed orange", () => {
     const { rerender } = render(
-      <SportsMatchCard match={row({ status: "live", scoreHome: 1, scoreAway: 0 })} />,
+      <SportsMatchCard
+        match={row({ status: "live", scoreHome: 1, scoreAway: 0 })}
+      />,
     );
     expect(screen.getByTestId("sports-led").getAttribute("data-led")).toBe(
       "red",
     );
     rerender(
       <SportsMatchCard
-        match={row({ status: "live", scoreHome: 1, scoreAway: 0, health: "orange" })}
+        match={row({
+          status: "live",
+          scoreHome: 1,
+          scoreAway: 0,
+          health: "orange",
+        })}
       />,
     );
     expect(screen.getByTestId("sports-led").getAttribute("data-led")).toBe(
@@ -246,7 +263,12 @@ describe("SportsMatchCard score/metadata", () => {
   it("shows FT + finished state for finished matches, no metadata row when no headline, and no LED", () => {
     render(
       <SportsMatchCard
-        match={row({ status: "finished", scoreHome: 3, scoreAway: 2, health: "green" })}
+        match={row({
+          status: "finished",
+          scoreHome: 3,
+          scoreAway: 2,
+          health: "green",
+        })}
       />,
     );
     expect(screen.getByTestId("sports-score-stage").textContent).toBe("FT");
@@ -299,7 +321,8 @@ describe("SportsMatchCard score/metadata", () => {
         scoreHome: 0,
         scoreAway: 5,
         expected: "0 - 5",
-        headline: "Leeds thrash Hull to go fourth as Calvert-Lewin scores again",
+        headline:
+          "Leeds thrash Hull to go fourth as Calvert-Lewin scores again",
       },
       {
         id: "98ade479f5df72b7",
@@ -338,12 +361,20 @@ describe("SportsMatchCard score/metadata", () => {
           })}
         />,
       );
-      expect(screen.getByTestId("sports-home-team").textContent).toBe(item.homeTeam);
-      expect(screen.getByTestId("sports-away-team").textContent).toBe(item.awayTeam);
-      expect(screen.getByTestId("sports-score").textContent).toBe(item.expected);
+      expect(screen.getByTestId("sports-home-team").textContent).toBe(
+        item.homeTeam,
+      );
+      expect(screen.getByTestId("sports-away-team").textContent).toBe(
+        item.awayTeam,
+      );
+      expect(screen.getByTestId("sports-score").textContent).toBe(
+        item.expected,
+      );
       expect(screen.getByTestId("sports-score-stage").textContent).toBe("FT");
       expect(screen.queryByTestId("sports-status-label")).toBeNull();
-      expect(screen.getByTestId("sports-headline").textContent).toBe(item.headline);
+      expect(screen.getByTestId("sports-headline").textContent).toBe(
+        item.headline,
+      );
       const card = screen.getByTestId("sports-match-card");
       expect(card.textContent).not.toContain("Finished");
       expect(card.textContent).not.toContain("Kết thúc");
@@ -395,9 +426,7 @@ describe("SportsMatchCard score/metadata", () => {
         })}
       />,
     );
-    expect(screen.getByTestId("sports-score").textContent).toBe(
-      "1(5) - 1(4)",
-    );
+    expect(screen.getByTestId("sports-score").textContent).toBe("1(5) - 1(4)");
     expect(screen.getByTestId("sports-status-label").textContent).toBe(
       "sports.status.penalties",
     );
@@ -406,7 +435,12 @@ describe("SportsMatchCard score/metadata", () => {
   it("shows the headline only when present and never formats extra time/aggregate", () => {
     const { rerender } = render(
       <SportsMatchCard
-        match={row({ status: "live", scoreHome: 1, scoreAway: 1, headline: "Late equaliser" })}
+        match={row({
+          status: "live",
+          scoreHome: 1,
+          scoreAway: 1,
+          headline: "Late equaliser",
+        })}
       />,
     );
     expect(screen.getByTestId("sports-headline").textContent).toBe(
@@ -476,7 +510,9 @@ function logoId(kind: "soccer" | "countries", id: string): string {
   return `sl_${kind}_${id}_team`;
 }
 
-function clubIdentity(overrides: Partial<SportsFixtureRow> = {}): SportsFixtureRow {
+function clubIdentity(
+  overrides: Partial<SportsFixtureRow> = {},
+): SportsFixtureRow {
   return row({
     homeTeam: "Coventry City",
     awayTeam: "Brentford",
@@ -523,7 +559,8 @@ function assertHomeThenAway(order: ("home" | "away")[]): void {
   expect(homeGroup.contains(homeName)).toBe(true);
   expect(awayGroup.contains(awayName)).toBe(true);
   expect(
-    homeGroup.compareDocumentPosition(awayGroup) & Node.DOCUMENT_POSITION_FOLLOWING,
+    homeGroup.compareDocumentPosition(awayGroup) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(order).toEqual(["home", "away"]);
 }
@@ -534,11 +571,15 @@ describe("SportsMatchCard inline team badges/flags", () => {
     assertHomeThenAway(["home", "away"]);
     const badges = screen.getAllByTestId("sports-team-badge");
     expect(badges).toHaveLength(2);
-    expect(badges[0]?.getAttribute("src")).toBe(sportsLogoUrl(logoId("soccer", "388")));
+    expect(badges[0]?.getAttribute("src")).toBe(
+      sportsLogoUrl(logoId("soccer", "388")),
+    );
     expect(badges[0]?.getAttribute("alt")).toBe("Coventry City");
     expect(badges[0]?.getAttribute("title")).toBe("Coventry City");
     expect(badges[0]?.getAttribute("data-team-kind")).toBe("club");
-    expect(badges[1]?.getAttribute("src")).toBe(sportsLogoUrl(logoId("soccer", "337")));
+    expect(badges[1]?.getAttribute("src")).toBe(
+      sportsLogoUrl(logoId("soccer", "337")),
+    );
     expect(badges[1]?.getAttribute("alt")).toBe("Brentford");
     expect(badges[1]?.getAttribute("title")).toBe("Brentford");
     expect(badges[1]?.getAttribute("data-team-kind")).toBe("club");
@@ -562,11 +603,21 @@ describe("SportsMatchCard inline team badges/flags", () => {
     expect(screen.getByTestId("sports-home-team-group").className).toContain(
       "gap-1",
     );
-    expect(screen.getByTestId("sports-home-team").className).toContain("truncate");
-    expect(screen.getByTestId("sports-home-team").className).toContain("min-w-0");
-    expect(screen.getByTestId("sports-away-team").className).toContain("truncate");
-    expect(screen.getByTestId("sports-away-team").className).toContain("min-w-0");
-    expect(screen.getByTestId("sports-time").className).toContain("whitespace-nowrap");
+    expect(screen.getByTestId("sports-home-team").className).toContain(
+      "truncate",
+    );
+    expect(screen.getByTestId("sports-home-team").className).toContain(
+      "min-w-0",
+    );
+    expect(screen.getByTestId("sports-away-team").className).toContain(
+      "truncate",
+    );
+    expect(screen.getByTestId("sports-away-team").className).toContain(
+      "min-w-0",
+    );
+    expect(screen.getByTestId("sports-time").className).toContain(
+      "whitespace-nowrap",
+    );
     expect(screen.getByTestId("sports-league").className).toContain("truncate");
   });
 
@@ -577,10 +628,25 @@ describe("SportsMatchCard inline team badges/flags", () => {
       homeId: string;
       awayId: string;
     }> = [
-      { home: "Crystal Palace", away: "AFC Bournemouth", homeId: "384", awayId: "349" },
+      {
+        home: "Crystal Palace",
+        away: "AFC Bournemouth",
+        homeId: "384",
+        awayId: "349",
+      },
       { home: "Fulham", away: "Arsenal", homeId: "370", awayId: "359" },
-      { home: "Manchester United", away: "Sunderland", homeId: "360", awayId: "366" },
-      { home: "Newcastle United", away: "Nottingham Forest", homeId: "361", awayId: "393" },
+      {
+        home: "Manchester United",
+        away: "Sunderland",
+        homeId: "360",
+        awayId: "366",
+      },
+      {
+        home: "Newcastle United",
+        away: "Nottingham Forest",
+        homeId: "361",
+        awayId: "393",
+      },
       { home: "Aston Villa", away: "Liverpool", homeId: "362", awayId: "364" },
       { home: "Ipswich Town", away: "Chelsea", homeId: "373", awayId: "363" },
       { home: "Leeds United", away: "Everton", homeId: "357", awayId: "368" },
@@ -639,7 +705,8 @@ describe("SportsMatchCard inline team badges/flags", () => {
           awayTeamLogoId: logoId("soccer", "357"),
           scoreHome: 0,
           scoreAway: 5,
-          headline: "Leeds thrash Hull to go fourth as Calvert-Lewin scores again",
+          headline:
+            "Leeds thrash Hull to go fourth as Calvert-Lewin scores again",
         })}
       />,
     );
@@ -651,9 +718,13 @@ describe("SportsMatchCard inline team badges/flags", () => {
     ]);
     expect(screen.getByTestId("sports-score").textContent).toBe("0 - 5");
     expect(screen.getByTestId("sports-score-stage").textContent).toBe("FT");
-    expect(screen.getByTestId("sports-score-stage").className).toContain("shrink-0");
+    expect(screen.getByTestId("sports-score-stage").className).toContain(
+      "shrink-0",
+    );
     expect(screen.getByTestId("sports-score").className).toContain("shrink-0");
-    expect(screen.getByTestId("sports-headline").textContent).toContain("Leeds thrash Hull");
+    expect(screen.getByTestId("sports-headline").textContent).toContain(
+      "Leeds thrash Hull",
+    );
     const card = screen.getByTestId("sports-match-card");
     expect(card.textContent).not.toContain("Finished");
     expect(card.textContent).not.toContain("Kết thúc");
@@ -686,7 +757,10 @@ describe("SportsMatchCard inline team badges/flags", () => {
     );
     assertHomeThenAway(["home", "away"]);
     const badges = screen.getAllByTestId("sports-team-badge");
-    expect(badges.map((b) => b.getAttribute("alt"))).toEqual(["Suriname", "Eswatini"]);
+    expect(badges.map((b) => b.getAttribute("alt"))).toEqual([
+      "Suriname",
+      "Eswatini",
+    ]);
     expect(badges.map((b) => b.getAttribute("src"))).toEqual([
       sportsLogoUrl(logoId("countries", "sur")),
       sportsLogoUrl(logoId("countries", "swz")),
@@ -695,7 +769,9 @@ describe("SportsMatchCard inline team badges/flags", () => {
       "national",
       "national",
     ]);
-    expect(screen.getByTestId("sports-title").textContent).toBe("Suriname vs Eswatini");
+    expect(screen.getByTestId("sports-title").textContent).toBe(
+      "Suriname vs Eswatini",
+    );
     expect(screen.queryByTestId("sports-flag")).toBeNull();
     expect(screen.queryByTestId("sports-competition-tile")).toBeNull();
   });
@@ -747,7 +823,9 @@ describe("SportsMatchCard inline team badges/flags", () => {
     expect(fallback.className).toContain("h-6");
     expect(fallback.className).toContain("shrink-0");
     assertNoBadgeChrome(fallback);
-    expect(fallback.parentElement?.className).not.toMatch(BADGE_FORBIDDEN_CLASS);
+    expect(fallback.parentElement?.className).not.toMatch(
+      BADGE_FORBIDDEN_CLASS,
+    );
     expect(screen.queryByAltText("Brentford")).toBeNull();
     expect(screen.queryByTestId("sports-competition-tile")).toBeNull();
   });
@@ -759,7 +837,9 @@ describe("SportsMatchCard inline team badges/flags", () => {
     expect(homeBadge).toBeDefined();
     if (homeBadge !== undefined) fireEvent.error(homeBadge);
     expect(screen.getAllByTestId("sports-team-badge")).toHaveLength(1);
-    expect(screen.getByTestId("sports-team-badge").getAttribute("alt")).toBe("Brentford");
+    expect(screen.getByTestId("sports-team-badge").getAttribute("alt")).toBe(
+      "Brentford",
+    );
     assertHomeThenAway(["home", "away"]);
     const fallbacks = screen.getAllByTestId("sports-team-badge-fallback");
     expect(fallbacks).toHaveLength(1);
@@ -783,7 +863,10 @@ describe("SportsMatchCard inline team badges/flags", () => {
     assertHomeThenAway(["home", "away"]);
     expect(screen.queryAllByTestId("sports-team-badge")).toHaveLength(0);
     const fallbacks = screen.getAllByTestId("sports-team-badge-fallback");
-    expect(fallbacks.map((f) => f.getAttribute("data-side"))).toEqual(["home", "away"]);
+    expect(fallbacks.map((f) => f.getAttribute("data-side"))).toEqual([
+      "home",
+      "away",
+    ]);
     expect(fallbacks.map((f) => f.getAttribute("aria-label"))).toEqual([
       "Coventry City",
       "Brentford",
@@ -838,7 +921,9 @@ describe("SportsMatchCard inline team badges/flags", () => {
       expect(after).toHaveLength(2);
       expect(after[0]).toBe(before[0]);
       expect(after[1]).toBe(before[1]);
-      expect(after[0]?.getAttribute("src")).toBe(sportsLogoUrl(logoId("soccer", "388")));
+      expect(after[0]?.getAttribute("src")).toBe(
+        sportsLogoUrl(logoId("soccer", "388")),
+      );
       expect(screen.queryByTestId("sports-competition-tile")).toBeNull();
       unmount();
     }
@@ -855,12 +940,17 @@ describe("SportsMatchCard inline team badges/flags", () => {
             "Wolverhampton Wanderers Football Club Academy Under 21 vs Manchester United Football Club Academy Under 21",
           scoreHome: 2,
           scoreAway: 2,
-          headline: "An extremely long headline that must stay truncated inside the meta line",
+          headline:
+            "An extremely long headline that must stay truncated inside the meta line",
         })}
       />,
     );
     assertHomeThenAway(["home", "away"]);
-    for (const id of ["sports-home-team", "sports-away-team", "sports-headline"]) {
+    for (const id of [
+      "sports-home-team",
+      "sports-away-team",
+      "sports-headline",
+    ]) {
       const el = screen.getByTestId(id);
       expect(el.className).toContain("truncate");
       expect(el.className).toContain("min-w-0");
@@ -873,10 +963,33 @@ describe("SportsMatchCard inline team badges/flags", () => {
       expect(screen.getByTestId(id).className).toContain("min-w-0");
     }
     expect(screen.getByTestId("sports-score").className).toContain("shrink-0");
-    expect(screen.getByTestId("sports-score-stage").className).toContain("shrink-0");
-    expect(screen.getByTestId("sports-time").className).toContain("whitespace-nowrap");
+    expect(screen.getByTestId("sports-score-stage").className).toContain(
+      "shrink-0",
+    );
+    expect(screen.getByTestId("sports-time").className).toContain(
+      "whitespace-nowrap",
+    );
     expect(screen.getByTestId("sports-league").className).toContain("truncate");
     expect(screen.getByTestId("sports-match-card").className).toContain("pr-5");
+  });
+
+  it("uses compact League (144px) and Time (128px) tracks and 24px Name clearance shared with the header", () => {
+    render(<SportsMatchCard match={clubIdentity()} />);
+    const league = screen.getByTestId("sports-league");
+    const time = screen.getByTestId("sports-time");
+    expect(league.className).toContain("w-[144px]");
+    expect(league.className).toContain("shrink-0");
+    expect(league.className).toContain("truncate");
+    expect(time.className).toContain("w-[128px]");
+    expect(time.className).toContain("shrink-0");
+    expect(time.className).toContain("text-right");
+    expect(time.className).toContain("whitespace-nowrap");
+    const nameTrack = screen.getByTestId("sports-title").closest(".pr-2");
+    expect(nameTrack).not.toBeNull();
+    expect(nameTrack?.className).toContain("flex-1");
+    expect(nameTrack?.className).toContain("min-w-0");
+    const card = screen.getByTestId("sports-match-card");
+    expect(card.className).toContain("gap-4");
   });
 
   it("keeps the standard 72px row height (p-3 24px + 48px content) for every status and meta state", () => {

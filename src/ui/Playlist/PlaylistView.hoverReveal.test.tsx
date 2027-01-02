@@ -157,4 +157,22 @@ describe("PlaylistView hover-reveal row menu control (P2-13a-7)", () => {
     expect(reveal).not.toBeNull();
     expect(reveal?.className).toContain("opacity-0");
   });
+
+  it("overlays the row menu control instead of reserving layout width so the name takes the full row", async () => {
+    mocks.getPlaylistById.mockResolvedValue(FULL_PLAYLIST);
+    renderView();
+    await screen.findByText("Track 1");
+
+    const trigger = screen.getByRole("button", { name: "More actions" });
+    const reveal = trigger.closest(
+      '[class*="focus-within:opacity-100"]',
+    ) as HTMLElement;
+    expect(reveal.className).toContain("absolute");
+    expect(reveal.className).toContain("right-2");
+    expect(reveal.className).toContain("pointer-events-none");
+    expect(reveal.className).toContain("group-hover:pointer-events-auto");
+    const nameTrack = screen.getByText("Track 1").parentElement as HTMLElement;
+    expect(nameTrack.className).toContain("flex-1");
+    expect(nameTrack.className).toContain("min-w-0");
+  });
 });
