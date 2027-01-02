@@ -150,6 +150,15 @@ describe("SportsRecordingPill", () => {
     });
   });
 
+  it("anchors bottom-right above the PlayerBar", () => {
+    useSportsRecordingStore.setState({ recordings: [recording()] });
+    render(<SportsRecordingPill />);
+    const pill = screen.getByTestId("sports-recording-pill");
+    expect(pill.className).toContain("fixed");
+    expect(pill.className).toContain("right-4");
+    expect(pill.className).toContain("bottom-[110px]");
+  });
+
   it("shows an error toast when stopping fails", async () => {
     useSportsRecordingStore.setState({ recordings: [recording()] });
     invokeMock.mockRejectedValueOnce(new Error("nope"));

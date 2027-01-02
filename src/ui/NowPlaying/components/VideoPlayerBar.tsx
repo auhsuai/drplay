@@ -165,6 +165,8 @@ export function VideoPlayerBar({
             <SportsLiveBadge
               clock={liveMeta.clock}
               matchStatus={liveMeta.status}
+              scoreHome={liveMeta.scoreHome}
+              scoreAway={liveMeta.scoreAway}
               playbackStatus={liveStatus}
               latencyMs={liveLatencyMs}
             />

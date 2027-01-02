@@ -4,7 +4,8 @@ const invokeMock = vi.hoisted(() => vi.fn());
 const toastMocks = vi.hoisted(() => ({
   showErrorToast: vi.fn(),
   showInfoToast: vi.fn(),
-  showSuccessToast: vi.fn(),
+  showSuccessToast:
+    vi.fn<(message: string, options?: { actions?: unknown[] }) => void>(),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
@@ -328,9 +329,9 @@ describe("sportsRecording event handling", () => {
     expect(
       useSportsRecordingStore.getState().recordings.map((r) => r.recordingId),
     ).toEqual(["rec_2"]);
-    expect(toastMocks.showSuccessToast).toHaveBeenCalledWith(
-      expect.stringContaining("sports.recording.stopped"),
-    );
+    const stoppedCall = toastMocks.showSuccessToast.mock.calls[0];
+    expect(stoppedCall?.[0]).toContain("sports.recording.stopped");
+    expect(stoppedCall?.[1]?.actions?.length).toBeGreaterThan(0);
     handleSportsRecordingEvent({
       kind: "failed",
       recordingId: "rec_2",

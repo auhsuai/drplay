@@ -12,6 +12,7 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 use tauri::State;
+use tauri_plugin_opener::OpenerExt;
 
 use super::recorder::{part_path_for, FreeSpaceFn, PART_SUFFIX};
 use super::recording::SportsRecordingManager;
@@ -634,6 +635,20 @@ pub fn sports_recordings_saved_list(
     state: State<'_, Arc<SportsRecordingManager>>,
 ) -> Result<SportsSavedRecordingsList, String> {
     state.saved_list()
+}
+
+#[tauri::command]
+pub fn sports_recordings_open_folder(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<SportsRecordingManager>>,
+) -> Result<(), String> {
+    let settings = state.settings()?;
+    app.opener()
+        .open_path(settings.recordings_dir, None::<&str>)
+        .map_err(|error| {
+            log::warn!("[sports-recordings] open folder failed: {error}");
+            "io [recordings] could not open recordings folder".to_string()
+        })
 }
 
 #[tauri::command]

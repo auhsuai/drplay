@@ -7,6 +7,11 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
+import { SportsLanguageBadge } from "./SportsLanguageBadge";
+import {
+  SportsContextMenu,
+  type SportsContextMenuItem,
+} from "./SportsContextMenu";
 import { useTranslation } from "react-i18next";
 import { useSportsRecordingStore } from "../../store/sportsRecordingStore";
 import type { Track } from "../../types";
@@ -48,6 +53,10 @@ export function SportsRecordingsPanel({
   const [deleting, setDeleting] = useState<SportsSavedRecording | null>(null);
   const [operating, setOperating] = useState(false);
   const pickBusyRef = useRef(false);
+  const [rowMenu, setRowMenu] = useState<{
+    position: { x: number; y: number };
+    item: SportsSavedRecording;
+  } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -116,6 +125,29 @@ export function SportsRecordingsPanel({
         setOperating(false);
       });
   };
+
+  const rowMenuItems: SportsContextMenuItem[] =
+    rowMenu === null
+      ? []
+      : [
+          {
+            id: "play",
+            label: t("sports.recordings.play"),
+            icon: FilePlay,
+            onClick: () => {
+              onPlay(buildRecordingTrack(rowMenu.item));
+            },
+          },
+          {
+            id: "delete",
+            label: t("sports.recordings.delete"),
+            icon: Trash2,
+            danger: true,
+            onClick: () => {
+              setDeleting(rowMenu.item);
+            },
+          },
+        ];
 
   return (
     <section
@@ -200,6 +232,14 @@ export function SportsRecordingsPanel({
             <li
               key={item.path}
               data-testid="sports-recording-row"
+              onContextMenu={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                setRowMenu({
+                  position: { x: event.clientX, y: event.clientY },
+                  item,
+                });
+              }}
               className="flex items-center gap-1.5 rounded-lg bg-white dark:bg-[#2a2b2f] px-2 py-1.5"
             >
               <button
@@ -223,16 +263,30 @@ export function SportsRecordingsPanel({
                   >
                     {item.displayName}
                   </span>
-                  <span className="truncate text-xs text-gray-500 dark:text-gray-400">
-                    {[
-                      item.sourceName,
-                      formatRecordingElapsed(item.durationMs),
-                      formatRecordingSize(item.sizeBytes),
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
+                  <span className="flex items-center gap-1.5 min-w-0 text-xs text-gray-500 dark:text-gray-400">
+                    {item.scoreHome !== null && item.scoreAway !== null ? (
+                      <span
+                        data-testid="sports-recording-score"
+                        className="shrink-0 rounded bg-brand-primary/10 px-1.5 py-0.5 text-[11px] font-semibold leading-none tabular-nums text-brand-text"
+                      >
+                        {item.scoreHome} - {item.scoreAway}
+                      </span>
+                    ) : null}
+                    <span className="truncate">
+                      {[
+                        item.sourceName,
+                        formatRecordingElapsed(item.durationMs),
+                        formatRecordingSize(item.sizeBytes),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
                   </span>
                 </span>
+                <SportsLanguageBadge
+                  language={item.language}
+                  testId="sports-recording-language"
+                />
                 {item.incomplete ? (
                   <span
                     data-testid="sports-recording-incomplete"
@@ -259,6 +313,13 @@ export function SportsRecordingsPanel({
         </ul>
       ) : null}
 
+      <SportsContextMenu
+        position={rowMenu?.position ?? null}
+        items={rowMenuItems}
+        onClose={() => {
+          setRowMenu(null);
+        }}
+      />
       <ConfirmDialog
         isOpen={deleting !== null}
         title={t("sports.recordings.delete_title")}

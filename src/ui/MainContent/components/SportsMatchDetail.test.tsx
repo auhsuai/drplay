@@ -635,4 +635,71 @@ describe("SportsMatchDetail multi-source list", () => {
     __resetSportsRecordingStoreForTests();
     useSportsRecordingStore.setState({ recordings: [] });
   });
+
+  it("shows the live action row, watches the best source and records without triggering playback", async () => {
+    __resetSportsRecordingStoreForTests();
+    mockedInvoke.mockImplementation((command: string) => {
+      if (command === "sports_match_sources") {
+        return Promise.resolve(
+          sourcesPayload([
+            source("g1", "Alpha", "green", {
+              language: "vi",
+              qualityHint: "HD",
+            }),
+            source("g2", "Beta", "green", { language: "en" }),
+          ]),
+        );
+      }
+      if (command === "sports_recording_start") {
+        return Promise.resolve({
+          recordingId: "rec_action",
+          matchId: "live1",
+          matchName: "Real Madrid vs Arsenal",
+          sourceId: "g1",
+          sourceName: "Alpha",
+          language: "vi",
+          elapsedMs: 0,
+          size: 0,
+          status: "recording",
+          diskLow: false,
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+    const onPlay = vi.fn<(track: Track) => void>();
+    render(
+      <SportsMatchDetail
+        matchId="live1"
+        fallbackName="Fallback"
+        onPlay={onPlay}
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("sports-source-list")).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("sports-live-actions")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("sports-watch-best"));
+    expect(onPlay).toHaveBeenCalledTimes(1);
+    expect(onPlay.mock.calls[0]?.[0].sports).toMatchObject({
+      matchId: "live1",
+      sourceId: "g1",
+      scoreHome: 1,
+      scoreAway: 0,
+    });
+
+    expect(screen.getByTestId("sports-live-record-action")).toBeInTheDocument();
+
+    onPlay.mockClear();
+    const rowRecord = screen.getAllByTestId("sports-source-record")[0];
+    if (rowRecord === undefined) throw new Error("missing row record button");
+    fireEvent.click(rowRecord);
+    await waitFor(() => {
+      expect(mockedInvoke).toHaveBeenCalledWith(
+        "sports_recording_start",
+        expect.objectContaining({ matchId: "live1", sourceId: "g1" }),
+      );
+    });
+    expect(onPlay).not.toHaveBeenCalled();
+    __resetSportsRecordingStoreForTests();
+  });
 });

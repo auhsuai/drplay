@@ -54,12 +54,14 @@ pub use commands::{
 };
 #[allow(unused_imports)]
 pub(crate) use recording::{
-    __cmd__sports_recording_start, __cmd__sports_recording_stop, __cmd__sports_recordings_list,
-    __tauri_command_name_sports_recording_start, __tauri_command_name_sports_recording_stop,
+    __cmd__sports_recording_start, __cmd__sports_recording_stop, __cmd__sports_recording_undo_stop,
+    __cmd__sports_recordings_list, __tauri_command_name_sports_recording_start,
+    __tauri_command_name_sports_recording_stop, __tauri_command_name_sports_recording_undo_stop,
     __tauri_command_name_sports_recordings_list,
 };
 pub use recording::{
-    sports_recording_start, sports_recording_stop, sports_recordings_list,
+    sports_recording_start, sports_recording_stop, sports_recording_undo_stop,
+    sports_recordings_list,
 };
 pub(crate) use recording::create_recording_manager;
 pub(crate) use recording_schedule::create_schedule_manager;
@@ -76,16 +78,17 @@ pub use recording_schedule::{
 };
 #[allow(unused_imports)]
 pub(crate) use recordings_library::{
-    __cmd__sports_recordings_get_settings, __cmd__sports_recordings_saved_delete,
-    __cmd__sports_recordings_saved_list, __cmd__sports_recordings_set_directory,
-    __tauri_command_name_sports_recordings_get_settings,
+    __cmd__sports_recordings_get_settings, __cmd__sports_recordings_open_folder,
+    __cmd__sports_recordings_saved_delete, __cmd__sports_recordings_saved_list,
+    __cmd__sports_recordings_set_directory, __tauri_command_name_sports_recordings_get_settings,
+    __tauri_command_name_sports_recordings_open_folder,
     __tauri_command_name_sports_recordings_saved_delete,
     __tauri_command_name_sports_recordings_saved_list,
     __tauri_command_name_sports_recordings_set_directory,
 };
 pub use recordings_library::{
-    sports_recordings_get_settings, sports_recordings_saved_delete,
-    sports_recordings_saved_list, sports_recordings_set_directory,
+    sports_recordings_get_settings, sports_recordings_open_folder,
+    sports_recordings_saved_delete, sports_recordings_saved_list, sports_recordings_set_directory,
 };
 pub use logo::init_sports_logos_root;
 pub(crate) use logo::SPORTS_LOGOS_DIR;

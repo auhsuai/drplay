@@ -31,6 +31,10 @@ import {
 } from "../../utils/sportsRecovery";
 import { isSportsTrack } from "../../utils/sportsRoot";
 import { applySportsStreamTrack } from "../../utils/sportsSourceSwitch";
+import {
+  buildAutoSwitchToastMessage,
+  type SportsTranslate,
+} from "../../utils/sportsPlaybackNotice";
 import { showErrorToast, showInfoToast } from "../../utils/simpleToast";
 
 const LOG_SOURCE = "sportsRecovery";
@@ -264,11 +268,16 @@ export function useSportsRecovery(): void {
           }
           markSportsSourceTried(baseMatchId, next.name);
           recordSportsAutoSwitch(baseMatchId, Date.now());
-          showInfoToast(
-            i18next.t("sports.playback.switching_source", {
-              name: next.name,
-            }),
-          );
+          const latencyMs = usePlayerStore.getState().sportsLiveLatencyMs;
+          const translate = i18next.t.bind(
+            i18next,
+          ) as unknown as SportsTranslate;
+          const toastMessage = buildAutoSwitchToastMessage(translate, {
+            from: baseSourceName,
+            to: next.name,
+            latencyMs,
+          });
+          showInfoToast(toastMessage);
           const candidate = buildSportsSourceTrack(baseTrack, next);
           try {
             const resolved = await resolveSportsPlaybackSource(candidate, {
@@ -281,6 +290,11 @@ export function useSportsRecovery(): void {
             applySportsStreamTrack(baseTrack, {
               ...candidate,
               streamUrl: resolved.url,
+            });
+            usePlayerStore.getState().setSportsLastSwitch({
+              from: baseSourceName,
+              to: next.name,
+              at: Date.now(),
             });
             flags.completed = true;
             return;

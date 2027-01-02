@@ -672,6 +672,8 @@
     "clear_cache_error": "Couldn't clear app data. Please try again.",
     "clear_cache_btn": "Clear app data",
     "download_location": "Download folder",
+    "sports_recordings_folder": "Sports recordings folder",
+    "select_sports_recordings_folder": "Choose sports recordings folder",
     "select_download_folder": "Choose download folder",
     "select_folder_error": "Couldn't choose that folder. Please try again.",
     "open_trash": "Open Trash",
@@ -1442,6 +1444,21 @@
   },
   "sports": {
     "root_name": "Sports",
+    "tabs": {
+      "matches": "Matches",
+      "recordings": "Recordings"
+    },
+    "card": {
+      "recording": "Recording",
+      "scheduled": "Scheduled"
+    },
+    "context": {
+      "watch_live": "Watch live",
+      "record": "Record match",
+      "stop_recording": "Stop recording",
+      "schedule": "Schedule recording",
+      "cancel_schedule": "Cancel schedule"
+    },
     "empty": "No matches to show right now.",
     "load_failed": "Couldn't load sports fixtures. Please try again.",
     "refresh": "Refresh sports",
@@ -1471,7 +1488,8 @@
     },
     "detail": {
       "loading": "Loading match…",
-      "not_found": "This match is no longer available."
+      "not_found": "This match is no longer available.",
+      "watch_best_source": "Watch best source"
     },
     "sources": {
       "title": "Stream sources",
@@ -1493,21 +1511,34 @@
       "source_unavailable": "This stream source isn't available right now. Try another source.",
       "network_error": "Network error while opening the stream. Try another source.",
       "open_failed": "Couldn't open this stream. Try another source.",
-      "switching_source": "Switching to {{name}}…",
+      "switching_source": "Switching source: {{from}} → {{to}}{{latency}}",
+      "notice_switched": "Switched source: {{from}} → {{to}}",
+      "notice_high_latency": "High latency (~{{seconds}}s)",
+      "notice_buffering_long": "Buffering for a while…",
       "all_sources_failed": "All live sources failed. Pick another source to keep watching.",
       "auto_switch_paused": "Auto source switching paused. Pick a source to continue.",
       "current_source": "Current source"
     },
     "recording": {
       "start": "Record",
+      "start_match": "Record match",
       "stop": "Stop recording",
       "pill_label": "Active recordings",
       "start_failed": "Couldn't start recording. Please try again.",
       "stop_failed": "Couldn't stop recording. Please try again.",
+      "stop_undo": "Stopped recording: {{name}}",
+      "undo": "Undo",
+      "undo_failed": "Couldn't undo stop. The recording was saved.",
+      "watch_now": "Watch now",
+      "open_folder": "Open folder",
+      "watch_now_failed": "Couldn't open the recording. Please try again.",
+      "open_folder_failed": "Couldn't open the recordings folder. Please try again.",
       "switched": "Recording source switched: {{from}} → {{to}}",
       "disk_low_label": "Low disk space",
       "disk_low": "Disk space is low ({{free}} left). Recording continues.",
       "disk_stopping": "Disk is full — stopping recording to keep the file safe.",
+      "disk_full_start": "Not enough disk space to start recording.",
+      "disk_full_stopped": "Disk is full — recording stopped and saved: {{name}}",
       "stopped": "Recording saved: {{name}}",
       "failed": "Recording failed: {{name}}. Partial file kept."
     },
@@ -1519,6 +1550,7 @@
       "recording": "Scheduled recording",
       "countdown": "Starts in {{time}}",
       "source_hint": "Best live source picked at kickoff",
+      "best_source": "Best source: {{source}}",
       "condition": "Keep the app open and the computer awake",
       "add_failed": "Couldn't schedule recording. Please try again.",
       "cancel_failed": "Couldn't cancel the schedule. Please try again.",

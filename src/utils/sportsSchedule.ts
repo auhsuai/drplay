@@ -9,6 +9,10 @@ import { useSportsRecordingStore } from "../store/sportsRecordingStore";
 import { captureError } from "./errorLog";
 import { showErrorToast, showInfoToast, showSuccessToast } from "./simpleToast";
 import { SportsRecordingError } from "./sportsRecording";
+import {
+  buildRecordingStoppedActions,
+  isSportsDiskStopReason,
+} from "./sportsRecordingActions";
 
 export const SPORTS_RECORDING_SCHEDULE_ADD_COMMAND =
   "sports_recording_schedule_add";
@@ -317,11 +321,22 @@ export function handleSportsScheduleEvent(event: SportsScheduleEvent): void {
       scheduleStore.upsertSchedule(event.schedule);
       showInfoToast(i18next.t("sports.schedule.started", { name }));
       return;
-    case "stopped":
+    case "stopped": {
       scheduleStore.upsertSchedule(event.schedule);
       useSportsRecordingStore.getState().bumpSavedRevision();
-      showSuccessToast(i18next.t("sports.schedule.stopped", { name }));
+      const actions = buildRecordingStoppedActions(event.path);
+      if (isSportsDiskStopReason(event.reason)) {
+        showErrorToast(
+          i18next.t("sports.recording.disk_full_stopped", { name }),
+          { actions },
+        );
+      } else {
+        showSuccessToast(i18next.t("sports.schedule.stopped", { name }), {
+          actions,
+        });
+      }
       return;
+    }
     case "failed":
       scheduleStore.upsertSchedule(event.schedule);
       if (event.schedule.status === "missed") {

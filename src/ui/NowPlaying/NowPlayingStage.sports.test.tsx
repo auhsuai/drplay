@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Track } from "../../types";
 import en from "../../locales/en/translation.json";
@@ -91,7 +91,40 @@ afterEach(() => {
 });
 
 describe("NowPlayingStage — live sports sources", () => {
-  it("opens the in-player source panel from the error banner instead of leaving the player", () => {
+  it("shows an in-player error screen with the manual source list and never leaves the player", () => {
+    const onBack = vi.fn();
+    render(
+      <NowPlayingStage
+        vm={vm(en.sports.playback.all_sources_failed)}
+        currentTrack={TRACK}
+        playback={{
+          isPlaying: true,
+          playMode: "normal",
+          onTogglePlayMode: vi.fn(),
+          isOpen: true,
+        }}
+        chrome={{
+          isFullscreen: false,
+          chromeVisible: true,
+          onBack,
+        }}
+        menu={{}}
+        backgroundStyle={{}}
+        isPipActive={false}
+      />,
+    );
+
+    expect(screen.getByTestId("sports-error-screen")).toBeInTheDocument();
+    expect(
+      screen.getByText(en.sports.playback.all_sources_failed),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("sports-source-panel-stub")).toBeInTheDocument();
+    expect(screen.getByTestId("sports-error-manual-list")).toBeInTheDocument();
+    expect(screen.queryByTestId("error-change-source")).toBeNull();
+    expect(onBack).not.toHaveBeenCalled();
+  });
+
+  it("still opens the in-player source panel from the error banner path", () => {
     const onBack = vi.fn();
     render(
       <NowPlayingStage
@@ -113,9 +146,6 @@ describe("NowPlayingStage — live sports sources", () => {
         isPipActive={false}
       />,
     );
-
-    expect(screen.queryByTestId("sports-source-panel-stub")).toBeNull();
-    fireEvent.click(screen.getByTestId("error-change-source"));
     expect(screen.getByTestId("sports-source-panel-stub")).toBeInTheDocument();
     expect(onBack).not.toHaveBeenCalled();
   });

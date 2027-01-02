@@ -51,6 +51,11 @@ import {
 import { notifySportsHalftimeOnEnter } from "../../../utils/sportsNotification";
 import { SportsMatchDetail } from "../components/SportsMatchDetail";
 import { SportsRecordingsPanel } from "../../components/SportsRecordingsPanel";
+import { SportsRootTabs } from "../../components/SportsRootTabs";
+import {
+  setSportsRootTab,
+  useSportsRootTab,
+} from "../../../utils/sportsRootTab";
 import { OmniboxResultRow } from "../components/OmniboxResultRow";
 import type { OmniboxState } from "../../../hooks/useOmnibox";
 import { HhpandaSearchSection } from "../components/HhpandaSearchSection";
@@ -234,6 +239,7 @@ export function MainContentBody({
   const webSourceEnabled = !isVirtualRoot || searchSources.web;
   const isSportsRootView =
     hhpandaGateEnabled && currentFolderId === SPORTS_ROOT_ID;
+  const sportsTab = useSportsRootTab();
   const sportsMatchDetailId =
     hhpandaGateEnabled && !hasSearchQuery
       ? parseSportsMatchFolderId(currentFolderId)
@@ -663,43 +669,47 @@ export function MainContentBody({
       ) : (
         <>
           {isSportsRootView && !hasSearchQuery ? (
-            <SportsRecordingsPanel onPlay={handlePlay} />
+            <SportsRootTabs value={sportsTab} onChange={setSportsRootTab} />
           ) : null}
-          {!hasSearchQuery && (
-            <>
-              <HhpandaListingStatus
-                currentFolderId={currentFolderId}
-                refresh={hhpandaRefresh}
-              />
-              <SieutamphimListingStatus
-                currentFolderId={currentFolderId}
-                refresh={stpRefresh}
-              />
-              <Source3ListingStatus
-                currentFolderId={currentFolderId}
-                refresh={source3Refresh}
-              />
-              <SportsListingStatus
-                currentFolderId={currentFolderId}
-                refresh={sportsRefresh}
-              />
-            </>
-          )}
-          {bodyView.kind === "settings" ? (
-            <div className="text-gray-500">{t("settings.coming_soon")}</div>
+          {isSportsRootView && !hasSearchQuery && sportsTab === "recordings" ? (
+            <SportsRecordingsPanel onPlay={handlePlay} />
           ) : (
             <>
-              {hasSearchQuery ? (
-                // Fixed-height slot so showing/hiding the ONE search indicator
-                // never shifts the list below it.
-                <div
-                  data-testid="search-loading-slot"
-                  className="h-7 flex items-center justify-center"
-                >
-                  {anySearchLoading ? searchLoadingIndicator(t, "") : null}
-                </div>
-              ) : null}
-              {/* Deterministic skeleton: SkeletonRowList keeps its natural row
+              {!hasSearchQuery && (
+                <>
+                  <HhpandaListingStatus
+                    currentFolderId={currentFolderId}
+                    refresh={hhpandaRefresh}
+                  />
+                  <SieutamphimListingStatus
+                    currentFolderId={currentFolderId}
+                    refresh={stpRefresh}
+                  />
+                  <Source3ListingStatus
+                    currentFolderId={currentFolderId}
+                    refresh={source3Refresh}
+                  />
+                  <SportsListingStatus
+                    currentFolderId={currentFolderId}
+                    refresh={sportsRefresh}
+                  />
+                </>
+              )}
+              {bodyView.kind === "settings" ? (
+                <div className="text-gray-500">{t("settings.coming_soon")}</div>
+              ) : (
+                <>
+                  {hasSearchQuery ? (
+                    // Fixed-height slot so showing/hiding the ONE search indicator
+                    // never shifts the list below it.
+                    <div
+                      data-testid="search-loading-slot"
+                      className="h-7 flex items-center justify-center"
+                    >
+                      {anySearchLoading ? searchLoadingIndicator(t, "") : null}
+                    </div>
+                  ) : null}
+                  {/* Deterministic skeleton: SkeletonRowList keeps its natural row
                 height (72px) + 12px gap and useSkeletonRows() already returns
                 enough rows to cover the region. No percentage-derived wrapper
                 and no flex-1 stretching — that relied on the WebView resolving
@@ -707,194 +717,202 @@ export function MainContentBody({
                 [data-drop-region] container. isListingPending (Dexie mirror not
                 answered yet) shares the same skeleton contract as isLoading and
                 crossfades to the list without remounting the scroll container. */}
-              <SkeletonTransition
-                loading={(isLoading || isListingPending) && !noSearchSources}
-                contentKey={contentKey}
-                onRetry={onRefresh}
-                data-testid="main-content-transition"
-                skeleton={
-                  <div role="status" aria-label={t("loading")}>
-                    <SkeletonRowList rows={skeletonRows} />
-                  </div>
-                }
-              >
-                {bodyView.kind === "empty" ? (
-                  // A search half still in flight owns this frame: the result set
-                  // is unknown, so neither "no results" nor "no audio" is truthful
-                  // (S-03) — skeleton rows plus the single indicator above.
-                  bodyView.reason === "search-loading" ? (
-                    <div role="status" aria-label={t("loading")}>
-                      <SkeletonRowList rows={skeletonRows} />
-                    </div>
-                  ) : (
-                    <div className="text-gray-500 py-10 text-center">
-                      {bodyView.reason === "search-empty" ? (
-                        noSearchSources ? (
-                          <div
-                            data-testid="search-sources-empty"
-                            className="flex flex-col items-center gap-3"
-                          >
-                            <p>{t("search.sources_empty")}</p>
-                            <p className="text-sm text-gray-400 dark:text-gray-500">
-                              {t("search.sources_empty_hint")}
-                            </p>
-                            <button
-                              type="button"
-                              data-testid="search-sources-open-settings"
-                              onClick={onOpenSearchSettings}
-                              className="px-5 py-2.5 bg-brand-primary hover:bg-brand-hover text-white rounded-xl text-sm font-medium transition-colors"
-                            >
-                              {t("search.open_settings")}
-                            </button>
-                          </div>
-                        ) : showGlobalWebError ? (
-                          <SearchErrorBox
-                            testId="web-search-error"
-                            message={t("drive.search_error")}
-                            onRetry={handleRetryAllSearches}
-                          />
-                        ) : (
-                          t("drive.no_search_results")
-                        )
-                      ) : bodyView.reason === "listing-error" ? (
-                        <div className="flex flex-col items-center gap-3">
-                          <p className="flex items-center gap-2 text-red-500">
-                            <CircleAlert
-                              className="w-4 h-4 shrink-0"
-                              aria-hidden
-                            />
-                            {t("drive.listing_error")}
-                          </p>
-                          <button
-                            type="button"
-                            onClick={onRefresh}
-                            className="px-5 py-2.5 bg-brand-primary hover:bg-brand-hover text-white rounded-xl text-sm font-medium transition-colors"
-                          >
-                            {t("common.retry")}
-                          </button>
-                        </div>
-                      ) : bodyView.reason === "telegram-empty" ? (
-                        t("telegram_root.empty")
-                      ) : bodyView.reason ===
-                        "telegram-scanning" ? null : isSportsRootView ? (
-                        t("sports.empty")
-                      ) : (
-                        t("drive.no_audio")
-                      )}
-                    </div>
-                  )
-                ) : (
-                  <>
-                    {isSearchTruncated ? (
-                      // S-05: the cap is deliberate (perf), so the counter above is NOT
-                      // a total. Say so explicitly instead of letting "10 pages" read
-                      // as "everything". `filteredItems.length` is the number of hits
-                      // that actually arrived (the capped set).
-                      <div
-                        data-testid="search-truncated-notice"
-                        role="status"
-                        className="text-gray-500 pb-3 text-center text-sm"
-                      >
-                        {t("drive.results_truncated", {
-                          shown: explorer.filteredItems.length,
-                          total: searchTotalMatchesField,
-                          count: searchTotalMatchesField,
-                        })}
+                  <SkeletonTransition
+                    loading={
+                      (isLoading || isListingPending) && !noSearchSources
+                    }
+                    contentKey={contentKey}
+                    onRetry={onRefresh}
+                    data-testid="main-content-transition"
+                    skeleton={
+                      <div role="status" aria-label={t("loading")}>
+                        <SkeletonRowList rows={skeletonRows} />
                       </div>
-                    ) : null}
-                    {hasOmniboxRow ? (
-                      <OmniboxResultRow
-                        target={omnibox.target}
-                        errorCode={omnibox.errorCode}
-                        onActivate={onOmniboxActivate}
-                        onAddToRoot={onOmniboxAddToRoot}
-                      />
-                    ) : null}
-                    {hasHhpandaSearch ||
-                    (!isGlobalSearch && hhpandaSearch.status === "error") ? (
-                      <HhpandaSearchSection
-                        state={hhpandaSearch}
-                        onSelect={onHhpandaShowSelect}
-                        onRetry={hhpandaSearch.retry}
-                        showSourceBadge={isGlobalSearch}
-                      />
-                    ) : null}
-                    {hasStpSearch ||
-                    (!isGlobalSearch && stpSearch.status === "error") ? (
-                      <SieutamphimSearchSection
-                        state={stpSearch}
-                        onSelect={onStpShowSelect}
-                        onRetry={stpSearch.retry}
-                        showSourceBadge={isGlobalSearch}
-                      />
-                    ) : null}
-                    {hasSource3Search ||
-                    (!isGlobalSearch && source3Search.status === "error") ? (
-                      <Source3SearchSection
-                        state={source3Search}
-                        onSelect={onSource3ShowSelect}
-                        onRetry={source3Search.retry}
-                        showSourceBadge={isGlobalSearch}
-                      />
-                    ) : null}
-                    <VirtualizedSongList
-                      ref={virtualizedListRef}
-                      scrollElementRef={mainRef}
-                      items={listItems}
-                      treeMetaById={treeMetaById}
-                      filePathsById={filePathsById}
-                      onPlay={handlePlay}
-                      onOpenFolder={onOpenFolder}
-                      token={token}
-                      currentFolderId={currentFolderId}
-                      currentFolderName={currentFolderName}
-                      folderHistory={folderHistory}
-                      flashTarget={flashTarget}
-                      currentTrackId={currentTrack?.id}
-                      isPlaying={isPlaying}
-                      onRefresh={onRefresh}
-                      onRemoveItem={onRemoveItem}
-                      restorePosition={restoreForList}
-                      onPositionChange={handlePositionChange}
-                      onActiveItemChange={onActiveItemChange}
-                      watchProgressById={watchProgressById}
-                      isSelectionMode={explorer.isSelectionMode}
-                      selectedIds={explorer.selectedIds}
-                      onToggleSelection={explorer.handleToggleSelection}
-                      onEnableSelectionMode={explorer.handleEnableSelectionMode}
-                      onSelectionClick={explorer.handleSelectionClick}
-                      onBulkMoveClick={onBulkMoveClick}
-                      onBulkDeleteClick={onBulkDeleteClick}
-                      onBulkDownloadClick={onBulkDownloadClick}
-                      onBulkAddToQueueClick={onBulkAddToQueueClick}
-                      onBulkAddToPlaylist={onBulkAddToPlaylist}
-                      onBulkCopyClick={onBulkCopyClick}
-                      onBulkCopyToTelegramClick={onBulkCopyToTelegramClick}
-                      hideRowMenus={hideListChrome}
-                      hideRowColumns={hideListChrome}
-                      sharedContext={sharedContext}
-                      columnsConfig={columnsConfig}
-                      ariaBusy={isListBusy}
-                    />
+                    }
+                  >
+                    {bodyView.kind === "empty" ? (
+                      // A search half still in flight owns this frame: the result set
+                      // is unknown, so neither "no results" nor "no audio" is truthful
+                      // (S-03) — skeleton rows plus the single indicator above.
+                      bodyView.reason === "search-loading" ? (
+                        <div role="status" aria-label={t("loading")}>
+                          <SkeletonRowList rows={skeletonRows} />
+                        </div>
+                      ) : (
+                        <div className="text-gray-500 py-10 text-center">
+                          {bodyView.reason === "search-empty" ? (
+                            noSearchSources ? (
+                              <div
+                                data-testid="search-sources-empty"
+                                className="flex flex-col items-center gap-3"
+                              >
+                                <p>{t("search.sources_empty")}</p>
+                                <p className="text-sm text-gray-400 dark:text-gray-500">
+                                  {t("search.sources_empty_hint")}
+                                </p>
+                                <button
+                                  type="button"
+                                  data-testid="search-sources-open-settings"
+                                  onClick={onOpenSearchSettings}
+                                  className="px-5 py-2.5 bg-brand-primary hover:bg-brand-hover text-white rounded-xl text-sm font-medium transition-colors"
+                                >
+                                  {t("search.open_settings")}
+                                </button>
+                              </div>
+                            ) : showGlobalWebError ? (
+                              <SearchErrorBox
+                                testId="web-search-error"
+                                message={t("drive.search_error")}
+                                onRetry={handleRetryAllSearches}
+                              />
+                            ) : (
+                              t("drive.no_search_results")
+                            )
+                          ) : bodyView.reason === "listing-error" ? (
+                            <div className="flex flex-col items-center gap-3">
+                              <p className="flex items-center gap-2 text-red-500">
+                                <CircleAlert
+                                  className="w-4 h-4 shrink-0"
+                                  aria-hidden
+                                />
+                                {t("drive.listing_error")}
+                              </p>
+                              <button
+                                type="button"
+                                onClick={onRefresh}
+                                className="px-5 py-2.5 bg-brand-primary hover:bg-brand-hover text-white rounded-xl text-sm font-medium transition-colors"
+                              >
+                                {t("common.retry")}
+                              </button>
+                            </div>
+                          ) : bodyView.reason === "telegram-empty" ? (
+                            t("telegram_root.empty")
+                          ) : bodyView.reason ===
+                            "telegram-scanning" ? null : isSportsRootView ? (
+                            t("sports.empty")
+                          ) : (
+                            t("drive.no_audio")
+                          )}
+                        </div>
+                      )
+                    ) : (
+                      <>
+                        {isSearchTruncated ? (
+                          // S-05: the cap is deliberate (perf), so the counter above is NOT
+                          // a total. Say so explicitly instead of letting "10 pages" read
+                          // as "everything". `filteredItems.length` is the number of hits
+                          // that actually arrived (the capped set).
+                          <div
+                            data-testid="search-truncated-notice"
+                            role="status"
+                            className="text-gray-500 pb-3 text-center text-sm"
+                          >
+                            {t("drive.results_truncated", {
+                              shown: explorer.filteredItems.length,
+                              total: searchTotalMatchesField,
+                              count: searchTotalMatchesField,
+                            })}
+                          </div>
+                        ) : null}
+                        {hasOmniboxRow ? (
+                          <OmniboxResultRow
+                            target={omnibox.target}
+                            errorCode={omnibox.errorCode}
+                            onActivate={onOmniboxActivate}
+                            onAddToRoot={onOmniboxAddToRoot}
+                          />
+                        ) : null}
+                        {hasHhpandaSearch ||
+                        (!isGlobalSearch &&
+                          hhpandaSearch.status === "error") ? (
+                          <HhpandaSearchSection
+                            state={hhpandaSearch}
+                            onSelect={onHhpandaShowSelect}
+                            onRetry={hhpandaSearch.retry}
+                            showSourceBadge={isGlobalSearch}
+                          />
+                        ) : null}
+                        {hasStpSearch ||
+                        (!isGlobalSearch && stpSearch.status === "error") ? (
+                          <SieutamphimSearchSection
+                            state={stpSearch}
+                            onSelect={onStpShowSelect}
+                            onRetry={stpSearch.retry}
+                            showSourceBadge={isGlobalSearch}
+                          />
+                        ) : null}
+                        {hasSource3Search ||
+                        (!isGlobalSearch &&
+                          source3Search.status === "error") ? (
+                          <Source3SearchSection
+                            state={source3Search}
+                            onSelect={onSource3ShowSelect}
+                            onRetry={source3Search.retry}
+                            showSourceBadge={isGlobalSearch}
+                          />
+                        ) : null}
+                        <VirtualizedSongList
+                          ref={virtualizedListRef}
+                          scrollElementRef={mainRef}
+                          items={listItems}
+                          treeMetaById={treeMetaById}
+                          filePathsById={filePathsById}
+                          onPlay={handlePlay}
+                          onOpenFolder={onOpenFolder}
+                          token={token}
+                          currentFolderId={currentFolderId}
+                          currentFolderName={currentFolderName}
+                          folderHistory={folderHistory}
+                          flashTarget={flashTarget}
+                          currentTrackId={currentTrack?.id}
+                          isPlaying={isPlaying}
+                          onRefresh={onRefresh}
+                          onRemoveItem={onRemoveItem}
+                          restorePosition={restoreForList}
+                          onPositionChange={handlePositionChange}
+                          onActiveItemChange={onActiveItemChange}
+                          watchProgressById={watchProgressById}
+                          isSelectionMode={explorer.isSelectionMode}
+                          selectedIds={explorer.selectedIds}
+                          onToggleSelection={explorer.handleToggleSelection}
+                          onEnableSelectionMode={
+                            explorer.handleEnableSelectionMode
+                          }
+                          onSelectionClick={explorer.handleSelectionClick}
+                          onBulkMoveClick={onBulkMoveClick}
+                          onBulkDeleteClick={onBulkDeleteClick}
+                          onBulkDownloadClick={onBulkDownloadClick}
+                          onBulkAddToQueueClick={onBulkAddToQueueClick}
+                          onBulkAddToPlaylist={onBulkAddToPlaylist}
+                          onBulkCopyClick={onBulkCopyClick}
+                          onBulkCopyToTelegramClick={onBulkCopyToTelegramClick}
+                          hideRowMenus={hideListChrome}
+                          hideRowColumns={hideListChrome}
+                          sharedContext={sharedContext}
+                          columnsConfig={columnsConfig}
+                          ariaBusy={isListBusy}
+                        />
 
-                    <div
-                      data-testid="main-pagination-chrome"
-                      className="sticky bottom-0 py-1 transition-opacity duration-200"
-                    >
-                      <PaginationControls
-                        currentPage={explorer.currentPage}
-                        totalPages={debugTotalPages ?? explorer.totalPages}
-                        setCurrentPage={explorer.setCurrentPage}
-                        onScrollTop={() =>
-                          virtualizedListRef.current?.scrollToIndex(0, {
-                            align: "start",
-                          })
-                        }
-                      />
-                    </div>
-                  </>
-                )}
-              </SkeletonTransition>
+                        <div
+                          data-testid="main-pagination-chrome"
+                          className="sticky bottom-0 py-1 transition-opacity duration-200"
+                        >
+                          <PaginationControls
+                            currentPage={explorer.currentPage}
+                            totalPages={debugTotalPages ?? explorer.totalPages}
+                            setCurrentPage={explorer.setCurrentPage}
+                            onScrollTop={() =>
+                              virtualizedListRef.current?.scrollToIndex(0, {
+                                align: "start",
+                              })
+                            }
+                          />
+                        </div>
+                      </>
+                    )}
+                  </SkeletonTransition>
+                </>
+              )}
             </>
           )}
         </>

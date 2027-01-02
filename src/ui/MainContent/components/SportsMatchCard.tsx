@@ -1,9 +1,34 @@
 import { useState } from "react";
-import { Shield } from "lucide-react";
+import { CalendarClock, Circle, Play, Shield, Square, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { SportsFixtureRow } from "../../../db/types";
 import { useSportsNow } from "../../../hooks/useSportsNow";
 import type { SportsTeamKind } from "../../../utils/sportsApi";
+import { captureError } from "../../../utils/errorLog";
+import { showErrorToast } from "../../../utils/simpleToast";
+import { buildSportsMatchContextItemIds } from "../../../utils/sportsMatchContext";
+import {
+  SportsRecordingError,
+  startSportsRecording,
+  stopSportsRecordingWithFeedback,
+} from "../../../utils/sportsRecording";
+import {
+  addSportsRecordingSchedule,
+  cancelSportsRecordingSchedule,
+} from "../../../utils/sportsSchedule";
+import {
+  activeRecordingForMatch,
+  useSportsRecordingStore,
+} from "../../../store/sportsRecordingStore";
+import {
+  isActiveSchedule,
+  scheduleForMatch,
+  useSportsScheduleStore,
+} from "../../../store/sportsScheduleStore";
+import {
+  SportsContextMenu,
+  type SportsContextMenuItem,
+} from "../../components/SportsContextMenu";
 import {
   getSportsScoreDisplay,
   getSportsStatusLabelKey,
@@ -126,6 +151,19 @@ export function SportsMatchCard({
   const led = resolveSportsLed(match, now);
   const stageText = score.stageLabel ?? score.clock;
   const ledLabel = led !== null ? t(SPORTS_LED_LABEL_KEY[led]) : "";
+  const activeRecording = useSportsRecordingStore((state) =>
+    activeRecordingForMatch(state.recordings, match.id),
+  );
+  const rawSchedule = useSportsScheduleStore((state) =>
+    scheduleForMatch(state.schedules, match.id),
+  );
+  const activeSchedule = isActiveSchedule(rawSchedule)
+    ? rawSchedule
+    : undefined;
+  const [menuPosition, setMenuPosition] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
 
   let timeText = time.text;
   if (time.kind === "countdown") {
@@ -144,6 +182,115 @@ export function SportsMatchCard({
     onOpen?.();
   };
 
+  const logMatchActionFailure = (action: string, error: unknown): void => {
+    void captureError({
+      level: "warn",
+      source: "sportsMatchCard",
+      message: `${action}-failed:${error instanceof Error ? error.name : "unknown"}`,
+    });
+  };
+
+  const contextItems: SportsContextMenuItem[] = buildSportsMatchContextItemIds(
+    match,
+    now,
+    {
+      hasRecording: activeRecording !== undefined,
+      hasActiveSchedule: activeSchedule !== undefined,
+    },
+  ).map((id) => {
+    if (id === "watch") {
+      return {
+        id,
+        label: t("sports.context.watch_live"),
+        icon: Play,
+        onClick: () => {
+          onOpen?.();
+        },
+      };
+    }
+    if (id === "record") {
+      return {
+        id,
+        label: t("sports.context.record"),
+        icon: Circle,
+        onClick: () => {
+          void startSportsRecording({
+            matchId: match.id,
+            matchName: match.title,
+            homeTeam: match.homeTeam,
+            awayTeam: match.awayTeam,
+            leagueName: match.leagueName,
+            kickoffUtc: match.kickoffUtc,
+            ...(match.scoreHome !== undefined
+              ? { scoreHome: match.scoreHome }
+              : {}),
+            ...(match.scoreAway !== undefined
+              ? { scoreAway: match.scoreAway }
+              : {}),
+          }).catch((error: unknown) => {
+            logMatchActionFailure("record-start", error);
+            showErrorToast(
+              error instanceof SportsRecordingError &&
+                error.rustCode === "disk_full"
+                ? t("sports.recording.disk_full_start")
+                : t("sports.recording.start_failed"),
+            );
+          });
+        },
+      };
+    }
+    if (id === "stop_record") {
+      return {
+        id,
+        label: t("sports.context.stop_recording"),
+        icon: Square,
+        onClick: () => {
+          if (activeRecording !== undefined) {
+            void stopSportsRecordingWithFeedback(activeRecording.recordingId);
+          }
+        },
+      };
+    }
+    if (id === "schedule") {
+      return {
+        id,
+        label: t("sports.context.schedule"),
+        icon: CalendarClock,
+        onClick: () => {
+          void addSportsRecordingSchedule({
+            matchId: match.id,
+            matchName: match.title,
+            kickoffUtc: match.kickoffUtc,
+            homeTeam: match.homeTeam,
+            awayTeam: match.awayTeam,
+            leagueName: match.leagueName,
+            leagueKey: match.leagueKey,
+          }).catch((error: unknown) => {
+            logMatchActionFailure("schedule-add", error);
+            showErrorToast(t("sports.schedule.add_failed"));
+          });
+        },
+      };
+    }
+    return {
+      id,
+      label: t("sports.context.cancel_schedule"),
+      icon: X,
+      onClick: () => {
+        void cancelSportsRecordingSchedule(match.id).catch((error: unknown) => {
+          logMatchActionFailure("schedule-cancel", error);
+          showErrorToast(t("sports.schedule.cancel_failed"));
+        });
+      },
+    };
+  });
+
+  const showMeta =
+    statusKey !== null ||
+    match.headline !== undefined ||
+    activeRecording !== undefined ||
+    activeSchedule !== undefined;
+
   return (
     <div className="group relative w-full rounded-xl transition-all duration-300 hover:-translate-y-1 cursor-pointer">
       {/* min-h-[72px] matches the standard row (p-3 24px + 48px content) so
@@ -154,6 +301,12 @@ export function SportsMatchCard({
         role="button"
         tabIndex={0}
         onClick={handleClick}
+        onContextMenu={(event) => {
+          if (contextItems.length === 0) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setMenuPosition({ x: event.clientX, y: event.clientY });
+        }}
         onKeyDown={(event) => {
           if (event.key !== "Enter" && event.key !== " ") return;
           event.preventDefault();
@@ -220,11 +373,37 @@ export function SportsMatchCard({
               </span>
             )}
           </h3>
-          {statusKey !== null || match.headline !== undefined ? (
+          {showMeta ? (
             <div
               data-testid="sports-meta"
               className="flex items-center gap-2 text-[13px] text-gray-500 dark:text-gray-400 mt-0.5 min-w-0"
             >
+              {activeRecording !== undefined ? (
+                <span
+                  data-testid="sports-card-recording"
+                  role="status"
+                  aria-label={t("sports.card.recording")}
+                  title={t("sports.card.recording")}
+                  className="shrink-0 inline-flex items-center gap-1 text-[11px] font-semibold text-red-500"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="w-2 h-2 rounded-full bg-red-500 animate-pulse"
+                  />
+                  {t("sports.card.recording")}
+                </span>
+              ) : null}
+              {activeSchedule !== undefined ? (
+                <span
+                  data-testid="sports-card-scheduled"
+                  role="img"
+                  aria-label={t("sports.card.scheduled")}
+                  title={t("sports.card.scheduled")}
+                  className="shrink-0 inline-flex items-center text-brand-text"
+                >
+                  <CalendarClock className="w-3.5 h-3.5" aria-hidden="true" />
+                </span>
+              ) : null}
               {statusKey !== null ? (
                 <span
                   data-testid="sports-status-label"
@@ -278,6 +457,13 @@ export function SportsMatchCard({
           />
         ) : null}
       </div>
+      <SportsContextMenu
+        position={menuPosition}
+        items={contextItems}
+        onClose={() => {
+          setMenuPosition(null);
+        }}
+      />
     </div>
   );
 }

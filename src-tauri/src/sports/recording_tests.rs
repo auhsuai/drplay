@@ -683,6 +683,97 @@ async fn exhausted_sources_fail_clearly_keep_part_and_redact_secrets() {
 }
 
 // ---------------------------------------------------------------------------
+// Stop undo grace
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn undo_stop_cancels_pending_grace_and_grace_expiry_finalizes() {
+    let dir = TestDir::new();
+    let server = MockServer::start(Arc::new(|req| match req.path.as_str() {
+        "/live/entry.m3u8" => MockReply::ok(playlist(0, &["/seg/0"], false)),
+        "/seg/0" => MockReply::ok(b"AAA".to_vec()),
+        _ => MockReply::status(404, "missing"),
+    }));
+    let (sink, events) = event_sink();
+    let manager = SportsRecordingManager::new(
+        test_config(&dir, None),
+        Arc::new(PassthroughResolver),
+        sink,
+    );
+    let info = manager
+        .start(RecordingStartRequest {
+            match_id: "m-undo".to_string(),
+            match_name: "Undo Match".to_string(),
+            sources: vec![test_source(
+                "ss_a",
+                "VN A",
+                Some("vi"),
+                Some("green"),
+                Some("HD"),
+                server.url("/live/entry.m3u8"),
+                None,
+            )],
+            preferred_source_id: None,
+        })
+        .await
+        .expect("start");
+
+    manager
+        .stop_with_undo_grace(&info.recording_id, Duration::from_millis(80))
+        .expect("grace stop requested");
+    manager
+        .undo_stop(&info.recording_id)
+        .expect("undo stop cancels grace");
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let still_active = manager
+        .list()
+        .into_iter()
+        .find(|item| item.recording_id == info.recording_id)
+        .expect("recording stays active after undo");
+    assert_eq!(still_active.status, super::recording::RecordingStatus::Recording);
+
+    manager.stop(&info.recording_id).expect("immediate stop");
+    wait_until_empty(&manager).await;
+
+    let info2 = manager
+        .start(RecordingStartRequest {
+            match_id: "m-undo2".to_string(),
+            match_name: "Undo Match 2".to_string(),
+            sources: vec![test_source(
+                "ss_a",
+                "VN A",
+                Some("vi"),
+                Some("green"),
+                Some("HD"),
+                server.url("/live/entry.m3u8"),
+                None,
+            )],
+            preferred_source_id: None,
+        })
+        .await
+        .expect("start second");
+    manager
+        .stop_with_undo_grace(&info2.recording_id, Duration::from_millis(30))
+        .expect("grace stop requested");
+    wait_for_event(&events, |event| match event {
+        SportsRecordingEvent::Stopped { recording_id, .. } => recording_id == &info2.recording_id,
+        _ => false,
+    })
+    .await;
+    wait_until_empty(&manager).await;
+}
+
+#[test]
+fn start_disk_precheck_reports_disk_full_only_below_stop_threshold() {
+    use super::recorder::{DISK_STOP_BYTES, DISK_WARN_BYTES};
+    assert!(super::recording::disk_start_error(None).is_none());
+    assert!(super::recording::disk_start_error(Some(DISK_WARN_BYTES)).is_none());
+    assert!(super::recording::disk_start_error(Some(DISK_STOP_BYTES - 1))
+        .expect("disk full error")
+        .contains("disk_full"));
+}
+
+// ---------------------------------------------------------------------------
 // Disk warning / clean disk-full stop
 // ---------------------------------------------------------------------------
 

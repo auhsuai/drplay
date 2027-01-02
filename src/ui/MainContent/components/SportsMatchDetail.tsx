@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CircleAlert, RefreshCw } from "lucide-react";
+import { CircleAlert, Play, RefreshCw } from "lucide-react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useTranslation } from "react-i18next";
 import { db } from "../../../db/db";
@@ -200,6 +200,7 @@ export function SportsMatchDetail({
     () => sortSportsSources(sourcesState.data?.sources ?? []),
     [sourcesState.data],
   );
+  const bestSource = sortedSources[0];
 
   const focusSourceList = () => {
     const list = sourceListRef.current;
@@ -261,6 +262,35 @@ export function SportsMatchDetail({
       }`
     : `${row.homeTeam} vs ${row.awayTeam}`;
 
+  const playSource = (picked: SportsStreamSource): void => {
+    setSelectedSourceId(picked.id);
+    if (onPlay === undefined) return;
+    if (errorInfo !== null) setErrorInfo(null);
+    onPlay({
+      id: sportsSourceId(matchId, picked.id),
+      title: row.title || fallbackName,
+      artist: `${row.leagueName} · ${picked.name}`,
+      streamUrl: "",
+      source: SPORTS_ROOT_SOURCE,
+      originalName: `${row.title || fallbackName}.mp4`,
+      sports: {
+        matchId,
+        sourceId: picked.id,
+        sourceName: picked.name,
+        leagueName: row.leagueName,
+        homeTeam: row.homeTeam,
+        awayTeam: row.awayTeam,
+        status: row.status,
+        ...(row.clock !== undefined ? { clock: row.clock } : {}),
+        ...(row.scoreHome !== undefined ? { scoreHome: row.scoreHome } : {}),
+        ...(row.scoreAway !== undefined ? { scoreAway: row.scoreAway } : {}),
+        ...(picked.language === "vi" || picked.language === "en"
+          ? { language: picked.language }
+          : {}),
+      },
+    });
+  };
+
   const data = sourcesState.data;
   const playError =
     errorInfo !== null &&
@@ -315,6 +345,15 @@ export function SportsMatchDetail({
             leagueName={row.leagueName}
             leagueKey={row.leagueKey}
             canSchedule={row.status === "upcoming"}
+            bestSource={
+              bestSource !== undefined
+                ? {
+                    name: bestSource.name,
+                    language: bestSource.language,
+                    qualityHint: bestSource.qualityHint,
+                  }
+                : undefined
+            }
             testId="sports-match-schedule"
           />
         </div>
@@ -332,6 +371,40 @@ export function SportsMatchDetail({
           />
         ) : null}
       </div>
+
+      {eligible || activeRecording !== undefined ? (
+        <div
+          data-testid="sports-live-actions"
+          className="flex flex-wrap items-center gap-2"
+        >
+          <button
+            type="button"
+            data-testid="sports-watch-best"
+            disabled={bestSource === undefined}
+            onClick={() => {
+              if (bestSource !== undefined) playSource(bestSource);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full bg-brand-primary hover:bg-brand-hover px-3.5 py-1.5 text-xs font-semibold text-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40"
+          >
+            <Play className="w-3.5 h-3.5 shrink-0 fill-current" aria-hidden />
+            {t("sports.detail.watch_best_source")}
+          </button>
+          {activeRecording === undefined ? (
+            <SportsRecordingControl
+              matchId={matchId}
+              matchName={row.title || fallbackName}
+              homeTeam={row.homeTeam}
+              awayTeam={row.awayTeam}
+              leagueName={row.leagueName}
+              kickoffUtc={row.kickoffUtc}
+              scoreHome={row.scoreHome}
+              scoreAway={row.scoreAway}
+              showIdleLabel
+              testId="sports-live-record-action"
+            />
+          ) : null}
+        </div>
+      ) : null}
 
       <div>
         <div className="flex items-center justify-between gap-3 mb-2">
@@ -434,33 +507,8 @@ export function SportsMatchDetail({
                   selected={selectedSourceId === source.id}
                   showRecord={activeRecording === undefined}
                   onSelect={(id) => {
-                    setSelectedSourceId(id);
                     const picked = sortedSources.find((item) => item.id === id);
-                    if (picked === undefined || onPlay === undefined) return;
-                    if (errorInfo !== null) setErrorInfo(null);
-                    onPlay({
-                      id: sportsSourceId(matchId, picked.id),
-                      title: row.title || fallbackName,
-                      artist: `${row.leagueName} · ${picked.name}`,
-                      streamUrl: "",
-                      source: SPORTS_ROOT_SOURCE,
-                      originalName: `${row.title || fallbackName}.mp4`,
-                      sports: {
-                        matchId,
-                        sourceId: picked.id,
-                        sourceName: picked.name,
-                        leagueName: row.leagueName,
-                        homeTeam: row.homeTeam,
-                        awayTeam: row.awayTeam,
-                        status: row.status,
-                        ...(row.clock !== undefined
-                          ? { clock: row.clock }
-                          : {}),
-                        ...(picked.language === "vi" || picked.language === "en"
-                          ? { language: picked.language }
-                          : {}),
-                      },
-                    });
+                    if (picked !== undefined) playSource(picked);
                   }}
                 />
               ))}

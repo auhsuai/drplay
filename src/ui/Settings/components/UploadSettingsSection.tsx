@@ -6,6 +6,7 @@ import { UploadChunkDropdown } from "./UploadChunkDropdown";
 import { UploadConflictDropdown } from "./UploadConflictDropdown";
 import { UploadFabBehaviorDropdown } from "./UploadFabBehaviorDropdown";
 import { MediaDownloadCooldownSection } from "./MediaDownloadCooldownSection";
+import { SportsRecordingsFolderRow } from "../../components/SportsRecordingsFolderRow";
 import {
   SETTINGS_GROUP_CLASS,
   SETTINGS_ROW_CLASS,
@@ -150,6 +151,8 @@ export function UploadSettingsSection() {
           </button>
         </div>
       </div>
+
+      <SportsRecordingsFolderRow />
 
       <div className={SETTINGS_ROW_CLASS}>
         <div className="flex items-center gap-4 min-w-0">

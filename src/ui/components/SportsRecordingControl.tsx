@@ -9,6 +9,7 @@ import { captureError } from "../../utils/errorLog";
 import {
   formatRecordingElapsed,
   formatRecordingSize,
+  SportsRecordingError,
   startSportsRecording,
   stopSportsRecordingWithFeedback,
 } from "../../utils/sportsRecording";
@@ -24,6 +25,8 @@ export interface SportsRecordingControlProps {
   kickoffUtc?: string | undefined;
   scoreHome?: number | undefined;
   scoreAway?: number | undefined;
+  /** Render the idle button as a labelled pill (e.g. "Record match"). */
+  showIdleLabel?: boolean | undefined;
   testId?: string | undefined;
 }
 
@@ -43,6 +46,7 @@ export function SportsRecordingControl({
   kickoffUtc,
   scoreHome,
   scoreAway,
+  showIdleLabel = false,
   testId = "sports-record-button",
 }: SportsRecordingControlProps) {
   const { t } = useTranslation();
@@ -80,15 +84,21 @@ export function SportsRecordingControl({
             error instanceof Error ? error.name : "unknown"
           }`,
         });
-        showErrorToast(t("sports.recording.start_failed"));
+        showErrorToast(
+          error instanceof SportsRecordingError &&
+            error.rustCode === "disk_full"
+            ? t("sports.recording.disk_full_start")
+            : t("sports.recording.start_failed"),
+        );
       })
       .finally(() => {
         setBusy(false);
       });
   };
 
-  const idleClass =
-    "inline-flex items-center justify-center p-2 rounded-full text-gray-400 hover:bg-gray-100 dark:hover:bg-[#33343a] hover:text-red-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40";
+  const idleClass = showIdleLabel
+    ? "inline-flex items-center gap-1.5 rounded-full border border-gray-200 dark:border-[#33343a] bg-white dark:bg-[#2a2b2f] px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 hover:border-red-300 hover:text-red-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40"
+    : "inline-flex items-center justify-center p-2 rounded-full text-gray-400 hover:bg-gray-100 dark:hover:bg-[#33343a] hover:text-red-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40";
   const activeClass =
     "shrink-0 inline-flex items-center gap-1.5 rounded-full border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 px-2 py-1 text-xs font-semibold tabular-nums text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-950/60 disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40";
 
@@ -134,7 +144,12 @@ export function SportsRecordingControl({
           <Square className="w-3.5 h-3.5 fill-current" aria-hidden />
         </>
       ) : (
-        <Circle className="w-4 h-4" aria-hidden />
+        <>
+          <Circle className="w-4 h-4" aria-hidden />
+          {showIdleLabel ? (
+            <span>{t("sports.recording.start_match")}</span>
+          ) : null}
+        </>
       )}
     </button>
   );

@@ -11,6 +11,8 @@ export const SPORTS_RECORDINGS_GET_SETTINGS_COMMAND =
   "sports_recordings_get_settings";
 export const SPORTS_RECORDINGS_SET_DIRECTORY_COMMAND =
   "sports_recordings_set_directory";
+export const SPORTS_RECORDINGS_OPEN_FOLDER_COMMAND =
+  "sports_recordings_open_folder";
 export const SPORTS_RECORDINGS_SAVED_LIST_TIMEOUT_MS = 10_000;
 export const SPORTS_RECORDINGS_COMMAND_TIMEOUT_MS = 10_000;
 
@@ -314,6 +316,15 @@ export async function setSportsRecordingsDirectory(
   );
   useSportsRecordingStore.getState().bumpSavedRevision();
   return settings;
+}
+
+export async function openSportsRecordingsFolder(): Promise<void> {
+  await runCommand(
+    "open-folder",
+    SPORTS_RECORDINGS_OPEN_FOLDER_COMMAND,
+    {},
+    (raw) => (raw === undefined || raw === null ? true : null),
+  );
 }
 
 export function isSportsRecordingTrack(

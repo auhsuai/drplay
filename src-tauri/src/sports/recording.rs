@@ -37,6 +37,9 @@ use crate::source_registry::{self, SportsSourcePlan, SportsSourceRecord};
 
 pub(crate) const SPORTS_RECORDING_EVENT: &str = "sports-recording-event";
 pub(crate) const DEFAULT_PROGRESS_INTERVAL: Duration = Duration::from_secs(1);
+/// Grace window after a user stop before the recorder finalizes `.ts.part` to
+/// `.ts`; the Undo toast action cancels the pending stop and keeps recording.
+pub(crate) const STOP_UNDO_GRACE_MS: u64 = 6_000;
 const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const MAX_MATCH_NAME_CHARS: usize = 160;
 const MAX_SOURCE_NAME_CHARS: usize = 120;
@@ -199,6 +202,8 @@ struct RecordingEntry {
     size: u64,
     status: RecordingStatus,
     disk_low: bool,
+    /// Monotonic token invalidating an earlier pending undo-grace stop.
+    stop_token: u64,
     control: Arc<RecorderControl>,
 }
 
@@ -466,6 +471,7 @@ impl SportsRecordingManager {
                 size: 0,
                 status: RecordingStatus::Recording,
                 disk_low: false,
+                stop_token: 0,
                 control: Arc::clone(&control),
             };
             let manifest_entry = entry.manifest_entry(&dest_path, 0, 0, false);
@@ -510,7 +516,64 @@ impl SportsRecordingManager {
             return Err("not_found [recording] recording is not active".to_string());
         };
         entry.status = RecordingStatus::Stopping;
+        entry.stop_token = entry.stop_token.wrapping_add(1);
         entry.control.request_stop();
+        Ok(())
+    }
+
+    /// User stop with a short undo grace: the recorder keeps running until the
+    /// grace expires unless `undo_stop` cancels it first.
+    pub(crate) fn stop_with_undo_grace(
+        self: &Arc<Self>,
+        recording_id: &str,
+        grace: Duration,
+    ) -> Result<(), String> {
+        let id = recording_id.trim();
+        if id.is_empty() {
+            return Err("invalid_input [recording] recording_id must not be empty".to_string());
+        }
+        let token = {
+            let mut inner = self.lock();
+            let Some(entry) = inner.entries.get_mut(id) else {
+                return Err("not_found [recording] recording is not active".to_string());
+            };
+            entry.status = RecordingStatus::Stopping;
+            entry.stop_token = entry.stop_token.wrapping_add(1);
+            entry.stop_token
+        };
+        let manager = Arc::clone(self);
+        let recording_id = id.to_string();
+        tokio::spawn(async move {
+            tokio::time::sleep(grace).await;
+            let mut inner = manager.lock();
+            if let Some(entry) = inner.entries.get_mut(&recording_id) {
+                if entry.stop_token == token && entry.status == RecordingStatus::Stopping {
+                    entry.control.request_stop();
+                }
+            }
+        });
+        Ok(())
+    }
+
+    /// Undo a pending stop within the grace window: the same recorder task
+    /// keeps writing to the same `.ts.part` without interruption.
+    pub(crate) fn undo_stop(&self, recording_id: &str) -> Result<(), String> {
+        let id = recording_id.trim();
+        if id.is_empty() {
+            return Err("invalid_input [recording] recording_id must not be empty".to_string());
+        }
+        {
+            let mut inner = self.lock();
+            let Some(entry) = inner.entries.get_mut(id) else {
+                return Err("not_found [recording] recording is not active".to_string());
+            };
+            if entry.status != RecordingStatus::Stopping {
+                return Err("invalid_state [recording] recording is not stopping".to_string());
+            }
+            entry.status = RecordingStatus::Recording;
+            entry.stop_token = entry.stop_token.wrapping_add(1);
+        }
+        self.emit_progress();
         Ok(())
     }
 
@@ -1322,6 +1385,16 @@ pub(crate) async fn collect_recording_sources_for(
     Ok((derived_name, candidates, preferred_id))
 }
 
+/// Pre-start disk check shared by the start command and tests.
+pub(crate) fn disk_start_error(free_bytes: Option<u64>) -> Option<String> {
+    let free = free_bytes?;
+    if free < DISK_STOP_BYTES {
+        Some("disk_full [recording] not enough free disk space to start recording".to_string())
+    } else {
+        None
+    }
+}
+
 #[tauri::command]
 pub async fn sports_recording_start(
     state: State<'_, Arc<SportsRecordingManager>>,
@@ -1339,6 +1412,13 @@ pub async fn sports_recording_start(
     let match_id = match_id.trim().to_string();
     if match_id.is_empty() {
         return Err("invalid_input [recording] match_id must not be empty".to_string());
+    }
+    let free_bytes = manager
+        .settings()
+        .ok()
+        .and_then(|settings| settings.free_bytes);
+    if let Some(error) = disk_start_error(free_bytes) {
+        return Err(error);
     }
     let source_id = source_id
         .map(|value| value.trim().to_string())
@@ -1391,7 +1471,16 @@ pub fn sports_recording_stop(
     state: State<'_, Arc<SportsRecordingManager>>,
     recording_id: String,
 ) -> Result<(), String> {
-    state.stop(&recording_id)
+    let manager = Arc::clone(state.inner());
+    manager.stop_with_undo_grace(&recording_id, Duration::from_millis(STOP_UNDO_GRACE_MS))
+}
+
+#[tauri::command]
+pub fn sports_recording_undo_stop(
+    state: State<'_, Arc<SportsRecordingManager>>,
+    recording_id: String,
+) -> Result<(), String> {
+    state.undo_stop(&recording_id)
 }
 
 /// Production manager wired into Tauri state at startup. The event sink emits

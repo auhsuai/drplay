@@ -7,7 +7,8 @@ const listenMock = vi.hoisted(() => vi.fn());
 const toastMocks = vi.hoisted(() => ({
   showErrorToast: vi.fn(),
   showInfoToast: vi.fn(),
-  showSuccessToast: vi.fn(),
+  showSuccessToast:
+    vi.fn<(message: string, options?: { actions?: unknown[] }) => void>(),
 }));
 const handlers = vi.hoisted(
   () => new Map<string, (event: { payload: unknown }) => void>(),
@@ -186,9 +187,9 @@ describe("useSportsRecordingBridge", () => {
       });
     });
     expect(useSportsRecordingStore.getState().recordings).toEqual([]);
-    expect(toastMocks.showSuccessToast).toHaveBeenCalledWith(
-      expect.stringContaining("sports.recording.stopped"),
-    );
+    const stoppedCall = toastMocks.showSuccessToast.mock.calls[0];
+    expect(stoppedCall?.[0]).toContain("sports.recording.stopped");
+    expect(stoppedCall?.[1]?.actions?.length).toBeGreaterThan(0);
   });
 
   it("does nothing outside the Tauri runtime", async () => {

@@ -4,6 +4,17 @@ const FADE_OUT_MS = 200;
 
 type ToastVariant = "error" | "success" | "info";
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
+export interface ToastOptions {
+  duration?: number;
+  /** Action buttons rendered inside the toast; clicking one dismisses it. */
+  actions?: ToastAction[];
+}
+
 const TOAST_DEFAULT_DURATION: Record<ToastVariant, number> = {
   error: 4000,
   success: 3000,
@@ -44,7 +55,7 @@ function clearActiveToastTimers(): void {
 function showToast(
   message: string,
   variant: ToastVariant,
-  durationOverride?: number,
+  options?: ToastOptions,
 ): void {
   // Mounted on document.body (NOT #content-area): the AppShell content
   // wrapper carries a scale property, which always forms its own stacking
@@ -89,9 +100,34 @@ function showToast(
     }
   };
 
+  const actions = options?.actions ?? [];
+  if (actions.length > 0) {
+    const actionsEl = document.createElement("span");
+    actionsEl.className = "app-toast-actions";
+    for (const action of actions) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "app-toast-action";
+      button.textContent = action.label;
+      button.addEventListener("click", () => {
+        clearActiveToastTimers();
+        removeToast();
+        try {
+          action.onClick();
+        } catch (error: unknown) {
+          console.warn(
+            `[simpleToast] action failed: ${error instanceof Error ? error.name : "unknown"}`,
+          );
+        }
+      });
+      actionsEl.appendChild(button);
+    }
+    toastEl.appendChild(actionsEl);
+  }
+
   const duration = Math.max(
     0,
-    durationOverride ?? TOAST_DEFAULT_DURATION[variant],
+    options?.duration ?? TOAST_DEFAULT_DURATION[variant],
   );
   activeFadeOutTimer = setTimeout(() => {
     if (activeToastEl !== toastEl) {
@@ -104,24 +140,18 @@ function showToast(
   }, duration);
 }
 
-export function showErrorToast(
-  message: string,
-  options?: { duration?: number },
-): void {
-  showToast(message, "error", options?.duration);
+export function showErrorToast(message: string, options?: ToastOptions): void {
+  showToast(message, "error", options);
 }
 
 export function showSuccessToast(
   message: string,
-  options?: { duration?: number },
+  options?: ToastOptions,
 ): void {
-  showToast(message, "success", options?.duration);
+  showToast(message, "success", options);
 }
 
 /** Neutral, non-error notices (user-cancelled actions, partial success). */
-export function showInfoToast(
-  message: string,
-  options?: { duration?: number },
-): void {
-  showToast(message, "info", options?.duration);
+export function showInfoToast(message: string, options?: ToastOptions): void {
+  showToast(message, "info", options);
 }

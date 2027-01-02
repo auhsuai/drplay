@@ -10,14 +10,20 @@ import { captureError } from "./errorLog";
 import { formatBytes } from "./formatBytes";
 import { formatTime } from "./formatTime";
 import { showErrorToast, showInfoToast, showSuccessToast } from "./simpleToast";
+import {
+  buildRecordingStoppedActions,
+  isSportsDiskStopReason,
+} from "./sportsRecordingActions";
 
 export const SPORTS_RECORDING_START_COMMAND = "sports_recording_start";
 export const SPORTS_RECORDING_STOP_COMMAND = "sports_recording_stop";
+export const SPORTS_RECORDING_UNDO_STOP_COMMAND = "sports_recording_undo_stop";
 export const SPORTS_RECORDINGS_LIST_COMMAND = "sports_recordings_list";
 export const SPORTS_RECORDING_EVENT = "sports-recording-event";
 export const SPORTS_RECORDING_START_TIMEOUT_MS = 60_000;
 export const SPORTS_RECORDING_STOP_TIMEOUT_MS = 5_000;
 export const SPORTS_RECORDINGS_LIST_TIMEOUT_MS = 5_000;
+export const SPORTS_RECORDING_STOP_UNDO_MS = 6_000;
 
 const LOG_SOURCE = "sportsRecording";
 
@@ -26,12 +32,29 @@ export type SportsRecordingErrorKind =
 
 export class SportsRecordingError extends Error {
   readonly kind: SportsRecordingErrorKind;
+  readonly rustCode: string | undefined;
 
-  constructor(kind: SportsRecordingErrorKind, message: string) {
+  constructor(
+    kind: SportsRecordingErrorKind,
+    message: string,
+    rustCode?: string,
+  ) {
     super(message);
     this.name = "SportsRecordingError";
     this.kind = kind;
+    this.rustCode = rustCode;
   }
+}
+
+function parseRustCode(error: unknown): string | undefined {
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "";
+  const match = /^([a-z][a-z0-9_]*)\s+\[/i.exec(message.trim());
+  return match?.[1]?.toLowerCase();
 }
 
 export type SportsRecordingEvent =
@@ -296,7 +319,7 @@ async function invokeWithTimeout<T>(
 }
 
 async function runCommand<T>(
-  label: "start" | "stop" | "list",
+  label: "start" | "stop" | "undo-stop" | "list",
   command: string,
   args: Record<string, unknown>,
   timeoutMs: number,
@@ -317,7 +340,11 @@ async function runCommand<T>(
     logWarn(`sports-recording-${label}-failed:${kind}`);
     if (error instanceof SportsRecordingError && error.kind === kind)
       throw error;
-    throw new SportsRecordingError(kind, `${command} failed (${kind})`);
+    throw new SportsRecordingError(
+      kind,
+      `${command} failed (${kind})`,
+      parseRustCode(error),
+    );
   }
 }
 
@@ -385,11 +412,59 @@ export async function stopSportsRecording(recordingId: string): Promise<void> {
   });
 }
 
+export async function undoSportsRecordingStop(
+  recordingId: string,
+): Promise<void> {
+  const trimmed = recordingId.trim();
+  if (trimmed === "") {
+    throw new SportsRecordingError(
+      "parse",
+      "sports_recording_undo_stop requires recordingId",
+    );
+  }
+  await runCommand(
+    "undo-stop",
+    SPORTS_RECORDING_UNDO_STOP_COMMAND,
+    { recordingId: trimmed },
+    SPORTS_RECORDING_STOP_TIMEOUT_MS,
+    (raw) => (raw === undefined || raw === null ? true : null),
+  );
+  useSportsRecordingStore.getState().updateRecording(trimmed, {
+    status: "recording",
+  });
+}
+
 export async function stopSportsRecordingWithFeedback(
   recordingId: string,
 ): Promise<boolean> {
+  const current = useSportsRecordingStore
+    .getState()
+    .recordings.find((item) => item.recordingId === recordingId);
   try {
     await stopSportsRecording(recordingId);
+    showInfoToast(
+      i18next.t("sports.recording.stop_undo", {
+        name: current?.matchName ?? "",
+      }),
+      {
+        duration: SPORTS_RECORDING_STOP_UNDO_MS,
+        actions: [
+          {
+            label: i18next.t("sports.recording.undo"),
+            onClick: () => {
+              void undoSportsRecordingStop(recordingId).catch(
+                (error: unknown) => {
+                  logWarn(
+                    `sports-recording-undo-failed:${classifyError(error)}`,
+                  );
+                  showErrorToast(i18next.t("sports.recording.undo_failed"));
+                },
+              );
+            },
+          },
+        ],
+      },
+    );
     return true;
   } catch (error: unknown) {
     logWarn(`sports-recording-stop-with-feedback:${classifyError(error)}`);
@@ -454,13 +529,25 @@ export function handleSportsRecordingEvent(event: SportsRecordingEvent): void {
         );
       }
       return;
-    case "stopped":
+    case "stopped": {
       store.removeRecording(event.recordingId);
       store.bumpSavedRevision();
-      showSuccessToast(
-        i18next.t("sports.recording.stopped", { name: event.matchName }),
-      );
+      const actions = buildRecordingStoppedActions(event.path);
+      if (isSportsDiskStopReason(event.reason)) {
+        showErrorToast(
+          i18next.t("sports.recording.disk_full_stopped", {
+            name: event.matchName,
+          }),
+          { actions },
+        );
+      } else {
+        showSuccessToast(
+          i18next.t("sports.recording.stopped", { name: event.matchName }),
+          { actions },
+        );
+      }
       return;
+    }
     case "failed":
       store.removeRecording(event.recordingId);
       store.bumpSavedRevision();

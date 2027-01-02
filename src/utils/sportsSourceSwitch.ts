@@ -73,6 +73,7 @@ export async function switchSportsSourceManually(
 
   resetSportsRecoveryState(meta.matchId);
   notifySportsManualSwitch(meta.matchId);
+  usePlayerStore.getState().setSportsLastSwitch(null);
 
   const candidate = buildSportsSourceTrack(currentTrack, source);
   try {

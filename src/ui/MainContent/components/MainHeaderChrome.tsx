@@ -11,6 +11,7 @@ import { TopNavigationBar } from "./TopNavigationBar";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { FileListHeader } from "./FileListHeader";
 import { SportsListHeader } from "./SportsListHeader";
+import { useSportsRootTab } from "../../../utils/sportsRootTab";
 
 /**
  * The sticky header chrome: navigation bar, selection toolbar and the
@@ -106,6 +107,7 @@ export function MainHeaderChrome({
   searchSettingsOpen,
   onSearchSettingsOpenChange,
 }: MainHeaderChromeProps) {
+  const sportsRootTab = useSportsRootTab();
   return (
     <div
       data-testid="main-header-chrome"
@@ -201,7 +203,9 @@ export function MainHeaderChrome({
               className="mt-2 ml-[6px] h-px shrink-0 bg-gray-200 dark:bg-[#2A2A2A]"
             />
             {sportsRootActive && !isSearchActive ? (
-              <SportsListHeader refresh={sportsRefresh} />
+              sportsRootTab === "recordings" ? null : (
+                <SportsListHeader refresh={sportsRefresh} />
+              )
             ) : (
               <FileListHeader
                 sortOption={headerSortOption}

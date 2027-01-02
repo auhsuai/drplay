@@ -24,6 +24,13 @@ export interface SportsRecordingScheduleControlProps {
   leagueName?: string | undefined;
   leagueKey?: string | undefined;
   canSchedule?: boolean | undefined;
+  bestSource?:
+    | {
+        name: string;
+        language?: "vi" | "en" | null | undefined;
+        qualityHint?: string | undefined;
+      }
+    | undefined;
   testId?: string | undefined;
 }
 
@@ -42,6 +49,7 @@ export function SportsRecordingScheduleControl({
   leagueName,
   leagueKey,
   canSchedule = true,
+  bestSource,
   testId = "sports-schedule-button",
 }: SportsRecordingScheduleControlProps) {
   const { t } = useTranslation();
@@ -117,6 +125,28 @@ export function SportsRecordingScheduleControl({
     }
   }
 
+  const bestSourceParts: string[] = [];
+  if (bestSource !== undefined) {
+    bestSourceParts.push(bestSource.name);
+    if (bestSource.language === "vi") {
+      bestSourceParts.push(t("sports.language.vi"));
+    } else if (bestSource.language === "en") {
+      bestSourceParts.push(t("sports.language.en"));
+    }
+    if (
+      bestSource.qualityHint !== undefined &&
+      bestSource.qualityHint.trim() !== ""
+    ) {
+      bestSourceParts.push(bestSource.qualityHint.trim());
+    }
+  }
+  const sourceHintText =
+    bestSourceParts.length > 0
+      ? t("sports.schedule.best_source", {
+          source: bestSourceParts.join(" · "),
+        })
+      : t("sports.schedule.source_hint");
+
   const idleClass =
     "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#33343a] hover:text-brand-text disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40";
   const activeClass =
@@ -164,9 +194,7 @@ export function SportsRecordingScheduleControl({
             {statusText}
           </span>
           <span aria-hidden>·</span>
-          <span data-testid="sports-schedule-hint">
-            {t("sports.schedule.source_hint")}
-          </span>
+          <span data-testid="sports-schedule-hint">{sourceHintText}</span>
           <span aria-hidden>·</span>
           <span data-testid="sports-schedule-condition">
             {t("sports.schedule.condition")}
